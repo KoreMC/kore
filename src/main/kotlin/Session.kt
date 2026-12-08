@@ -2213,7 +2213,7 @@ class Session(
      * fall outruns them. Nothing's thrown with projectiles switched off, or
      * while they're still waiting to throw another of its kind, as after an
      * ender pearl, which they then wait a moment to throw again. Everyone
-     * around hears it.
+     * around hears it, the thrower from their own client.
      */
     private fun throwHeld(kind: ProjectileKind) {
         if (!world.features.projectiles) return
@@ -2232,10 +2232,10 @@ class Session(
             send(PlayerStartItemCooldown(cooldown.category, cooldown.ticks))
         }
         if (!creative) inventory.remove(heldSlot)
-        // The thrower's own sound, which the client plays at their pitch only when it knows whose it is, from their hand, as the game has it.
+        // The thrower's own sound, from their hand, as the game has it, for everyone else: the thrower's client plays its own as it throws.
         val facing = Math.toRadians(yaw.toDouble())
         val hand = Vec3((from.x - sin(facing) * THROW_SOUND_AHEAD).toFloat(), from.y - THROW_SOUND_DROP, (from.z + cos(facing) * THROW_SOUND_AHEAD).toFloat())
-        showAround(hand.toBlockPos(), LevelSoundEvent(LevelSoundEvent.THROW, hand, -1, entityType = PLAYER_ENTITY, entityId = entityId))
+        viewers().filter { it !== this }.showAround(listOf(hand.toBlockPos() to LevelSoundEvent(LevelSoundEvent.THROW, hand, -1, entityType = PLAYER_ENTITY, entityId = entityId)))
         log.debug("{} threw {}", name, kind.name.lowercase())
     }
 

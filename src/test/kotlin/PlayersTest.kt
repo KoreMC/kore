@@ -514,9 +514,10 @@ class PlayersTest {
         steve.throws(SNOWBALL)
         assertEquals(1, steve.session.heldStack?.count)
         val thrown = world.projectiles.single()
-        // Everyone hears it as Steve's throw, from his hand, a little under his eyes and ahead of him.
+        // Alex hears it as Steve's throw, from his hand, a little under his eyes and ahead of him. Steve's own client plays it for him.
         val throwSound = LevelSoundEvent(LevelSoundEvent.THROW, Vec3(0.65f, -61.38f - 0.2f, 0.5f), -1, entityType = "minecraft:player", entityId = 1)
         assertTrue(alex.received().any { it.contentEquals(throwSound.encode()) })
+        assertTrue(steve.received().none { it.contentEquals(throwSound.encode()) })
         repeat(3) { clients.map { it.session }.flyProjectiles(game) }
 
         assertTrue(thrown !in world.projectiles)
