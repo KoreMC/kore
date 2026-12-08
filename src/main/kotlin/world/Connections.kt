@@ -55,6 +55,7 @@ fun FlatWorld.joined(pos: BlockPos, state: BlockState): BlockState {
         state.name == TRIPWIRE_HOOK -> mapOf(ATTACHED to bit(hookStrung(pos, state)))
         state.name == FIRE -> fireShape(pos)
         state.isWire -> wireShape(pos)
+        state.name == ICICLE -> mapOf(THICKNESS to dripstoneThickness(pos, state), ATTACHED to bit(icicleAttached(pos, state)))
         THICKNESS in state.properties -> mapOf(THICKNESS to dripstoneThickness(pos, state))
         state.name in STEM_FRUIT -> mapOf(FACING_DIRECTION to stemFacing(pos, state))
         state.isWall -> wallShape(pos, state)
@@ -176,6 +177,15 @@ private fun FlatWorld.tripwireStrung(pos: BlockPos): Boolean = listOf(Face.EAST,
         at to stateAt(at)
     }
     ends.all { (at, end) -> end?.name == TRIPWIRE_HOOK && hookStrung(at, end) }
+}
+
+/**
+ * Whether an icicle grows from the block itself, rather than from another
+ * icicle, as Mojang's server marks the one at the root of a run.
+ */
+private fun FlatWorld.icicleAttached(pos: BlockPos, icicle: BlockState): Boolean {
+    val root = if (icicle.properties[HANGING] == 1.toByte()) Face.UP else Face.DOWN
+    return stateAt(pos.side(root))?.name != ICICLE
 }
 
 /**

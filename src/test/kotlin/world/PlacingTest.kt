@@ -336,6 +336,34 @@ class PlacingTest {
     }
 
     @Test
+    fun `icicles hang from and stand on ice, the first attached to it and the rest to the icicle before, as Mojang's server places them`() {
+        val ceiling = BlockPos(0, ground.y + 5, 0)
+        world[ceiling] = blocks.defaultOf("minecraft:ice")!!
+        var tip = ceiling
+        repeat(3) {
+            world.settle(place(ICICLE, tip, Face.DOWN))
+            tip = tip.side(Face.DOWN)
+        }
+        val hanging = (1..3).map { world.stateAt(BlockPos(0, ceiling.y - it, 0))!!.properties }
+        assertEquals(listOf("base", "frustum", "tip"), hanging.map { it["dripstone_thickness"] })
+        assertEquals(listOf<Any?>(1.toByte(), 0.toByte(), 0.toByte()), hanging.map { it["attached_bit"] })
+        assertEquals(listOf<Any?>(1.toByte(), 1.toByte(), 1.toByte()), hanging.map { it[HANGING] })
+
+        val floor = BlockPos(3, ground.y, 0)
+        world[floor] = blocks.defaultOf("minecraft:packed_ice")!!
+        world.settle(place(ICICLE, floor, Face.UP))
+        world.settle(place(ICICLE, floor.side(Face.UP), Face.UP))
+        val standing = (1..2).map { world.stateAt(BlockPos(3, floor.y + it, 0))!!.properties }
+        assertEquals(listOf("frustum", "tip"), standing.map { it["dripstone_thickness"] })
+        assertEquals(listOf<Any?>(1.toByte(), 0.toByte()), standing.map { it["attached_bit"] })
+        assertEquals(listOf<Any?>(0.toByte(), 0.toByte()), standing.map { it[HANGING] })
+
+        world[BlockPos(6, ground.y + 5, 0)] = blocks.defaultOf("minecraft:stone")!!
+        assertTrue(place(ICICLE, BlockPos(6, ground.y + 5, 0), Face.DOWN).isEmpty(), "not from stone")
+        assertTrue(place(ICICLE, ground, Face.UP).isEmpty(), "not on stone")
+    }
+
+    @Test
     fun `daylight detectors switch, repeaters wait longer, and comparators subtract`() {
         place("minecraft:daylight_detector", ground, Face.UP)
         assertNotNull(world.use(above, Face.NORTH))

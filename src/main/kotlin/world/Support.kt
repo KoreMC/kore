@@ -233,6 +233,7 @@ private val CORAL_SIDES = listOf(Face.WEST, Face.EAST, Face.NORTH, Face.SOUTH)
  */
 internal fun FlatWorld.holdsUp(holderPos: BlockPos, face: Face, block: BlockState): Boolean {
     val holder = stateAt(holderPos) ?: return false
+    if (block.name == ICICLE) return holder.name in ICICLE_HOLDERS || (holder.name == ICICLE && holder.properties[HANGING] == block.properties[HANGING])
     if (face == Face.UP) standsOn(block, holder)?.let { return it }
     return when {
         TORCH_FACING in block.properties -> if (face == Face.UP) holder.holdsTorchOnTop else holder.hasFullFace(face)
@@ -263,6 +264,9 @@ internal fun FlatWorld.survives(pos: BlockPos, state: BlockState): Boolean {
     if (state.name == FARMLAND && farmlandCovered(pos)) return false
     return true
 }
+
+/** The blocks an icicle hangs from or stands on, as Mojang's server lets players place them, besides another icicle pointing the same way. */
+private val ICICLE_HOLDERS = setOf("minecraft:ice", "minecraft:packed_ice")
 
 /** The four sides around a block. */
 internal val AROUND = listOf(Face.NORTH, Face.EAST, Face.SOUTH, Face.WEST)

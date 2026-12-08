@@ -4,7 +4,9 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
-- Icicles fall when the block they hang from goes, all those hanging under it too, and break when the block they stand on goes,
+- Icicles place as Mojang's server places them: hanging from the underside of ice or packed ice, or standing on top of it, and
+  growing on from another icicle pointing the same way, the one at the root marked attached to the block, rather than standing
+  as a lone tip on any block, which the client drew as a spike several blocks tall. Icicles fall when the block they hang from goes, all those hanging under it too, and break when the block they stand on goes,
   as Mojang's server has them, rather than float. Nor do they and ice crystals count as whole blocks any more.
   `gradlew blockPalette` takes a downloaded copy of bedrock-samples, with `--samples=`, as `voxelShapes` does
 - Items, experience orbs and firework rockets move against the shapes the game gives each block, from AllayMC's data, rather than
