@@ -86,6 +86,7 @@ import org.koremc.world.Vec3
 import java.security.interfaces.ECPublicKey
 import java.util.UUID
 import kotlin.math.sqrt
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -156,6 +157,13 @@ class PlayersTest {
     private val lingeringPotion = ItemDefinition("minecraft:lingering_potion", LINGERING_POTION, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
     private val firework = ItemDefinition("minecraft:firework_rocket", FIREWORK, componentBased = false, ItemVersion.NONE)
 
+    /** Chance that always rolls the most it can: rockets fly their longest before they burst, so tests know where. */
+    private val longestRolls = object : Random() {
+        override fun nextBits(bitCount: Int) = -1 ushr (32 - bitCount)
+
+        override fun nextInt(until: Int) = until - 1
+    }
+
     /** What every player had when they last left, or null for players new to the world. */
     private var saved: NbtMap? = null
     private val game = GameData(
@@ -166,6 +174,7 @@ class PlayersTest {
 
             override fun save(player: UUID, data: NbtMap) {}
         },
+        random = longestRolls,
     )
 
     private fun item(name: String, id: Int) = ItemDefinition(name, id, componentBased = false, ItemVersion.NONE, maxStackSize = 1)

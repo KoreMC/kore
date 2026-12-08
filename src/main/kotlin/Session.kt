@@ -2403,7 +2403,7 @@ class Session(
      * it [climbs]. Everyone around hears it go.
      */
     private fun launchRocket(rocket: ItemStack, at: Vec3, velocity: Vec3, climbs: Boolean = false) {
-        world.spawnProjectile(ProjectileKind.FIREWORK, entityId, at, velocity, item = rocket, fuse = fireworkFuse(rocket), climbs = climbs)
+        world.spawnProjectile(ProjectileKind.FIREWORK, entityId, at, velocity, item = rocket, fuse = fireworkFuse(rocket, game.random), climbs = climbs)
         showAround(at.toBlockPos(), LevelSoundEvent(LevelSoundEvent.LAUNCH, at, -1, entityType = ProjectileKind.FIREWORK.entity))
     }
 

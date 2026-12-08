@@ -18,6 +18,7 @@ import org.koremc.registry.VanillaData
 import org.koremc.storage.PlayerSaves
 import org.koremc.world.Drops
 import org.koremc.world.FlatWorld
+import kotlin.random.Random
 
 /**
  * What every session shares: the world players join, the game's
@@ -53,6 +54,8 @@ class GameData(
     maxPlayers: Int = ServerConfig().maxPlayers,
     /** The collision shapes blocks name, which go before `StartGame`. */
     val voxelShapes: VoxelShapes = VoxelShapes(emptyList()),
+    /** What chance gives the game, like how long a rocket flies before it bursts: tests give their own, to know. */
+    val random: Random = Random.Default,
 ) {
     /** The most players on the server at once: server.properties says, until `/setmaxplayers` changes it. */
     @Volatile
