@@ -6,7 +6,7 @@ Each release, newest first, with the client version it's for. What's done since 
 
 - Tools for updating to a new release from what Mojang publishes: `gradlew protocolDiff` shows how the packets Kore speaks change between two
   versions of Mojang's protocol docs, and `gradlew blockPalette` builds the block palette from Mojang's block list, matching the game's own for
-  1.26.60 and 26.70 state for state
+  1.26.60 and 26.70 state for state. `gradlew serverInfo` asks a server on the local network, as Mojang's own, which protocol it speaks
 - Kore speaks protocol **2259**, for Minecraft Bedrock **1.26.70**, and saves worlds as 1.26.70, existing ones too the next time they save.
   Clients on older versions, like 1.26.50 (protocol 2193) and 1.26.66 (protocol 2225), can no longer join
 - The game data is from 1.26.70: calcite, packed ice and snow bricks and their stairs, slabs and walls, brittle ice and the ice ball are in it,

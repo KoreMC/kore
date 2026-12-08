@@ -129,8 +129,11 @@ Mojang publishes what changes with each release, and two Gradle tasks read it:
   Add `--write` to replace that file. The list gives each property every value any block takes, and leaves out blocks players never see, so
   [`block_palette_overrides.json`](src/tools/resources/block_palette_overrides.json) says what it doesn't. A new block with fewer values than
   the list gives shows as states only in Mojang's list; narrow it there. The tool warns of overrides that no longer fit.
+- `gradlew serverInfo --args="127.0.0.1"` asks a server on the local network what it is, as games looking for LAN worlds do: its name,
+  protocol and version. Run a new release of Mojang's dedicated server with `enable-lan-visibility=true` to learn the protocol it speaks
+  before the docs are out. A running game holds the port the server needs for this, so close the game first.
 
-Both fetch what they read into `build/mojang/`.
+The first two fetch what they read into `build/mojang/`.
 
 ## Pull Request Process
 
