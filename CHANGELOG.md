@@ -4,6 +4,7 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Flurry, by Hyper Potions, the music disc 1.26.70 adds, plays in jukeboxes, for two minutes and 35 seconds, and a comparator reads 7 from it
 - A jukebox's song stops when its disc is taken out. The client turned away the packet that stops it, which said too much
 - Tools for updating to a new release from what Mojang publishes: `gradlew protocolDiff` shows how the packets Kore speaks change between two
   versions of Mojang's protocol docs, and `gradlew blockPalette` builds the block palette from Mojang's block list, matching the game's own for

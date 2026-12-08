@@ -19,7 +19,7 @@ private class Disc(val power: Int, val seconds: Int)
 /** Every music disc, by the name its item and song share after "music_disc_". */
 private val DISCS = mapOf(
     "13" to Disc(1, 178), "cat" to Disc(2, 185), "blocks" to Disc(3, 345), "chirp" to Disc(4, 185), "far" to Disc(5, 174),
-    "mall" to Disc(6, 197), "mellohi" to Disc(7, 96), "stal" to Disc(8, 150), "bounce" to Disc(8, 234), "strad" to Disc(9, 188),
+    "mall" to Disc(6, 197), "mellohi" to Disc(7, 96), "flurry" to Disc(7, 155), "stal" to Disc(8, 150), "bounce" to Disc(8, 234), "strad" to Disc(9, 188),
     "lava_chicken" to Disc(9, 135), "ward" to Disc(10, 251), "tears" to Disc(10, 175), "11" to Disc(11, 71),
     "creator_music_box" to Disc(11, 73), "wait" to Disc(12, 237), "creator" to Disc(12, 176), "pigstep" to Disc(13, 148),
     "precipice" to Disc(13, 299), "otherside" to Disc(14, 195), "relic" to Disc(14, 219), "5" to Disc(15, 178),

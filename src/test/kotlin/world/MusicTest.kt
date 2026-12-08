@@ -171,6 +171,18 @@ class MusicTest {
     }
 
     @Test
+    fun `Flurry, the newest disc, plays for two minutes and 35 seconds, and a comparator reads 7`() {
+        place("minecraft:jukebox")
+        assertEquals("record.flurry", world.useJukebox(above, item("minecraft:music_disc_flurry"), items)?.songs?.single()?.song)
+        assertEquals("%item.record_flurry.desc", world.songTitleIn(above))
+        assertEquals(7, world.fullness(above))
+        repeat(155 * 20 - 1) { world.tickBlocks() }
+        assertTrue(world.playingSong(above))
+        world.tickBlocks()
+        assertFalse(world.playingSong(above))
+    }
+
+    @Test
     fun `breaking a jukebox stops its song and drops its disc`() {
         place("minecraft:jukebox")
         val handle = world.useJukebox(above, item("minecraft:music_disc_pigstep"), items)!!.songs.single().handle
