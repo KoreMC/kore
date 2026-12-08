@@ -20,7 +20,7 @@ internal fun tokenAuthentication(token: String, type: Int = 0, chain: List<Strin
 /** Client data signed by [key], as the client signs it with the key its token names. */
 internal fun clientDataToken(key: PrivateKey, skinData: String = "AAAA") = signJwt(
     buildJsonObject {
-        put("GameVersion", "1.26.66")
+        put("GameVersion", "1.26.70")
         put("DeviceOS", 7)
         put("DeviceModel", "Desktop")
         put("LanguageCode", "en_GB")

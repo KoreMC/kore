@@ -17,25 +17,25 @@ import kotlin.test.assertIs
 class PacketsTest {
     @Test
     fun `request network settings carries a big-endian protocol`() {
-        // ID 193 as a varuint, then 2225 as a big-endian int32.
-        val packet = decodeClientPacket(bytes(0xC1, 0x01, 0x00, 0x00, 0x08, 0xB1))
+        // ID 193 as a varuint, then 2259 as a big-endian int32.
+        val packet = decodeClientPacket(bytes(0xC1, 0x01, 0x00, 0x00, 0x08, 0xD3))
 
-        assertEquals(RequestNetworkSettings(protocol = 2225), packet)
+        assertEquals(RequestNetworkSettings(protocol = 2259), packet)
     }
 
     @Test
     fun `sub-client bits in the header are ignored`() {
         val header = 193 or (1 shl 10) or (2 shl 12)
-        val packet = decodeClientPacket(bytes((header and 0x7F) or 0x80, header shr 7, 0, 0, 0x08, 0xB1))
+        val packet = decodeClientPacket(bytes((header and 0x7F) or 0x80, header shr 7, 0, 0, 0x08, 0xD3))
 
-        assertEquals(RequestNetworkSettings(protocol = 2225), packet)
+        assertEquals(RequestNetworkSettings(protocol = 2259), packet)
     }
 
     @Test
     fun `login carries a protocol and a connection request`() {
-        val login = assertIs<Login>(decodeClientPacket(bytes(0x01, 0x00, 0x00, 0x08, 0xB1, 0x03, 0x0A, 0x0B, 0x0C)))
+        val login = assertIs<Login>(decodeClientPacket(bytes(0x01, 0x00, 0x00, 0x08, 0xD3, 0x03, 0x0A, 0x0B, 0x0C)))
 
-        assertEquals(2225, login.protocol)
+        assertEquals(2259, login.protocol)
         assertContentEquals(bytes(0x0A, 0x0B, 0x0C), login.connectionRequest)
     }
 
@@ -43,8 +43,8 @@ class PacketsTest {
     fun `network settings encode little-endian`() {
         val encoded = NetworkSettings(compressionThreshold = 256).encode()
 
-        // ID 143, threshold 256, zlib, throttle off, threshold 0, scalar 0.0f.
-        assertContentEquals(bytes(0x8F, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), encoded)
+        // ID 143, threshold 256, zlib, throttle off, threshold 0, scalar 0.0f, NetherNet's default recovery.
+        assertContentEquals(bytes(0x8F, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), encoded)
     }
 
     @Test
@@ -71,8 +71,8 @@ class PacketsTest {
 
     @Test
     fun `the pack stack counts experiments with a plain uint32`() {
-        val version = bytes(7) + "1.26.60".toByteArray()
-        assertContentEquals(bytes(0x07, 0x00, 0x00) + version + bytes(0x00, 0x00, 0x00, 0x00, 0x00, 0x00), ResourcePackStack(baseGameVersion = "1.26.60").encode())
+        val version = bytes(7) + "1.26.70".toByteArray()
+        assertContentEquals(bytes(0x07, 0x00, 0x00) + version + bytes(0x00, 0x00, 0x00, 0x00, 0x00, 0x00), ResourcePackStack(baseGameVersion = "1.26.70").encode())
         assertContentEquals(
             bytes(0x07, 0x00, 0x00, 0x01, '*'.code, 0x01, 0x00, 0x00, 0x00) + bytes(0x07) + "cameras".toByteArray() + bytes(0x01, 0x01, 0x00),
             ResourcePackStack(baseGameVersion = "*", experiments = mapOf("cameras" to true)).encode(),

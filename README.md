@@ -60,7 +60,7 @@ cd kore
 ./gradlew run
 ```
 
-The game data Kore needs comes with it, as the `data` submodule, from 1.26.60. Kore speaks protocol `2225`, for Minecraft Bedrock 1.26.66 and the other 1.26.60 releases. `./gradlew jar` builds a single jar with the data inside, to run anywhere with `java -jar`.
+The game data Kore needs comes with it, as the `data` submodule, from 1.26.70. Kore speaks protocol `2259`, for Minecraft Bedrock 1.26.70. `./gradlew jar` builds a single jar with the data inside, to run anywhere with `java -jar`.
 
 Kore uses port `19132` for signaling (TCP) and gameplay (UDP), so open both in your firewall.
 

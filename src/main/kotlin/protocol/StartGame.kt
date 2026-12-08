@@ -45,7 +45,7 @@ enum class Generator { LEGACY, OVERWORLD, FLAT, NETHER, THE_END, VOID }
  * client gives up on the connection if a single field is off, so every
  * field is written in order, including the many Kore leaves at a default.
  *
- * The layout follows Mojang's schema for 1.26.66, checked against
+ * The layout follows Mojang's schema for 1.26.70, checked against
  * gophertunnel and minecraft-data. Where those disagree with the schema, it
  * omits optional fields entirely and marks a few one-byte fields as varints,
  * and the implementations, which real clients accept, win.
@@ -70,7 +70,7 @@ data class StartGame(
     /** How many chunks around each player the world simulates. */
     val serverChunkTickRange: Int = 4,
     val worldName: String,
-    /** The game version the server speaks, like "1.26.66". */
+    /** The game version the server speaks, like "1.26.70". */
     val serverVersion: String,
     /** The game version whose vanilla content the client should load. See [ResourcePackStack.baseGameVersion]. */
     val baseGameVersion: String,

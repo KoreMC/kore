@@ -399,8 +399,13 @@ private fun FlatWorld.answerPower(pos: BlockPos, changed: MutableSet<BlockPos>, 
             schedule(pos, TORCH_DELAY, BlockUpdate.TORCH)
         }
         state.isRepeater -> {
+            val locked = repeaterLocked(pos, state)
+            // Since 1.26.70 the client draws the bar across a locked repeater as the server says.
+            if (LOCKED in state.properties && state.properties[LOCKED] != bit(locked)) {
+                blocks.find(state.name, state.properties + (LOCKED to bit(locked)))?.let { set(pos, it); changed += pos }
+            }
             val powered = state.name == POWERED_REPEATER
-            if (repeaterLocked(pos, state) || powered == diodeInput(pos, state) > 0 || !redstoneDue.add(pos)) return
+            if (locked || powered == diodeInput(pos, state) > 0 || !redstoneDue.add(pos)) return
             schedule(pos, state.repeaterDelay, BlockUpdate.REPEATER)
         }
         state.isPiston -> {
@@ -501,6 +506,9 @@ private fun FlatWorld.diodeSides(pos: BlockPos, state: BlockState): Int {
         }
     }
 }
+
+/** The property saying a repeater is locked, since 1.26.70. */
+private const val LOCKED = "locked"
 
 /** Whether the repeater at [pos] is locked, by a repeater or comparator powering its side, so that it keeps as it is. */
 private fun FlatWorld.repeaterLocked(pos: BlockPos, state: BlockState): Boolean = diodeSides(pos, state) > 0

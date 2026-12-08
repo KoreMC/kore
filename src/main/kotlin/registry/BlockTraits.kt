@@ -63,6 +63,7 @@ private val json = Json { ignoreUnknownKeys = true }
 @Serializable
 private class StateEntry(
     val blockStateHash: Long,
+    val name: String = "",
     val mapColor: String,
     val tintMethod: String,
     val lightDampening: Int,
@@ -87,19 +88,24 @@ private val TINTS = mapOf(
 
 /**
  * Reads AllayMC's `block_states.json`, which names each state by its
- * network ID, unsigned, and gives its map colour as `#rrggbbaa`.
+ * network ID, unsigned, and gives its map colour as `#rrggbbaa`. States
+ * of [palette] it doesn't name, as when the game gives a block another
+ * property before AllayMC dumps the release, take what it says of another
+ * state of their block, as 1.26.70's repeaters, locked or not, do.
  */
-internal fun readBlockTraits(text: String): BlockTraits {
+internal fun readBlockTraits(text: String, palette: BlockPalette? = null): BlockTraits {
     val entries = json.decodeFromString<List<StateEntry>>(text)
-    return BlockTraits(
-        entries.associate { entry ->
-            val rgba = entry.mapColor.removePrefix("#").toLong(16).toInt()
-            val argb = (rgba ushr 8) or (rgba shl 24)
-            entry.blockStateHash.toInt() to BlockTrait(
-                argb, TINTS[entry.tintMethod] ?: Tint.NONE, entry.lightDampening,
-                LIQUID_REACTIONS[entry.liquidReactionOnTouch] ?: LiquidReaction.BLOCKING, entry.canContainLiquidSource, entry.lightEmission,
-                entry.flameOdds, entry.burnOdds,
-            )
-        },
-    )
+    val byNetworkId = entries.associate { entry ->
+        val rgba = entry.mapColor.removePrefix("#").toLong(16).toInt()
+        val argb = (rgba ushr 8) or (rgba shl 24)
+        entry.blockStateHash.toInt() to BlockTrait(
+            argb, TINTS[entry.tintMethod] ?: Tint.NONE, entry.lightDampening,
+            LIQUID_REACTIONS[entry.liquidReactionOnTouch] ?: LiquidReaction.BLOCKING, entry.canContainLiquidSource, entry.lightEmission,
+            entry.flameOdds, entry.burnOdds,
+        )
+    }
+    if (palette == null) return BlockTraits(byNetworkId)
+    val byName = entries.reversed().associate { it.name to byNetworkId.getValue(it.blockStateHash.toInt()) }
+    val missing = palette.states.filter { it.networkId !in byNetworkId }.mapNotNull { state -> byName[state.name]?.let { state.networkId to it } }
+    return BlockTraits(byNetworkId + missing)
 }

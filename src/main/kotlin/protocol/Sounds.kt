@@ -37,6 +37,8 @@ data class PlaySound(val sound: String, val position: Vec3, val volume: Float, v
         out.writeBoolean(handle != null)
         handle?.let(out::writeLongLE)
         out.writeBoolean(false) // A place in the sound to start from
+        out.writeBoolean(false) // A wait before it starts
+        out.writeBoolean(false) // An entity it follows
     }
 }
 

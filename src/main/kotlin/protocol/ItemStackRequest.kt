@@ -185,7 +185,7 @@ internal fun ByteBuf.readStackRequest(): StackRequest {
     return StackRequest(id, actions, filterStrings)
 }
 
-// Action types, as Mojang numbers them now, in 1.26.66.
+// Action types, as Mojang numbers them now, in 1.26.70.
 private const val TAKE = 0
 private const val PLACE = 1
 private const val SWAP = 2
@@ -202,7 +202,7 @@ private const val CRAFT_CREATIVE = 12
 private const val CRAFT_RECIPE_OPTIONAL = 13
 private const val CRAFT_REPAIR_AND_DISENCHANT = 14
 private const val CRAFT_LOOM = 15
-private const val CRAFT_RESERVED = 16
+private const val CRAFT_DISC_PRESS = 16
 private const val CRAFT_NON_IMPLEMENTED = 17
 private const val CRAFT_RESULTS = 18
 
@@ -225,7 +225,7 @@ private fun ByteBuf.readStackAction(): StackAction {
         CRAFT_RECIPE_OPTIONAL -> StackAction.CraftOptional(readVarUInt(), readIntLE())
         CRAFT_REPAIR_AND_DISENCHANT -> StackAction.CraftGrindstone(readIntLE(), readUnsignedByte().toInt()).also { readVarInt() } // What the client reckons it earns
         CRAFT_LOOM -> StackAction.CraftLoom(readString(), readUnsignedByte().toInt())
-        CRAFT_RESERVED -> StackAction.Unsupported(type).also { readString(); readUnsignedByte() } // What it's for, and how many times
+        CRAFT_DISC_PRESS -> StackAction.Unsupported(type).also { readString(); readUnsignedByte() } // The track's sound, and how many times
         CRAFT_RESULTS -> StackAction.Informational(type).also { readList { skipRequestItem() }; readUnsignedByte() }
         else -> throw PacketException("Unknown item stack request action $type")
     }

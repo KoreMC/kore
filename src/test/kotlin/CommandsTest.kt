@@ -79,7 +79,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-private const val PROTOCOL = 2225
+private const val PROTOCOL = 2259
 
 // Packet IDs, for telling apart what a client got.
 private const val DISCONNECT = 5
@@ -782,7 +782,7 @@ class CommandsTest {
         return buffer.readList { readMessage() }.also { buffer.readBoolean() }
     }
 
-    private fun ByteBuf.readMessage() = CommandMessage(readString(), readBoolean(), readList { readString() })
+    private fun ByteBuf.readMessage() = CommandMessage(readString(), readBoolean(), readList { readString() }).also { if (readBoolean()) readString() } // Rawtext
 
     private companion object {
         /** The UUID the client gives every command it sends in these tests. */

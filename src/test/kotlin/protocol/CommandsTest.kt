@@ -31,6 +31,7 @@ class CommandsTest {
             .writeString("player").writeUuid(uuid).writeString("").writeLongLE(0)
             .writeString("alloutput").writeIntLE(1)
             .writeVarUInt(1).writeString("commands.op.success").writeBoolean(true).writeVarUInt(1).writeString("Steve")
+            .writeBoolean(false) // No rawtext
             .writeBoolean(false) // No data set
         assertContentEquals(ByteBufUtil.getBytes(expected), output.encode())
     }

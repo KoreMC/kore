@@ -31,17 +31,30 @@ internal fun FlatWorld.scaffoldingDistance(pos: BlockPos): Int {
 
 private val BlockState.stability get() = properties[STABILITY] as? Int ?: SCAFFOLDING_MAX_DISTANCE
 
+/** The property saying scaffolding shows its bottom frame, since 1.26.70. */
+private const val BOTTOM = "bottom"
+
+/**
+ * [scaffolding] at [pos], [distance] from what holds it up. Since 1.26.70
+ * the client draws the frame along its bottom as the server says: where
+ * it reaches out, rather than standing on the ground or more scaffolding.
+ */
+private fun FlatWorld.scaffoldingWith(pos: BlockPos, scaffolding: BlockState, distance: Int): BlockState? {
+    val bottom = if (BOTTOM in scaffolding.properties) mapOf(BOTTOM to bit(distance > 0 && stateAt(pos.side(Face.DOWN))?.name != SCAFFOLDING)) else emptyMap()
+    return blocks.find(SCAFFOLDING, scaffolding.properties + (STABILITY to distance) + bottom)
+}
+
 /** [scaffolding] at [pos], knowing how far it is from what holds it up, or null if that's too far. */
 internal fun FlatWorld.scaffoldingAt(pos: BlockPos, scaffolding: BlockState): BlockState? {
     val distance = scaffoldingDistance(pos)
     if (distance >= SCAFFOLDING_MAX_DISTANCE) return null
-    return blocks.find(SCAFFOLDING, scaffolding.properties + (STABILITY to distance))
+    return scaffoldingWith(pos, scaffolding, distance)
 }
 
 /** Scaffolding at [pos] with its distance brought up to date, for [joined]. */
 internal fun FlatWorld.scaffoldingShaped(pos: BlockPos, scaffolding: BlockState): BlockState {
     val distance = minOf(scaffoldingDistance(pos), SCAFFOLDING_MAX_DISTANCE)
-    return blocks.find(SCAFFOLDING, scaffolding.properties + (STABILITY to distance)) ?: scaffolding
+    return scaffoldingWith(pos, scaffolding, distance) ?: scaffolding
 }
 
 /**

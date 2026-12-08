@@ -11,8 +11,7 @@ package org.koremc.protocol
  * protocol and add no packs, so it can be older than [title].
  */
 enum class GameVersion(val protocol: Int, val title: String, val baseGameVersion: String) {
-    /** 1.26.66, which speaks protocol 2225 as every 1.26.60 release does. */
-    V1_26_66(2225, "1.26.66", baseGameVersion = "1.26.60"),
+    V1_26_70(2259, "1.26.70", baseGameVersion = "1.26.70"),
     ;
 
     companion object {

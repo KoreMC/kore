@@ -72,8 +72,8 @@ data class ServerConfig(
     val logs: LogSettings = LogSettings(),
     // The version the server list shows and new worlds are saved as. Clients on any of the versions Kore
     // speaks can join, whichever this is: see GameVersion.
-    val protocol: Int = 2225,
-    val version: String = "1.26.66",
+    val protocol: Int = 2259,
+    val version: String = "1.26.70",
 )
 
 fun ServerConfig.toJoinInfo(onlinePlayers: Int, maxPlayers: Int = this.maxPlayers) = JoinInfo(

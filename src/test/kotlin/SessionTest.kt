@@ -128,7 +128,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-private const val PROTOCOL = 2225
+private const val PROTOCOL = 2259
 
 // Packet IDs, for telling apart what the client got.
 private const val ADD_ACTOR = 13
@@ -304,14 +304,14 @@ class SessionTest {
     fun `a matching protocol gets network settings`() {
         clientSends(requestNetworkSettings(PROTOCOL))
 
-        assertContentEquals(bytes(0x8F, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), receivedPacket())
+        assertContentEquals(bytes(0x8F, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), receivedPacket())
     }
 
     @Test
     fun `a client on any version Kore speaks gets network settings`() {
         clientSends(requestNetworkSettings(GameVersion.OLDEST.protocol))
 
-        assertContentEquals(bytes(0x8F, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), receivedPacket())
+        assertContentEquals(bytes(0x8F, 0x01, 0x00, 0x01, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00), receivedPacket())
     }
 
     @Test
@@ -341,7 +341,7 @@ class SessionTest {
         assertEquals("Steve", player?.displayName)
         assertEquals(XUID, player?.xuid)
         assertEquals(true, player?.verified)
-        assertEquals("1.26.66", session.login?.clientInfo?.gameVersion)
+        assertEquals("1.26.70", session.login?.clientInfo?.gameVersion)
 
         val (loginSuccess, packsInfo) = batches.decode(sent.single())
         assertContentEquals(bytes(0x02, 0x00, 0x00, 0x00, 0x00), loginSuccess)
@@ -354,7 +354,7 @@ class SessionTest {
 
         clientSends(clientCacheStatus(supported = true))
         clientSends(packResponse(2, "downloadingfinished"))
-        assertContentEquals(ResourcePackStack(baseGameVersion = "1.26.60").encode(), receivedPacket())
+        assertContentEquals(ResourcePackStack(baseGameVersion = "1.26.70").encode(), receivedPacket())
         assertFalse(session.isLoadingWorld)
 
         clientSends(packResponse(3, "resourcepackstackfinished"))
@@ -462,7 +462,7 @@ class SessionTest {
         }
 
         val lines = packetLog.list.map { it.formattedMessage.substringBefore(" (") }
-        assertTrue(lines.any { it.startsWith("<- network 9876543210123456789: Login(protocol=2225, ") })
+        assertTrue(lines.any { it.startsWith("<- network 9876543210123456789: Login(protocol=2259, ") })
         assertEquals(
             listOf(
                 "<- Steve: RequestChunkRadius(radius=2, maxRadius=2)",

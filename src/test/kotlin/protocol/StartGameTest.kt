@@ -15,16 +15,16 @@ class StartGameTest {
      * definitions for 1.26.51 (protocol 2193), an implementation that shares
      * nothing with Kore's. All 199 bytes were consumed and every field read
      * back as the value below. Protocol 2225 then adds one byte, Mojang's
-     * schema for 1.26.66 says: how far the editor has moved the world on,
+     * schema for 1.26.70 says: how far the editor has moved the world on,
      * after whether it was exported from the editor. If this test fails, the
      * layout has changed.
      */
     private val verified = HexFormat.of().parseHex(
         "0b542a020000003f713d83420000003f000020410000b442393000000000000000000000040000060580010e0100000000" +
             "000000000000000000000000000100080801000000000000000000010400000000000000000000000000" +
-            "07312e32362e3630" + // The base game version
+            "07312e32362e3730" + // The base game version
             "00000000000000000100000000000000000a4b6f726520576f726c6400005000701700000000000000000e636f7272656c617469" +
-            "6f6e2d69640107312e32362e36360a000000000000000000000000000000000000000000000000000000010000000000" +
+            "6f6e2d69640107312e32362e37300a000000000000000000000000000000000000000000000000000000010000000000" +
             "00",
     )
 
@@ -42,8 +42,8 @@ class StartGameTest {
             difficulty = Difficulty.HARD,
             worldSpawn = BlockPos(-3, 64, 7),
             worldName = "Kore World",
-            serverVersion = "1.26.66",
-            baseGameVersion = "1.26.60",
+            serverVersion = "1.26.70",
+            baseGameVersion = "1.26.70",
             time = 6000,
             multiplayerCorrelationId = "correlation-id",
         )

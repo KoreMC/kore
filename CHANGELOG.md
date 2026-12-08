@@ -4,8 +4,11 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
-- Kore speaks protocol **2225**, for Minecraft Bedrock **1.26.66** and the other 1.26.60 releases, and saves worlds as 1.26.66, existing ones too the next time they save.
-  Clients on 1.26.50 (protocol 2193) can no longer join
+- Kore speaks protocol **2259**, for Minecraft Bedrock **1.26.70**, and saves worlds as 1.26.70, existing ones too the next time they save.
+  Clients on older versions, like 1.26.50 (protocol 2193) and 1.26.66 (protocol 2225), can no longer join
+- The game data is from 1.26.70: calcite, packed ice and snow bricks and their stairs, slabs and walls, brittle ice and the ice ball are in it,
+  though Kore doesn't yet know the colours the new blocks show on maps or the light they stop. Locked repeaters show the bar across them, and
+  scaffolding reaching out shows its bottom frame, as 1.26.70 has the server say
 - The game data is from 1.26.60: the frostbite spawn egg, the disc press, icicles and ice crystals are in it, and fire and chorus plants have the
   shapes 1.26.60 gives them. Fire off the ground climbs what catches around it
 - Redstone dust draws as the lines, corners and steps it runs along, rather than a dot, as 1.26.60 has the server say. A world saved before

@@ -39,7 +39,7 @@ class LoginRequestTest {
         assertEquals(XUID, request.identity.xuid)
         assertEquals(uuidFromXuid(XUID), request.identity.uuid)
         assertTrue(sameKey(clientKey, request.identity.publicKey))
-        assertEquals(ClientInfo("1.26.66", 7, "Desktop", "en_GB"), request.clientInfo)
+        assertEquals(ClientInfo("1.26.70", 7, "Desktop", "en_GB"), request.clientInfo)
         assertEquals(token, request.token)
         assertEquals(1, request.chain.size)
     }

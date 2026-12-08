@@ -16,7 +16,7 @@ class SoundsTest {
         val expected = bytes(0x56, 0x0A) + "record.cat".encodeToByteArray() +
             bytes(0x18, 0xE7, 0x07, 0x08) + // 12, -500 and 4, zigzagged
             bytes(0x00, 0x00, 0x80, 0x40, 0x00, 0x00, 0x80, 0x3F) + // Volume 4, pitch 1
-            bytes(0x00, 0x00, 0x01) + handle + bytes(0x00) // Not again, not out of range, the handle, and no place to start from
+            bytes(0x00, 0x00, 0x01) + handle + bytes(0x00, 0x00, 0x00) // Not again, not out of range, the handle, no place to start from, no wait and no entity to follow
         assertContentEquals(expected, sound.encode())
     }
 

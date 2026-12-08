@@ -15,7 +15,7 @@ class ChatTest {
 
     @Test
     fun `a translated message carries its parameters`() {
-        val expected = "09" + "01" + "02" + "02" + "1dc2a765256d756c7469706c617965722e706c617965722e6a6f696e6564" + "01055374657665" + "00" + "00" + "00"
+        val expected = "09" + "01" + "02" + "02" + "1dc2a765256d756c7469706c617965722e706c617965722e6a6f696e6564" + "01055374657665" + "00" + "00" + "00" + "00" // Steve, not queued, then no XUID, platform ID or filtered version
         val joined = Text(Text.TRANSLATION, "§e%multiplayer.player.joined", parameters = listOf("Steve"), needsTranslation = true)
         assertContentEquals(hex(expected), joined.encode())
     }

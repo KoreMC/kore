@@ -92,7 +92,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-private const val PROTOCOL = 2225
+private const val PROTOCOL = 2259
 private const val PLAYER_ENCHANT_OPTIONS = 146
 
 class ContainersTest {

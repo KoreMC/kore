@@ -33,6 +33,7 @@ data class Text(
                 out.writeByte(WITH_PARAMETERS).writeByte(type).writeString(message)
                 out.writeVarUInt(parameters.size)
                 parameters.forEach(out::writeString)
+                out.writeBoolean(false) // Whether to wait for the one showing to go, rather than replace it
             }
             else -> out.writeByte(MESSAGE_ONLY).writeByte(type).writeString(message)
         }

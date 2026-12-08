@@ -186,6 +186,9 @@ class PlacingTest {
         val top = above.side(Face.UP).side(Face.UP)
         repeat(6) { place("minecraft:scaffolding", top, Face.EAST) }
         assertEquals(6, world.stateAt(BlockPos(6, top.y, 0))?.properties?.get("stability"))
+        // Since 1.26.70 the arm shows its bottom frame, over nothing, and the column, standing, doesn't.
+        assertEquals(1.toByte(), world.stateAt(BlockPos(6, top.y, 0))?.properties?.get("bottom"))
+        assertEquals(0.toByte(), world.stateAt(top)?.properties?.get("bottom"))
         assertTrue(placeSaying("minecraft:scaffolding", top, Face.EAST).isEmpty())
 
         // Without the column, nothing holds the rest. The scaffolding above it falls a tick later, and the arm, its distance

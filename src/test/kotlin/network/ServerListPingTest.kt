@@ -11,7 +11,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
 class ServerListPingTest {
-    private val info = JoinInfo(name = "Kore Server", protocol = 2225, version = "1.26.66", level = "Bedrock level", players = 2, maxPlayers = 20, gameType = 1)
+    private val info = JoinInfo(name = "Kore Server", protocol = 2259, version = "1.26.70", level = "Bedrock level", players = 2, maxPlayers = 20, gameType = 1)
     private val ping = ServerListPing(serverId = 42, port = 19132, portV6 = 19133, status = { info })
 
     private val magic = ByteBufUtil.decodeHexDump("00ffff00fefefefefdfdfdfd12345678")
@@ -27,7 +27,7 @@ class ServerListPingTest {
         assertEquals(42L, pong.readLong())
         assertEquals(magic.toList(), ByteBufUtil.getBytes(pong.readBytes(16)).toList())
         val advertised = pong.readCharSequence(pong.readUnsignedShort(), Charsets.UTF_8).toString()
-        assertEquals("MCPE;Kore Server;2225;1.26.66;2;20;42;Bedrock level;Creative;1;19132;19133;0;", advertised)
+        assertEquals("MCPE;Kore Server;2259;1.26.70;2;20;42;Bedrock level;Creative;1;19132;19133;0;", advertised)
     }
 
     @Test

@@ -29,7 +29,7 @@ class PlayersTest {
         cape = SkinImage.NONE,
         capeId = "",
         geometry = "{}".encodeToByteArray(),
-        geometryEngineVersion = "1.26.66".encodeToByteArray(),
+        geometryEngineVersion = "1.26.70".encodeToByteArray(),
         animationData = ByteArray(0),
         slimArms = false,
         colour = 0xFFB37B62.toInt(),
@@ -56,7 +56,7 @@ class PlayersTest {
             "02000000" + "01000000" + "080102030405060708" + // Its image
             "01" + "01000000" + "01000000" + "0409090909" + "01" + "00000040" + "01" + // A blinking head, two frames
             "00000000" + "00000000" + "00" + // No cape
-            "027b7d" + "07312e32362e3636" + "00" + "00" + "0d63313865363561615f416c6578" + // Geometry, its version, animation data, cape and full ID
+            "027b7d" + "07312e32362e3730" + "00" + "00" + "0d63313865363561615f416c6578" + // Geometry, its version, animation data, cape and full ID
             "01" + "627bb3ff" + "00" + "00" + // Wide arms, the colour as little-endian ARGB, no persona pieces or tints
             "0001000001" + "0474727565" + "0468617368" + // Flags, trusted, profile hash
             "000000" + "00000000" // Not a teacher, host or split screen player, and no colour
@@ -127,14 +127,14 @@ class PlayersTest {
             put("SkinGeometryData", JsonPrimitive(""))
         }
 
-        val skin = skinFrom(clientData, gameVersion = "1.26.66")
+        val skin = skinFrom(clientData, gameVersion = "1.26.70")
 
         assertEquals(2, skin.image.width)
         assertEquals(0, skin.cape.width)
         assertEquals(1, skin.animations.size)
         assertEquals("""{"geometry":{"default":"geometry.humanoid.customSlim"}}""", skin.resourcePatch.decodeToString())
         assertEquals("{}", skin.geometry.decodeToString()) // No geometry of its own
-        assertEquals("1.26.66", skin.geometryEngineVersion.decodeToString())
+        assertEquals("1.26.70", skin.geometryEngineVersion.decodeToString())
         assertEquals(true, skin.slimArms)
         assertEquals(0xFFB37B62.toInt(), skin.colour)
         assertEquals(true, skin.persona)

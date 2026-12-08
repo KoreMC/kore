@@ -84,6 +84,7 @@ data class CommandOutput(val origin: CommandOrigin, val messages: List<CommandMe
             out.writeBoolean(message.success)
             out.writeVarUInt(message.parameters.size)
             message.parameters.forEach(out::writeString)
+            out.writeBoolean(false) // Rawtext for the client to show instead
         }
         out.writeBoolean(false) // A data set, which only automation asks for
     }

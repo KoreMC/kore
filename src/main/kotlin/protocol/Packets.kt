@@ -12,7 +12,7 @@ import org.koremc.world.Vec3
 import java.util.EnumSet
 import java.util.UUID
 
-// Packet IDs and layouts follow Mojang's protocol schemas for 1.26.66 (protocol 2225), and any a
+// Packet IDs and layouts follow Mojang's protocol schemas for 1.26.70 (protocol 2259), and any a
 // GameVersion changes, for it, as each has them: https://github.com/Mojang/bedrock-protocol-docs
 private const val LOGIN = 1
 private const val PLAY_STATUS = 2
@@ -223,6 +223,7 @@ data class NetworkSettings(
         out.writeBoolean(clientThrottle)
         out.writeByte(clientThrottleThreshold)
         out.writeFloatLE(clientThrottleScalar)
+        out.writeByte(0) // How NetherNet recovers lost packets: the default way
     }
 }
 
@@ -306,7 +307,7 @@ data class ResourcePacksInfo(
 /** The order to apply packs in. Kore's is empty: just the vanilla packs the client already has. */
 data class ResourcePackStack(
     /**
-     * The game version whose vanilla packs to build on, like "1.26.60".
+     * The game version whose vanilla packs to build on, like "1.26.70".
      * Sending `*` instead left blocks new in 26.50 without textures, and
      * other servers send their game version.
      */

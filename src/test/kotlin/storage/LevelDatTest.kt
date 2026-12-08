@@ -33,7 +33,7 @@ class LevelDatTest {
         directory.toFile().deleteRecursively()
     }
 
-    private fun create() = LevelDat.create("Test", classic, BlockPos(0, -60, 0), GameMode.CREATIVE, Difficulty.EASY, seed = 42, cheats = true, version = "1.26.66", protocol = 2225)
+    private fun create() = LevelDat.create("Test", classic, BlockPos(0, -60, 0), GameMode.CREATIVE, Difficulty.EASY, seed = 42, cheats = true, version = "1.26.70", protocol = 2259)
 
     @Test
     fun `a new world's settings are the game's defaults, with the flat layers, spawn and versions Kore says, and read back as written`() {
@@ -52,7 +52,7 @@ class LevelDatTest {
         assertEquals(classic, read.flatLayers(blocks))
         assertEquals(1, read.data.getInt("GameType"))
         assertEquals(1, read.data.getInt("Difficulty"))
-        assertEquals(listOf(1, 26, 66, 0, 0), read.data.getList("lastOpenedWithVersion", org.cloudburstmc.nbt.NbtType.INT))
+        assertEquals(listOf(1, 26, 70, 0, 0), read.data.getList("lastOpenedWithVersion", org.cloudburstmc.nbt.NbtType.INT))
         assertTrue(read.data.getBoolean("dodaylightcycle"))
     }
 
@@ -75,7 +75,7 @@ class LevelDatTest {
     @Test
     fun `updating the settings changes only what Kore has a say in, keeping the rest as the game left them`() {
         val saved = create().with { putString("customSetting", "kept").putInt("Time", 6000) }
-        val updated = saved.updated(BlockPos(8, -50, 8), GameMode.SURVIVAL, Difficulty.HARD, cheats = false, version = "1.26.60", protocol = 2200)
+        val updated = saved.updated(BlockPos(8, -50, 8), GameMode.SURVIVAL, Difficulty.HARD, cheats = false, version = "1.26.70", protocol = 2200)
         assertEquals("kept", updated.data.getString("customSetting"))
         assertEquals(6000, updated.data.getInt("Time"))
         assertEquals(BlockPos(8, -50, 8), updated.spawn)

@@ -10,6 +10,7 @@ import java.nio.file.Path
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 class VanillaDataTest {
@@ -231,9 +232,14 @@ class VanillaDataTest {
         assertEquals(ToolKind.SHEARS, vanilla.mining["minecraft:white_wool_stairs"]?.tool)
         assertTrue(vanilla.mining.getValue("minecraft:bedrock").unbreakable)
 
-        // Every block state's map colour and the light it stops and gives off, by the same network IDs Kore hashes.
+        // Every block state's map colour and the light it stops and gives off, by the same network IDs Kore hashes,
+        // but for the blocks new in 1.26.70, which AllayMC hasn't dumped yet. Repeaters' and scaffolding's new states
+        // take what it says of their old ones.
         val missing = vanilla.blocks.states.filter { it.networkId !in vanilla.traits }
-        assertEquals(emptyList(), missing.map { it.name }.distinct())
+        assertEquals(emptyList(), missing.map { it.name }.distinct().filter { it !in NEW_IN_1_26_70 })
+        val locked = vanilla.blocks.stateOf("minecraft:unpowered_repeater", vanilla.blocks.defaultOf("minecraft:unpowered_repeater")!!.properties + ("locked" to 1.toByte()))
+        assertEquals(vanilla.traits[vanilla.blocks.defaultOf("minecraft:unpowered_repeater")!!.networkId], vanilla.traits[locked.networkId])
+        assertTrue(locked.networkId in vanilla.traits)
         assertEquals(BlockTrait(0xFF707070.toInt(), Tint.NONE, 15), vanilla.traits[blockStateHash("minecraft:stone", emptyMap())])
         assertEquals(Tint.GRASS, vanilla.traits[blockStateHash("minecraft:grass_block", emptyMap())].tint)
         assertEquals(0, vanilla.traits[blockStateHash("minecraft:glass", emptyMap())].mapColour)
@@ -245,6 +251,20 @@ class VanillaDataTest {
         for (name in listOf("minecraft:shelf_mushroom", "minecraft:poplar_shelf", "minecraft:white_wool_stairs", "minecraft:red_concrete_slab")) {
             assertTrue(name in creative, "$name is missing from the creative inventory")
         }
+    }
+
+    @Test
+    fun `a state the block states don't name takes what they say of another state of its block`() {
+        val known = BlockState("minecraft:bedrock", NbtMap.builder().putByte("infiniburn_bit", 0).build(), version = 1)
+        val newer = BlockState("minecraft:bedrock", NbtMap.builder().putByte("infiniburn_bit", 1).build(), version = 1)
+        val unknown = BlockState("minecraft:mystery", NbtMap.EMPTY, version = 1)
+        val traits = readBlockTraits(
+            """[{"blockStateHash": ${known.networkId.toUInt()}, "mapColor": "#707070ff", "name": "minecraft:bedrock", "tintMethod": "None", "lightDampening": 15}]""",
+            BlockPalette(listOf(known, newer, unknown)),
+        )
+
+        assertEquals(BlockTrait(0xFF707070.toInt(), Tint.NONE, 15), traits[newer.networkId])
+        assertFalse(unknown.networkId in traits)
     }
 
     @Test
@@ -320,4 +340,12 @@ class VanillaDataTest {
 
     private fun items(vararg entries: Pair<String, Int>) =
         entries.joinToString(",", "[", "]") { (name, id) -> """{"name": "$name", "id": $id, "version": 2, "componentBased": false}""" }
+}
+
+/** The blocks new in 1.26.70, which AllayMC's block states don't have yet, so Kore knows nothing of their map colours or light. */
+private val NEW_IN_1_26_70 = setOf(
+    "minecraft:brittle_ice", "minecraft:calcite_pillar", "minecraft:chiseled_packed_ice", "minecraft:chiseled_soulshale",
+    "minecraft:packed_ice_bricks", "minecraft:polished_calcite", "minecraft:polished_calcite_bricks", "minecraft:snow_bricks",
+) + listOf("calcite", "polished_calcite", "polished_calcite_brick", "packed_ice_brick", "snow_brick").flatMap { family ->
+    listOf("_slab", "_double_slab", "_stairs", "_wall").map { "minecraft:$family$it" }
 }

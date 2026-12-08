@@ -22,7 +22,7 @@ import kotlin.test.assertTrue
 class FlatPresetsTest {
     private val blocks get() = data.blocks
     private val directory = createTempDirectory("kore-presets")
-    private val settings = WorldSettings(GameMode.CREATIVE, Difficulty.NORMAL, cheats = true, seed = 7, version = "1.26.66", protocol = 2225)
+    private val settings = WorldSettings(GameMode.CREATIVE, Difficulty.NORMAL, cheats = true, seed = 7, version = "1.26.70", protocol = 2259)
 
     @BeforeTest
     fun needGameData() = assumeGameData()
