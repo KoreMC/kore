@@ -699,6 +699,10 @@ private const val ATTACK_STRONG = "attack.strong"
 private const val ATTACK_NO_DAMAGE = "attack.nodamage"
 private const val PLAYER_ENTITY = "minecraft:player"
 
+/** How far under a player's eyes and ahead of them something they throw leaves their hand, where its sound comes from. */
+private const val THROW_SOUND_DROP = 0.2f
+private const val THROW_SOUND_AHEAD = 0.15
+
 /** A bow, and a crossbow, and what they shoot, as the game names them, and where a loaded crossbow's NBT keeps what it's loaded with. */
 private const val BOW = "minecraft:bow"
 private const val CROSSBOW = "minecraft:crossbow"
@@ -2228,7 +2232,10 @@ class Session(
             send(PlayerStartItemCooldown(cooldown.category, cooldown.ticks))
         }
         if (!creative) inventory.remove(heldSlot)
-        showAround(position.toBlockPos(), LevelSoundEvent(LevelSoundEvent.THROW, position, -1, entityType = PLAYER_ENTITY))
+        // The thrower's own sound, which the client plays at their pitch only when it knows whose it is, from their hand, as the game has it.
+        val facing = Math.toRadians(yaw.toDouble())
+        val hand = Vec3((from.x - sin(facing) * THROW_SOUND_AHEAD).toFloat(), from.y - THROW_SOUND_DROP, (from.z + cos(facing) * THROW_SOUND_AHEAD).toFloat())
+        showAround(hand.toBlockPos(), LevelSoundEvent(LevelSoundEvent.THROW, hand, -1, entityType = PLAYER_ENTITY, entityId = entityId))
         log.debug("{} threw {}", name, kind.name.lowercase())
     }
 
@@ -5329,12 +5336,12 @@ private const val ITEM_EYE_HEIGHT = 0.2125f
 /** How many bits a snowball or an egg bursts into where it hits. */
 private const val BURST_PARTICLES = 6
 
-/** What everyone around sees and hears of [kind] landing [at]: a snowball's puff, an egg smashing, in bits of its own colour, or an ender pearl's flash. */
+/** What everyone around sees and hears of [kind] landing [at]: a snowball's puff, an egg smashing, in bits of its own colour, an ice ball breaking into bits, or an ender pearl's flash. */
 private fun burst(kind: ProjectileKind, at: Vec3, game: GameData): List<ServerPacket> = when {
     kind == ProjectileKind.SNOWBALL -> List(BURST_PARTICLES) { LevelEvent(LevelEvent.PARTICLE_SNOWBALL_POOF, at, 0) }
-    kind.egg -> {
-        val egg = (kind.item?.let { game.items.of(it) }?.item?.runtimeId ?: 0) shl Short.SIZE_BITS
-        List(BURST_PARTICLES) { LevelEvent(LevelEvent.PARTICLE_ITEM_BREAK, at, egg) }
+    kind.egg || kind == ProjectileKind.ICE_BALL -> {
+        val bits = (kind.item?.let { game.items.of(it) }?.item?.runtimeId ?: 0) shl Short.SIZE_BITS
+        List(BURST_PARTICLES) { LevelEvent(LevelEvent.PARTICLE_ITEM_BREAK, at, bits) }
     }
     else -> listOf(LevelEvent(LevelEvent.PARTICLES_TELEPORT, at, 0), LevelSoundEvent(LevelSoundEvent.TELEPORT, at, -1))
 }

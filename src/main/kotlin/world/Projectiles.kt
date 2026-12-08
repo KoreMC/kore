@@ -125,6 +125,8 @@ enum class ProjectileKind(
     val tilt: Float = 0f,
 ) {
     SNOWBALL("minecraft:snowball", "minecraft:snowball", "Snowball", drop = EYE_DROP),
+    // A frostbite's, which flies as a snowball does, and does nobody harm either, but breaks into bits of ice.
+    ICE_BALL("minecraft:ice_ball", "minecraft:ice_ball", "Ice Ball", drop = EYE_DROP),
     EGG("minecraft:egg", EGG_ENTITY, "Egg", climate = 0),
     BROWN_EGG("minecraft:brown_egg", EGG_ENTITY, "Egg", climate = 1),
     BLUE_EGG("minecraft:blue_egg", EGG_ENTITY, "Egg", climate = 2),

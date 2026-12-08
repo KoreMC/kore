@@ -203,8 +203,9 @@ class ProjectilesTest {
     }
 
     @Test
-    fun `snowballs, eggs and ender pearls are thrown, and an ender pearl has its thrower wait a second`() {
+    fun `snowballs, ice balls, eggs and ender pearls are thrown, and an ender pearl has its thrower wait a second`() {
         assertEquals(ProjectileKind.SNOWBALL, ProjectileKind.thrownFrom("minecraft:snowball"))
+        assertEquals(ProjectileKind.ICE_BALL, ProjectileKind.thrownFrom("minecraft:ice_ball"))
         // Eggs of every colour are the game's egg, in their climate variant.
         assertEquals(listOf(0, 1, 2), listOf("minecraft:egg", "minecraft:brown_egg", "minecraft:blue_egg").map { ProjectileKind.thrownFrom(it)?.climate })
         assertTrue(ProjectileKind.thrownFrom("minecraft:blue_egg")!!.egg)

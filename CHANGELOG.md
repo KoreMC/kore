@@ -4,6 +4,8 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Ice balls are thrown, as snowballs are, and break into bits of ice where they land. A throw sounds as the thrower's own, from their
+  hand, so the client plays it as the game does rather than at a pitch of its own
 - Items newer than the data that says how many stack, like Flurry and poplar boats and signs, stack as the items named like
   them do, rather than to 64, and straw beds and cushions to 16, as the game has them. Picking up a second Flurry no longer stacks it
 - Flurry, by Hyper Potions, the music disc 1.26.70 adds, plays in jukeboxes, for two minutes and 35 seconds, and a comparator reads 7 from it
