@@ -43,6 +43,8 @@ data class VanillaData(
     val enchantments: Enchantments = Enchantments.NONE,
     /** The colour each block state shows on maps, and the light it stops, by network ID. */
     val traits: BlockTraits = BlockTraits.NONE,
+    /** The collision shapes blocks name in their geometry, which go to every client before `StartGame`. */
+    val voxelShapes: List<VoxelShape> = emptyList(),
 ) {
     companion object {
         /**
@@ -70,6 +72,7 @@ data class VanillaData(
                 recipes = readRecipes(directory.resolve("recipes.json").readText(), ItemStacks(items, creative, blocks), blocks, tags),
                 enchantments = readEnchantments(directory.resolve("enchantments.json").readText(), items),
                 traits = readBlockTraits(directory.resolve("block_states.json").readText(), blocks),
+                voxelShapes = readVoxelShapes(directory.resolve("voxel_shapes.json").readText()),
             )
         }
     }

@@ -6,6 +6,7 @@ import org.cloudburstmc.nbt.NbtMap
 import org.koremc.registry.BiomeDefinition
 import org.koremc.registry.ItemDefinition
 import org.koremc.registry.ItemVersion
+import org.koremc.registry.VoxelShape
 import org.koremc.world.BlockPos
 import org.koremc.world.Vec3
 import kotlin.test.Test
@@ -208,8 +209,33 @@ class PacketsTest {
     }
 
     @Test
-    fun `empty voxel shapes are two empty lists and a zero count`() {
-        assertContentEquals(bytes(0xD1, 0x02, 0x00, 0x00, 0x00, 0x00), VoxelShapes.encode())
+    fun `voxel shapes start with nothing and the whole block, then each shape by name, as a grid of bits, as the game's server sends them`() {
+        val anvil = VoxelShape(
+            "minecraft:anvil",
+            listOf(
+                listOf(2f, 0f, 2f, 14f, 4f, 14f), listOf(4f, 4f, 3f, 12f, 5f, 13f), listOf(6f, 5f, 4f, 10f, 16f, 12f), listOf(3f, 10f, 0f, 6f, 16f, 16f),
+                listOf(6f, 10f, 0f, 13f, 16f, 4f), listOf(6f, 10f, 12f, 13f, 16f, 16f), listOf(10f, 10f, 4f, 13f, 16f, 12f),
+            ),
+        )
+        val expected = Unpooled.buffer().writeVarUInt(337).writeVarUInt(3)
+        fun edges(vararg sixteenths: Int) = expected.writeVarUInt(sixteenths.size).also { buffer -> sixteenths.forEach { buffer.writeFloatLE(it / 16f) } }
+        // Nothing: no cells, and one edge along each axis.
+        expected.writeByte(0).writeByte(0).writeByte(0).writeVarUInt(0)
+        repeat(3) { edges(0) }
+        // The whole block: one solid cell.
+        expected.writeByte(1).writeByte(1).writeByte(1).writeVarUInt(1).writeByte(1)
+        repeat(3) { edges(0, 16) }
+        // The anvil, as the game's own server sends it.
+        val cells = ByteBufUtil.decodeHexDump("3e0000e00300fe3e0ee0efe320fe3e0ee0ef0300fe3e000000")
+        expected.writeByte(7).writeByte(4).writeByte(7).writeVarUInt(cells.size).writeBytes(cells)
+        edges(2, 3, 4, 6, 10, 12, 13, 14)
+        edges(0, 4, 5, 10, 16)
+        edges(0, 2, 3, 4, 12, 13, 14, 16)
+        expected.writeVarUInt(3)
+        listOf("minecraft:empty", "minecraft:unit_cube", "minecraft:anvil").forEachIndexed { handle, name -> expected.writeString(name).writeShortLE(handle) }
+        expected.writeShortLE(0)
+
+        assertContentEquals(ByteBufUtil.getBytes(expected), VoxelShapes(listOf(anvil)).encode())
     }
 
     @Test

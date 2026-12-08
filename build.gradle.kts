@@ -67,6 +67,7 @@ fun tool(name: String, main: String, what: String) = tasks.register<JavaExec>(na
 tool("protocolDiff", "ProtocolDiff", "Shows how the packets Kore speaks change between two tags of Mojang's protocol docs: --args=\"v1.26.66 v1.26.70\"")
 tool("serverInfo", "ServerInfo", "Asks a server on the local network, as Mojang's dedicated server, its name, protocol and version: --args=\"127.0.0.1\"")
 tool("blockPalette", "BlockPalette", "Builds the block palette from Mojang's block list for a tag of bedrock-samples, and compares it with data/: --args=\"v1.26.70.2 [--write]\"")
+tool("voxelShapes", "VoxelShapeData", "Builds data/voxel_shapes.json, the collision shapes blocks name, from bedrock-samples at a tag, or a download of it: --args=\"v1.26.70.26-preview [--samples=path] [--write]\"")
 
 application {
     mainClass = "org.koremc.MainKt"

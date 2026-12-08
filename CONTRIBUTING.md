@@ -118,7 +118,7 @@ The compiler now tells you when a new packet isn't handled. That's the kind of s
 
 ### Updating to a New Release
 
-Mojang publishes what changes with each release, and two Gradle tasks read it:
+Mojang publishes what changes with each release, and these Gradle tasks read it:
 
 - `gradlew protocolDiff --args="v1.26.66 v1.26.70"` compares two tags of [Mojang's protocol docs](https://github.com/Mojang/bedrock-protocol-docs),
   which give a JSON schema for every packet. It finds the packets Kore speaks in its source, and lists each one whose layout changed,
@@ -129,11 +129,14 @@ Mojang publishes what changes with each release, and two Gradle tasks read it:
   Add `--write` to replace that file. The list gives each property every value any block takes, and leaves out blocks players never see, so
   [`block_palette_overrides.json`](src/tools/resources/block_palette_overrides.json) says what it doesn't. A new block with fewer values than
   the list gives shows as states only in Mojang's list; narrow it there. The tool warns of overrides that no longer fit.
+- `gradlew voxelShapes --args="v1.26.70.26-preview"` builds `data/voxel_shapes.json`, the collision shapes blocks name in their geometry,
+  from the shapes in bedrock-samples at a tag, or in a copy downloaded with `--samples=`, a folder or a release's zip, and says which differ.
+  Add `--write` to replace the file. Kore sends them before `StartGame`; without them the client gives every block no shape.
 - `gradlew serverInfo --args="127.0.0.1"` asks a server on the local network what it is, as games looking for LAN worlds do: its name,
   protocol and version. Run a new release of Mojang's dedicated server with `enable-lan-visibility=true` to learn the protocol it speaks
   before the docs are out. A running game holds the port the server needs for this, so close the game first.
 
-The first two fetch what they read into `build/mojang/`.
+The first three fetch what they read into `build/mojang/`.
 
 ## Pull Request Process
 

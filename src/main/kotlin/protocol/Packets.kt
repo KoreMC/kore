@@ -7,8 +7,10 @@ import org.cloudburstmc.nbt.NbtMap
 import org.cloudburstmc.nbt.NbtType
 import org.koremc.registry.BiomeDefinition
 import org.koremc.registry.ItemDefinition
+import org.koremc.registry.VoxelShape
 import org.koremc.world.BlockPos
 import org.koremc.world.Vec3
+import java.util.BitSet
 import java.util.EnumSet
 import java.util.UUID
 
@@ -421,16 +423,53 @@ data object JigsawStructureData : ServerPacket {
 }
 
 /**
- * Collision shapes for custom blocks. Kore has none, but Mojang's docs say
- * to always send this before `StartGame` too.
+ * The collision shapes the game's blocks name in their geometry, sent
+ * before `StartGame`, as Mojang's docs say to. The client finds each
+ * block's shape here by name, so without them it gives every block none,
+ * and says so in its content log. The game's own two come first, nothing
+ * and the whole block, then the rest by name, each numbered by its place,
+ * as the game's own server sends them.
+ *
+ * Each shape is a grid of cells, split where its boxes' sides are, and a
+ * bit for each cell, whether it's solid, x outermost and z innermost, the
+ * lowest bit first.
  */
-data object VoxelShapes : ServerPacket {
+class VoxelShapes(shapes: List<VoxelShape>) : ServerPacket {
     override val id get() = VOXEL_SHAPES
 
+    private val all = listOf(VoxelShape(EMPTY, emptyList()), VoxelShape(UNIT_CUBE, listOf(listOf(0f, 0f, 0f, 16f, 16f, 16f)))) +
+        shapes.filter { it.name != EMPTY && it.name != UNIT_CUBE }.sortedBy { it.name }
+
     override fun encodeBody(out: ByteBuf) {
-        out.writeVarUInt(0) // Shapes
-        out.writeVarUInt(0) // Shape names
+        out.writeVarUInt(all.size)
+        for (shape in all) writeShape(out, shape.boxes)
+        out.writeVarUInt(all.size)
+        all.forEachIndexed { handle, shape -> out.writeString(shape.name).writeShortLE(handle) }
         out.writeShortLE(0) // Custom shapes among them
+    }
+
+    private fun writeShape(out: ByteBuf, boxes: List<List<Float>>) {
+        // Where the cells split along each axis, in sixteenths: an empty shape has one place, and no cells.
+        val edges = (0 until 3).map { axis -> boxes.flatMap { listOf(it[axis], it[axis + 3]) }.distinct().sorted().ifEmpty { listOf(0f) } }
+        val (xs, ys, zs) = edges.map { it.size - 1 }
+        val solid = BitSet(xs * ys * zs)
+        for (box in boxes) {
+            val (x, y, z) = (0 until 3).map { axis -> edges[axis].indexOf(box[axis]) until edges[axis].indexOf(box[axis + 3]) }
+            for (i in x) for (j in y) for (k in z) solid.set((i * ys + j) * zs + k)
+        }
+        out.writeByte(xs).writeByte(ys).writeByte(zs)
+        val cells = solid.toByteArray().copyOf((xs * ys * zs + 7) / 8)
+        out.writeVarUInt(cells.size).writeBytes(cells)
+        for (axis in edges) {
+            out.writeVarUInt(axis.size)
+            for (edge in axis) out.writeFloatLE(edge / SIXTEENTHS)
+        }
+    }
+
+    private companion object {
+        const val EMPTY = "minecraft:empty"
+        const val UNIT_CUBE = "minecraft:unit_cube"
+        const val SIXTEENTHS = 16f
     }
 }
 

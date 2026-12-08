@@ -4,6 +4,8 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Kore sends the collision shapes blocks name, as the game's own server does, from Mojang's samples. Without them the client gave every
+  block no shape and filled its content log saying so. `gradlew voxelShapes` builds them for a new release
 - A grown shelf mushroom drops two of itself, as Mojang's loot tables have it
 - Ice balls are thrown, as snowballs are, and shatter where they land, with their own crackle and break. Whatever's thrown makes its own
   sound leaving the thrower's hand, as 1.26.60 has it, rather than the eye of ender's launch the client plays for a throw by a player

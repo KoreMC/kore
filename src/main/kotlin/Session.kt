@@ -154,7 +154,6 @@ import org.koremc.protocol.UpdateAttributes
 import org.koremc.protocol.UpdateBlock
 import org.koremc.protocol.UpdatePlayerGameType
 import org.koremc.protocol.UpdateSoundData
-import org.koremc.protocol.VoxelShapes
 import org.koremc.protocol.abilitiesFor
 import org.koremc.protocol.decodeClientPacket
 import org.koremc.protocol.encode
@@ -1359,7 +1358,7 @@ class Session(
         val spawn = world.spawn
         send(
             JigsawStructureData,
-            VoxelShapes,
+            game.voxelShapes,
             StartGame(
                 entityId = entityId,
                 runtimeId = entityId,

@@ -6,6 +6,7 @@ import org.koremc.protocol.CraftingData
 import org.koremc.protocol.CreativeContent
 import org.koremc.protocol.ItemRegistry
 import org.koremc.protocol.ServerPacket
+import org.koremc.protocol.VoxelShapes
 import org.koremc.registry.BlockTraits
 import org.koremc.registry.CreativeInventory
 import org.koremc.registry.Enchantments
@@ -50,6 +51,8 @@ class GameData(
     /** Where players' own data is kept between sessions. */
     val players: PlayerSaves = PlayerSaves.NONE,
     maxPlayers: Int = ServerConfig().maxPlayers,
+    /** The collision shapes blocks name, which go before `StartGame`. */
+    val voxelShapes: VoxelShapes = VoxelShapes(emptyList()),
 ) {
     /** The most players on the server at once: server.properties says, until `/setmaxplayers` changes it. */
     @Volatile
@@ -75,6 +78,7 @@ class GameData(
             traits = vanilla.traits,
             players = players,
             maxPlayers = maxPlayers,
+            voxelShapes = VoxelShapes(vanilla.voxelShapes),
         )
     }
 }
