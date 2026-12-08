@@ -4,6 +4,10 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Items, experience orbs and firework rockets move against the shapes the game gives each block, from AllayMC's data, rather than
+  Kore's rough heights: they land on a fence's or wall's top, half a block up, rest in a cauldron or a hopper's bowl, and pass beside
+  panes, bars and lanterns where there's room. Ice, packed ice and blue ice let things slide further, and slime and honey less, as
+  each block's friction has it. The blocks 1.26.70 adds borrow the shape of the block of their kind
 - Ice crystals, icicles and red shrubs can be placed. The game defines their items in data, naming the block each places, which Kore
   now reads, along with the blocks such an item goes on, where it names them. A red shrub needs ground under it, and gives way to a
   block placed into it, as short grass does

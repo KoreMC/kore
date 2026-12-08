@@ -240,7 +240,7 @@ class VanillaDataTest {
         val locked = vanilla.blocks.stateOf("minecraft:unpowered_repeater", vanilla.blocks.defaultOf("minecraft:unpowered_repeater")!!.properties + ("locked" to 1.toByte()))
         assertEquals(vanilla.traits[vanilla.blocks.defaultOf("minecraft:unpowered_repeater")!!.networkId], vanilla.traits[locked.networkId])
         assertTrue(locked.networkId in vanilla.traits)
-        assertEquals(BlockTrait(0xFF707070.toInt(), Tint.NONE, 15), vanilla.traits[blockStateHash("minecraft:stone", emptyMap())])
+        assertEquals(BlockTrait(0xFF707070.toInt(), Tint.NONE, 15, collision = listOf(CollisionBox(0.0, 0.0, 0.0, 1.0, 1.0, 1.0))), vanilla.traits[blockStateHash("minecraft:stone", emptyMap())])
         assertEquals(Tint.GRASS, vanilla.traits[blockStateHash("minecraft:grass_block", emptyMap())].tint)
         assertEquals(0, vanilla.traits[blockStateHash("minecraft:glass", emptyMap())].mapColour)
         assertEquals(15, vanilla.traits[blockStateHash("minecraft:glowstone", emptyMap())].lightEmission)

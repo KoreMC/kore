@@ -27,7 +27,7 @@ internal const val HOPPER_LOCKED = "toggle_bit"
 internal const val HOPPER_BOWL = 0.6875
 
 /** How close to a surface counts as on it, for an item resting in a hopper's bowl. */
-private const val TOUCHING = 1e-3
+private const val IN_BOWL = 1e-3
 
 /** A hopper, and how long it waits before it next moves items. */
 class Hopper : Machine(HOPPER_SLOTS) {
@@ -258,5 +258,5 @@ private fun FlatWorld.pull(
  */
 private fun reachesInto(item: ItemEntity, pos: BlockPos): Boolean {
     val (x, y, z) = item.position
-    return x >= pos.x && x < pos.x + 1 && z >= pos.z && z < pos.z + 1 && y >= pos.y + HOPPER_BOWL - TOUCHING && y < pos.y + 2
+    return x >= pos.x && x < pos.x + 1 && z >= pos.z && z < pos.z + 1 && y >= pos.y + HOPPER_BOWL - IN_BOWL && y < pos.y + 2
 }

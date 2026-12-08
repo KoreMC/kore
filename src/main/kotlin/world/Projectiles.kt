@@ -418,7 +418,7 @@ internal fun FlatWorld.tickProjectiles(targets: Map<Long, Box>, eyes: Map<Long, 
         }
         val stuck = projectile.stuckIn
         if (stuck != null) {
-            if (stateAt(stuck)?.solidHeights() != null) {
+            if (collisionAt(stuck).isNotEmpty()) {
                 val stuckFor = projectile.stayStuck()
                 if (projectile.loyalty > 0 && home != null && stuckFor > LOYALTY_WAIT) projectile.setOffBack()
                 else if (projectile.kind == ProjectileKind.ARROW && stuckFor > ARROW_LIFETIME) removeProjectile(projectile.id)
@@ -480,15 +480,9 @@ private fun FlatWorld.flyRocket(rocket: Projectile, velocity: Vec3, hits: Mutabl
         removeProjectile(rocket.id)
         return
     }
-    var box = Box.around(rocket.position)
-    val dy = clip(box, Axis.Y, velocity.y.toDouble())
-    box = box.shifted(Axis.Y, dy)
-    val dx = clip(box, Axis.X, velocity.x.toDouble())
-    box = box.shifted(Axis.X, dx)
-    val dz = clip(box, Axis.Z, velocity.z.toDouble())
-    box = box.shifted(Axis.Z, dz)
-    fun held(moved: Double, wanted: Float) = if (moved != wanted.toDouble()) 0f else wanted
-    rocket.flown(box.bottom(), Vec3(held(dx, velocity.x), held(dy, velocity.y), held(dz, velocity.z)))
+    val moved = move(Box.around(rocket.position), velocity.x.toDouble(), velocity.y.toDouble(), velocity.z.toDouble())
+    fun held(stopped: Boolean, wanted: Float) = if (stopped) 0f else wanted
+    rocket.flown(moved.box.bottom(), Vec3(held(moved.stoppedX, velocity.x), held(moved.stoppedY, velocity.y), held(moved.stoppedZ, velocity.z)))
 }
 
 /** Flies a returning [trident] a tick toward [eyes], whoever threw it: it rises toward them, and is drawn their way, the harder for each level of Loyalty. */
@@ -526,8 +520,7 @@ private fun FlatWorld.firstBlockBetween(from: Vec3, to: Vec3): Pair<Double, Bloc
 private fun FlatWorld.solidIn(box: Box): BlockPos? {
     for (x in blocksIn(box, 0)) for (y in blocksIn(box, 1)) for (z in blocksIn(box, 2)) {
         val pos = BlockPos(x, y, z)
-        val heights = stateAt(pos)?.solidHeights() ?: continue
-        if (y + heights.start < box.max[1] && y + heights.endInclusive > box.min[1]) return pos
+        if (collisionAt(pos).any { it.overlaps(box) }) return pos
     }
     return null
 }

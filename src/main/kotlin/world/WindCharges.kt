@@ -80,8 +80,7 @@ internal fun FlatWorld.clearBetween(from: Vec3, to: Vec3): Boolean {
         val x = from.x + (to.x - from.x) * share
         val y = from.y + (to.y - from.y) * share
         val z = from.z + (to.z - from.z) * share
-        val heights = stateAt(BlockPos(floor(x).toInt(), floor(y).toInt(), floor(z).toInt()))?.solidHeights() ?: continue
-        if (y - floor(y) in heights) return false
+        if (solidAt(x.toDouble(), y.toDouble(), z.toDouble())) return false
     }
     return true
 }

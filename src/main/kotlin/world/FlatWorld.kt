@@ -8,6 +8,7 @@ import org.koremc.registry.AIR_NETWORK_ID
 import org.koremc.registry.BlockPalette
 import org.koremc.registry.BlockState
 import org.koremc.registry.BlockTraits
+import org.koremc.registry.CollisionBox
 import org.koremc.registry.Fuel
 import org.koremc.registry.ItemStack
 import org.koremc.registry.ItemStacks
@@ -55,6 +56,9 @@ class FlatWorld(
     private val drifting: BlockState? = layers.lastOrNull()?.takeIf { it.name == SNOW_LAYER && climate.snowCover > 0 }
     private val snowCover = climate.snowCover
     private val driftY = MIN_Y + layers.size - 1
+
+    /** Each block state's collision shape, by network ID, as [collisionOf] works it out the first time it's needed. */
+    internal val collisionShapes = HashMap<Int, List<CollisionBox>>()
 
     /** The chunks made so far that aren't the same as every other, by where they are: those with snow drifting on them. */
     private val made = HashMap<ChunkPos, Chunk>()

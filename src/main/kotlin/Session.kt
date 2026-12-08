@@ -445,7 +445,7 @@ import org.koremc.world.smashDamage
 import org.koremc.world.smashesWith
 import org.koremc.world.smokeDirection
 import org.koremc.world.snapsUp
-import org.koremc.world.solidHeights
+import org.koremc.world.collisionAt
 import org.koremc.world.songTitleIn
 import org.koremc.world.stepOn
 import org.koremc.world.storage
@@ -2580,9 +2580,9 @@ class Session(
             val x = feet.x + Random.nextFloat() * 2 * CHORUS_RANGE - CHORUS_RANGE
             val z = feet.z + Random.nextFloat() * 2 * CHORUS_RANGE - CHORUS_RANGE
             var below = BlockPos(floor(x).toInt(), (floor(feet.y).toInt() + Random.nextInt(-CHORUS_RANGE, CHORUS_RANGE + 1)).coerceIn(MIN_Y + 1, MAX_Y) - 1, floor(z).toInt())
-            while (below.y > MIN_Y && world.stateAt(below)?.solidHeights() == null) below = below.side(Face.DOWN)
-            if (world.stateAt(below)?.solidHeights() == null) return@repeat
-            val to = Vec3(x, below.y + 1f, z)
+            while (below.y > MIN_Y && world.collisionAt(below).isEmpty()) below = below.side(Face.DOWN)
+            if (world.collisionAt(below).isEmpty()) return@repeat
+            val to = Vec3(x, world.collisionAt(below).maxOf { it.max[1] }.toFloat(), z)
             if (!world.isClear(to, PLAYER_WIDTH, PLAYER_HEIGHT) || world.isWet(to.toBlockPos())) return@repeat
             showAround(position.toBlockPos(), LevelSoundEvent(TELEPORT_SOUND, position, -1))
             teleport(to, yaw, pitch)

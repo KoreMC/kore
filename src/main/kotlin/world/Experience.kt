@@ -12,7 +12,6 @@ private const val ORB_VOID_DEPTH = 64
 // How orbs move each tick: they fall, slow in the air, and slow more along the ground.
 private const val ORB_GRAVITY = 0.04
 private const val ORB_DRAG = 0.98
-private const val ORB_GROUND_FRICTION = 0.6
 
 /** How far away an orb notices a player to fly to, in blocks. */
 private const val ORB_FOLLOW_RANGE = 8.0
@@ -85,21 +84,14 @@ class ExperienceOrb(val id: Long, val value: Int, position: Vec3, velocity: Vec3
         }
 
         val start = position
-        var box = Box.around(position)
-        val movedY = world.clip(box, Axis.Y, vy)
-        box = box.shifted(Axis.Y, movedY)
-        val movedX = world.clip(box, Axis.X, vx)
-        box = box.shifted(Axis.X, movedX)
-        val movedZ = world.clip(box, Axis.Z, vz)
-        box = box.shifted(Axis.Z, movedZ)
-
-        onGround = vy < 0 && movedY != vy
-        if (movedY != vy) vy = 0.0
-        if (movedX != vx) vx = 0.0
-        if (movedZ != vz) vz = 0.0
-        val friction = if (onGround) ORB_DRAG * ORB_GROUND_FRICTION else ORB_DRAG
+        val travelled = world.move(Box.around(position), vx, vy, vz)
+        onGround = vy < 0 && travelled.stoppedY
+        if (travelled.stoppedY) vy = 0.0
+        if (travelled.stoppedX) vx = 0.0
+        if (travelled.stoppedZ) vz = 0.0
+        val friction = if (onGround) ORB_DRAG * world.frictionUnder(travelled.box) else ORB_DRAG
         velocity = Vec3((vx * friction).toFloat(), (vy * ORB_DRAG).toFloat(), (vz * friction).toFloat())
-        position = box.bottom()
+        position = travelled.box.bottom()
         moved = pushed || position != start
         snapped = pushed
         pushed = false

@@ -18,6 +18,12 @@ enum class Tint { NONE, GRASS, DEFAULT_FOLIAGE, BIRCH_FOLIAGE, EVERGREEN_FOLIAGE
  */
 enum class LiquidReaction { BLOCKING, POPPED, BROKEN, NO_REACTION }
 
+/** One box of a block's collision shape, from its least corner to its greatest, in blocks from the block's own corner. */
+data class CollisionBox(val minX: Double, val minY: Double, val minZ: Double, val maxX: Double, val maxY: Double, val maxZ: Double)
+
+/** How slippery most blocks are to what slides over them: what's left of its speed each tick, before the air slows it too. */
+const val DEFAULT_FRICTION = 0.6f
+
 /** What the game says of one block state besides its name and properties, as far as Kore needs it. */
 data class BlockTrait(
     /** The colour the block shows on maps, as ARGB, where a transparent one shows what's under it. */
@@ -34,6 +40,10 @@ data class BlockTrait(
     val flameOdds: Int = 0,
     /** How readily fire beside the block burns it away, from none up. */
     val burnOdds: Int = 0,
+    /** The boxes things bump into and stand on, as a fence's post and bars, or null where the data doesn't say. Empty for what's walked through. */
+    val collision: List<CollisionBox>? = null,
+    /** How slippery the block is to what slides over it, as ice is more than most: what's left of its speed each tick. */
+    val friction: Float = DEFAULT_FRICTION,
 )
 
 /**
@@ -72,6 +82,8 @@ private class StateEntry(
     val canContainLiquidSource: Boolean = false,
     val flameOdds: Int = 0,
     val burnOdds: Int = 0,
+    val collisionShape: List<List<Double>>? = null,
+    val friction: Float? = null,
 )
 
 /** What blocks do when liquid flows into them, by the names AllayMC's data gives them. */
@@ -88,27 +100,62 @@ private val TINTS = mapOf(
 
 /**
  * Reads AllayMC's `block_states.json`, which names each state by its
- * network ID, unsigned, and gives its map colour as `#rrggbbaa`. States
+ * network ID, unsigned, and gives its map colour as `#rrggbbaa`, and its
+ * collision shape as boxes `[minX, minY, minZ, maxX, maxY, maxZ]`. States
  * it doesn't name, as those of blocks a release adds before AllayMC dumps
  * it, take what [probed] says of them, Kore's `blockProbe` tool having
- * asked the game's own server, written the same way. States of [palette]
- * neither names take what AllayMC says of another state of their block.
+ * asked the game's own server, written the same way. The server doesn't
+ * say their shapes or how slippery they are, so they take those of a
+ * block of their kind with the same properties, as [kindOf] has it: a
+ * calcite stair a stone one's. States of [palette] neither names take what
+ * AllayMC says of another state of their block.
  */
 internal fun readBlockTraits(text: String, palette: BlockPalette? = null, probed: String? = null): BlockTraits {
     val allay = json.decodeFromString<List<StateEntry>>(text)
     val named = allay.mapTo(HashSet()) { it.blockStateHash }
     val entries = allay + probed?.let { json.decodeFromString<List<StateEntry>>(it) }.orEmpty().filter { it.blockStateHash !in named }
-    val byNetworkId = entries.associate { entry ->
+    // Many states share a shape, which they share one copy of.
+    val shapes = HashMap<List<List<Double>>, List<CollisionBox>>()
+    fun shape(boxes: List<List<Double>>) = shapes.getOrPut(boxes) { boxes.filter { it.size == 6 }.map { CollisionBox(it[0], it[1], it[2], it[3], it[4], it[5]) } }
+    val byNetworkId = entries.associateTo(HashMap()) { entry ->
         val rgba = entry.mapColor.removePrefix("#").toLong(16).toInt()
         val argb = (rgba ushr 8) or (rgba shl 24)
         entry.blockStateHash.toInt() to BlockTrait(
             argb, TINTS[entry.tintMethod] ?: Tint.NONE, entry.lightDampening,
             LIQUID_REACTIONS[entry.liquidReactionOnTouch] ?: LiquidReaction.BLOCKING, entry.canContainLiquidSource, entry.lightEmission,
-            entry.flameOdds, entry.burnOdds,
+            entry.flameOdds, entry.burnOdds, entry.collisionShape?.let(::shape), entry.friction ?: DEFAULT_FRICTION,
         )
     }
+    if (palette != null) borrowShapes(byNetworkId, entries, palette)
     if (palette == null) return BlockTraits(byNetworkId)
+
     val byName = entries.reversed().associate { it.name to byNetworkId.getValue(it.blockStateHash.toInt()) }
     val missing = palette.states.filter { it.networkId !in byNetworkId }.mapNotNull { state -> byName[state.name]?.let { state.networkId to it } }
     return BlockTraits(byNetworkId + missing)
+}
+
+/** The kind of block [name] is, by the last word of its name: "stairs", "slab", or "ice" for brittle ice. */
+internal fun kindOf(name: String) = name.substringAfter(':').substringAfterLast('_')
+
+/**
+ * Gives each state in [traits] that has no collision shape that of a state
+ * of a block of its kind with the same properties, the shape most of them
+ * share, and how slippery that one is.
+ */
+private fun borrowShapes(traits: MutableMap<Int, BlockTrait>, entries: List<StateEntry>, palette: BlockPalette) {
+    val byNetworkId = palette.states.associateBy { it.networkId }
+    val like = HashMap<Pair<String, Map<String, Any>>, MutableList<BlockTrait>>()
+    for (entry in entries) {
+        val trait = traits[entry.blockStateHash.toInt()]?.takeIf { it.collision != null } ?: continue
+        val state = byNetworkId[entry.blockStateHash.toInt()] ?: continue
+        like.getOrPut(kindOf(state.name) to state.properties) { mutableListOf() } += trait
+    }
+    for ((id, trait) in traits) {
+        if (trait.collision != null) continue
+        val state = byNetworkId[id] ?: continue
+        val those = like[kindOf(state.name) to state.properties] ?: continue
+        val shape = those.groupingBy { it.collision }.eachCount().maxBy { it.value }.key
+        val friction = those.filter { it.collision == shape }.groupingBy { it.friction }.eachCount().maxBy { it.value }.key
+        traits[id] = trait.copy(collision = shape, friction = friction)
+    }
 }
