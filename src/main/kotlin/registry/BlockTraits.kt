@@ -89,12 +89,15 @@ private val TINTS = mapOf(
 /**
  * Reads AllayMC's `block_states.json`, which names each state by its
  * network ID, unsigned, and gives its map colour as `#rrggbbaa`. States
- * of [palette] it doesn't name, as when the game gives a block another
- * property before AllayMC dumps the release, take what it says of another
- * state of their block, as 1.26.70's repeaters, locked or not, do.
+ * it doesn't name, as those of blocks a release adds before AllayMC dumps
+ * it, take what [probed] says of them, Kore's `blockProbe` tool having
+ * asked the game's own server, written the same way. States of [palette]
+ * neither names take what AllayMC says of another state of their block.
  */
-internal fun readBlockTraits(text: String, palette: BlockPalette? = null): BlockTraits {
-    val entries = json.decodeFromString<List<StateEntry>>(text)
+internal fun readBlockTraits(text: String, palette: BlockPalette? = null, probed: String? = null): BlockTraits {
+    val allay = json.decodeFromString<List<StateEntry>>(text)
+    val named = allay.mapTo(HashSet()) { it.blockStateHash }
+    val entries = allay + probed?.let { json.decodeFromString<List<StateEntry>>(it) }.orEmpty().filter { it.blockStateHash !in named }
     val byNetworkId = entries.associate { entry ->
         val rgba = entry.mapColor.removePrefix("#").toLong(16).toInt()
         val argb = (rgba ushr 8) or (rgba shl 24)

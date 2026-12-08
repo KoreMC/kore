@@ -268,6 +268,25 @@ class VanillaDataTest {
     }
 
     @Test
+    fun `a state AllayMC doesn't name takes what the probe found, but AllayMC's word comes first`() {
+        val calcite = BlockState("minecraft:polished_calcite", NbtMap.EMPTY, version = 1)
+        val bedrock = BlockState("minecraft:bedrock", NbtMap.builder().putByte("infiniburn_bit", 0).build(), version = 1)
+        val traits = readBlockTraits(
+            """[{"blockStateHash": ${bedrock.networkId.toUInt()}, "mapColor": "#707070ff", "name": "minecraft:bedrock", "tintMethod": "None", "lightDampening": 15}]""",
+            BlockPalette(listOf(calcite, bedrock)),
+            probed = """
+            [
+                {"blockStateHash": ${calcite.networkId.toUInt()}, "mapColor": "#d1b1a1ff", "name": "minecraft:polished_calcite", "tintMethod": "None", "lightDampening": 15},
+                {"blockStateHash": ${bedrock.networkId.toUInt()}, "mapColor": "#00000000", "name": "minecraft:bedrock", "tintMethod": "None", "lightDampening": 0}
+            ]
+            """,
+        )
+
+        assertEquals(BlockTrait(0xFFD1B1A1.toInt(), Tint.NONE, 15), traits[calcite.networkId])
+        assertEquals(BlockTrait(0xFF707070.toInt(), Tint.NONE, 15), traits[bedrock.networkId])
+    }
+
+    @Test
     fun `block states' map colours come as RGBA hex, and their network IDs unsigned`() {
         val traits = readBlockTraits(
             """

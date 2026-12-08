@@ -71,7 +71,7 @@ data class VanillaData(
                 mining = withNewerBlocks(mining, blocks),
                 recipes = readRecipes(directory.resolve("recipes.json").readText(), ItemStacks(items, creative, blocks), blocks, tags),
                 enchantments = readEnchantments(directory.resolve("enchantments.json").readText(), items),
-                traits = readBlockTraits(directory.resolve("block_states.json").readText(), blocks),
+                traits = readBlockTraits(directory.resolve("block_states.json").readText(), blocks, directory.resolve("probed_block_states.json").readText()),
                 voxelShapes = readVoxelShapes(directory.resolve("voxel_shapes.json").readText()),
             )
         }

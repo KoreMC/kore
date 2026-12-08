@@ -135,6 +135,12 @@ Mojang publishes what changes with each release, and these Gradle tasks read it:
 - `gradlew serverInfo --args="127.0.0.1"` asks a server on the local network what it is, as games looking for LAN worlds do: its name,
   protocol and version. Run a new release of Mojang's dedicated server with `enable-lan-visibility=true` to learn the protocol it speaks
   before the docs are out. A running game holds the port the server needs for this, so close the game first.
+- `gradlew blockProbe --args="--server=26.70/bedrock_server"` asks Mojang's dedicated server, for the blocks AllayMC's `block_states.json`
+  doesn't name yet, each state's map colour, the light it stops and gives off, and what water does to it. It runs a copy of the server in
+  `build/blockProbe` with the Beta APIs experiment and [a behaviour pack](src/tools/resources/block_probe) that places each state and reads
+  what the game says of it. It probes a state of every block AllayMC names too, and says how far the two agree. Add `--write` to replace
+  `data/probed_block_states.json`, which it refuses while it's unsure of any state. `--module=` is the beta of `@minecraft/server` the
+  server takes, as npm lists it for the release; it's `2.13.0-beta` for 1.26.70.
 
 The first three fetch what they read into `build/mojang/`.
 
