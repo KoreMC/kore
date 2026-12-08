@@ -203,7 +203,11 @@ internal fun FlatWorld.moveFallingBlocks(sounds: MutableList<BlockSound>, events
         }
         val placeable = stateAt(at)?.replaceable == true && !fallsThrough(stateAt(at.side(Face.DOWN))) && at.y in MIN_Y..MAX_Y && survives(at, state)
         if (!placeable) {
-            if (state.isDripstone) sounds += BlockSound(at, LAND, state.networkId)
+            if (state.isDripstone) {
+                // It shatters where it lands, as a block broken there does.
+                sounds += BlockSound(at, LAND, state.networkId)
+                events += WorldEvent(at, LevelEvent.PARTICLES_DESTROY_BLOCK, state.networkId)
+            }
             dropped += falling.position to state
             continue
         }

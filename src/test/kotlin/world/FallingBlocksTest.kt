@@ -173,6 +173,8 @@ class FallingBlocksTest {
         world.breakBlock(up(6))
         val ticks = untilSettled()
         assertEquals(listOf(hangingTip, attachedIcicles[3]), ticks.flatMap { it.dropped }.map { it.second })
+        val shattered = ticks.flatMap { it.events }.filter { it.event == LevelEvent.PARTICLES_DESTROY_BLOCK }
+        assertEquals(listOf(hangingTip.networkId, attachedIcicles[3].networkId), shattered.map { it.data })
 
         world.breakBlock(beside)
         val broken = untilSettled().flatMap { it.broken.keys }

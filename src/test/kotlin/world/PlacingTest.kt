@@ -336,7 +336,7 @@ class PlacingTest {
     }
 
     @Test
-    fun `icicles hang from and stand on ice, the first attached to it and the rest to the icicle before, as Mojang's server places them`() {
+    fun `icicles hang from and stand on whole faces, the first attached to the block and the rest to the icicle before, as Mojang's server places them`() {
         val ceiling = BlockPos(0, ground.y + 5, 0)
         world[ceiling] = blocks.defaultOf("minecraft:ice")!!
         var tip = ceiling
@@ -358,9 +358,11 @@ class PlacingTest {
         assertEquals(listOf<Any?>(1.toByte(), 0.toByte()), standing.map { it["attached_bit"] })
         assertEquals(listOf<Any?>(0.toByte(), 0.toByte()), standing.map { it[HANGING] })
 
-        world[BlockPos(6, ground.y + 5, 0)] = blocks.defaultOf("minecraft:stone")!!
-        assertTrue(place(ICICLE, BlockPos(6, ground.y + 5, 0), Face.DOWN).isEmpty(), "not from stone")
-        assertTrue(place(ICICLE, ground, Face.UP).isEmpty(), "not on stone")
+        world[BlockPos(6, ground.y + 5, 0)] = blocks.defaultOf("minecraft:oak_log")!!
+        assertEquals(1, place(ICICLE, BlockPos(6, ground.y + 5, 0), Face.DOWN).size, "from a log")
+        assertEquals(1, place(ICICLE, ground, Face.UP).size, "on stone")
+        world[BlockPos(9, ground.y + 5, 0)] = blocks.defaultOf("minecraft:oak_leaves")!!
+        assertTrue(place(ICICLE, BlockPos(9, ground.y + 5, 0), Face.DOWN).isEmpty(), "not from leaves")
     }
 
     @Test
