@@ -32,6 +32,7 @@ import org.koremc.protocol.ARMOUR_WINDOW
 import org.koremc.protocol.Ability
 import org.koremc.protocol.ActorDataId
 import org.koremc.protocol.ActorEvent
+import org.koremc.protocol.CompletedUsingItem
 import org.koremc.protocol.ActorFlag
 import org.koremc.protocol.AddEffectCloud
 import org.koremc.protocol.AddExperienceOrb
@@ -2104,6 +2105,7 @@ class Session(
                 eating = null
                 drawing?.let { if (inventory.items[it.slot]?.stack?.item?.name == TRIDENT) throwTrident(it) else loose(it) }
                 drawing = null
+                loadOnRelease()
                 loading = null
             }
             InventoryTransaction.USE_ITEM_ON_ENTITY -> packet.useOnEntity?.takeIf { it.action == ItemUseOnEntity.ATTACK }?.let(::attack)
@@ -2317,13 +2319,32 @@ class Session(
         }
     }
 
-    /** Sounds the crossbow the player's loading partway through, for everyone around to hear, as Quick Charge has it. Run once a tick. */
-    private fun soundLoading() {
+    /**
+     * Sounds the crossbow the player's loading partway through, for everyone
+     * around to hear, as Quick Charge has it, and loads it once they've held
+     * it long enough, telling the client it's done using it, as Mojang's
+     * server does: the client doesn't use it again to say so. Run once a tick.
+     */
+    private fun tickLoading() {
         val started = loading ?: return
-        val quickCharge = inventory.items[started.slot]?.stack?.levelOf(QUICK_CHARGE) ?: return
-        if (aliveTicks - started.since != crossbowMiddleTick(quickCharge)) return
+        val held = inventory.items[started.slot]?.takeIf { started.slot == heldSlot && it.stack.item.name == CROSSBOW } ?: return
+        val quickCharge = held.stack.levelOf(QUICK_CHARGE)
+        val drawn = aliveTicks - started.since
+        if (drawn >= crossbowChargeTicks(quickCharge)) return loadCrossbow(held, completed = true)
+        if (drawn != crossbowMiddleTick(quickCharge)) return
         val sound = if (quickCharge > 0) LevelSoundEvent.CROSSBOW_QUICK_CHARGE_MIDDLE else LevelSoundEvent.CROSSBOW_LOADING_MIDDLE
         showAround(position.toBlockPos(), LevelSoundEvent(sound, position, -1))
+    }
+
+    /**
+     * Loads the crossbow the player lets go of, if they held it about long
+     * enough: the client lets go as it finishes loading by its own count,
+     * which can come a tick or two before the server's.
+     */
+    private fun loadOnRelease() {
+        val started = loading ?: return
+        val held = inventory.items[started.slot]?.takeIf { started.slot == heldSlot && it.stack.item.name == CROSSBOW } ?: return
+        if (aliveTicks - started.since >= crossbowChargeTicks(held.stack.levelOf(QUICK_CHARGE)) - CROSSBOW_CHARGE_SLACK) loadCrossbow(held, completed = true)
     }
 
     /**
@@ -2334,9 +2355,10 @@ class Session(
      * stack's own ID, that it's done charging, and that the player's no
      * longer using it. Hearing of it otherwise, it takes the crossbow up
      * again while use is held down, and draws it back again. Everyone around
-     * hears it load.
+     * hears it load. Loaded as the player held it [completed], the client
+     * hears it's done using it, too.
      */
-    private fun loadCrossbow(held: SlotStack) {
+    private fun loadCrossbow(held: SlotStack, completed: Boolean = false) {
         loading = null
         val loaded = crossbowAmmo()
         val arrow = loaded?.let { (container, slot) -> container[slot] }
@@ -2351,6 +2373,7 @@ class Session(
         inventory.items[heldSlot] = held.copy(stack = held.stack.copy(nbt = held.stack.nbt.toBuilder().putCompound(CHARGED_ITEM, charged).build()))
         packets += slotOf(heldSlot)
         packets += ActorEvent(entityId, ActorEvent.FINISHED_CHARGING_ITEM, 0)
+        if (completed) packets += CompletedUsingItem(held.stack.item.runtimeId, CompletedUsingItem.LOADED_CROSSBOW)
         packets += SetActorData(entityId, listOf(flagsItem(playerFlags())))
         send(*packets.toTypedArray())
         heldShown = true
@@ -4542,7 +4565,7 @@ class Session(
         tickHunger()
         stopUsingWhatsGone()
         raiseShield()
-        soundLoading()
+        tickLoading()
         if (playerFlags() != flags || vitals.air != air) {
             send(SetActorData(entityId, listOf(flagsItem(playerFlags()), ShortItem(ActorDataId.AIR_SUPPLY, maxOf(vitals.air, 0).toShort()))))
         }

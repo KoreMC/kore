@@ -4,6 +4,9 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Crossbows load in game, with arrows or firework rockets: Kore loaded one only when the client used it again once it would be
+  loaded, which the client doesn't, so it started over each time, and took back the load the client showed. It loads now as it's
+  held long enough, or let go as it nearly is, and tells the client it's done using it, as Mojang's server does
 - Icicles place as Mojang's server places them: hanging from or standing on any whole face but leaves', and
   growing on from another icicle pointing the same way, the one at the root marked attached to the block, rather than standing
   as a lone tip on any block, which the client drew as a spike several blocks tall. Icicles, and pointed dripstone, shatter with their block's particles where they land. Icicles fall when the block they hang from goes, all those hanging under it too, and break when the block they stand on goes,

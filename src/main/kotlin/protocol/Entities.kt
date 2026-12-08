@@ -14,6 +14,7 @@ private const val MOVE_ACTOR_ABSOLUTE = 18
 internal const val ACTOR_EVENT = 27
 private const val SET_ACTOR_MOTION = 40
 private const val SYNC_ACTOR_PROPERTY = 165
+private const val COMPLETED_USING_ITEM = 142
 private const val INVENTORY_SLOT = 50
 
 /** The window and container ID of a player's own items: the hotbar and the rest of the inventory. */
@@ -326,6 +327,25 @@ data class SetActorMotion(val entityId: Long, val motion: Vec3) : ServerPacket {
         out.writeVarULong(entityId)
         out.writeVec3(motion)
         out.writeVarULong(0) // The server's tick, which only matters to corrections of where the client's player is
+    }
+}
+
+/**
+ * Tells the client its player is done using the item [itemId], as [method]
+ * has it, like [LOADED_CROSSBOW] once a crossbow's loaded by holding it
+ * long enough, so it stops drawing it back.
+ */
+data class CompletedUsingItem(val itemId: Int, val method: Int) : ServerPacket {
+    override val id get() = COMPLETED_USING_ITEM
+
+    override fun encodeBody(out: ByteBuf) {
+        out.writeShortLE(itemId)
+        out.writeIntLE(method)
+    }
+
+    companion object {
+        /** A crossbow, loaded as its use ran out, as Mojang's server says it. */
+        const val LOADED_CROSSBOW = -1
     }
 }
 

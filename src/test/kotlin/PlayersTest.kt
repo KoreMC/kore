@@ -12,6 +12,7 @@ import org.koremc.protocol.ActorDataId
 import org.koremc.protocol.AddEffectCloud
 import org.koremc.protocol.AddProjectile
 import org.koremc.protocol.ActorEvent
+import org.koremc.protocol.CompletedUsingItem
 import org.koremc.protocol.ARMOUR_WINDOW
 import org.koremc.protocol.ActorFlag
 import org.koremc.protocol.Animate
@@ -799,7 +800,6 @@ class PlayersTest {
         steve.moves(Vec3(0.5f, -61.38f, 0.5f), yaw = -90f)
         steve.throws(CROSSBOW)
         repeat(25) { steve.session.tickHealth() }
-        steve.throws(CROSSBOW)
         val charged = steve.session.heldStack!!.nbt.getCompound("chargedItem")
         assertEquals("minecraft:firework_rocket", charged.getString("Name"))
         assertEquals(rocket.nbt, charged.getCompound("tag"))
@@ -887,21 +887,21 @@ class PlayersTest {
         val steve = Client(1, "Steve", "1111")
         val stackId = world.newStackId() + 1
         steve.session.give(ItemStack(crossbow))
-        steve.session.give(ItemStack(arrow, 2))
+        steve.session.give(ItemStack(arrow, 3))
         steve.received()
 
-        // The client asks again each time a load would finish: the first loads it, a second and a quarter on.
+        // The client uses it once, and holds it: it loads a second and a quarter on, with no more word from the client.
         steve.throws(CROSSBOW)
         repeat(25) { steve.session.tickHealth() }
-        steve.throws(CROSSBOW)
         assertTrue(steve.session.heldStack!!.nbt.containsKey("chargedItem"))
-        // Loaded, under the stack's own ID, then done charging, and no longer used, with nothing of it after, so the client
-        // stops drawing it back while use is held down.
+        // Loaded, under the stack's own ID, then done charging, then done using it, as Mojang's server says, with nothing
+        // of it after, so the client stops drawing it back while use is held down.
         val loaded = steve.received().map { it.toList() }
         val slot = loaded.indexOf(InventorySlot(0, steve.session.heldStack, stackId).encode().toList())
         assertTrue(slot >= 0 && loaded.getOrNull(slot + 1) == ActorEvent(1, ActorEvent.FINISHED_CHARGING_ITEM, 0).encode().toList(), "the crossbow loaded, then done charging")
+        assertEquals(CompletedUsingItem(crossbow.runtimeId, CompletedUsingItem.LOADED_CROSSBOW).encode().toList(), loaded.getOrNull(slot + 2), "then done using it")
         assertEquals(slot, loaded.lastIndexOf(InventorySlot(0, steve.session.heldStack, stackId).encode().toList()), "and not again")
-        assertEquals(1, steve.session.clearItems(0) { it.item == arrow })
+        assertEquals(2, steve.session.clearItems(0) { it.item == arrow })
 
         steve.throws(CROSSBOW)
         val shot = world.projectiles.single()
@@ -912,8 +912,16 @@ class PlayersTest {
         // Held down still, the client starts loading it again, and it loads.
         steve.throws(CROSSBOW)
         repeat(25) { steve.session.tickHealth() }
-        steve.throws(CROSSBOW)
         assertTrue(steve.session.heldStack!!.nbt.containsKey("chargedItem"))
+        steve.throws(CROSSBOW)
+        assertFalse(steve.session.heldStack!!.nbt.containsKey("chargedItem"))
+
+        // Let go as the client's own count finishes, a tick or two before the server's, it loads then.
+        steve.throws(CROSSBOW)
+        repeat(23) { steve.session.tickHealth() }
+        steve.releases(CROSSBOW)
+        assertTrue(steve.session.heldStack!!.nbt.containsKey("chargedItem"))
+        steve.throws(CROSSBOW)
 
         // Let go too soon, it doesn't.
         steve.throws(CROSSBOW)
@@ -931,7 +939,6 @@ class PlayersTest {
         steve.session.give(ItemStack(arrow))
         steve.throws(CROSSBOW)
         repeat(25) { steve.session.tickHealth() }
-        steve.throws(CROSSBOW)
         steve.throws(CROSSBOW)
 
         assertEquals(listOf(true, false, false), world.projectiles.map { it.arrow!!.returned })
