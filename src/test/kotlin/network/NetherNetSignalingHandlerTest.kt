@@ -32,7 +32,7 @@ class NetherNetSignalingHandlerTest {
     private val info = JoinInfo(
         name = "Test Server",
         protocol = 1,
-        version = "1.26.50",
+        version = "1.26.66",
         level = "world",
         players = 3,
         maxPlayers = 20,

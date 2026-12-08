@@ -168,24 +168,24 @@ data class ItemStackResponse(val responses: List<StackResponse>) : ServerPacket 
 }
 
 /** Reads the requests in [buffer]. */
-internal fun decodeItemStackRequest(buffer: ByteBuf, version: GameVersion): ItemStackRequest {
+internal fun decodeItemStackRequest(buffer: ByteBuf): ItemStackRequest {
     val count = buffer.readVarUInt()
     if (count > 100) throw PacketException("$count item stack requests in one packet")
-    return ItemStackRequest(List(count) { buffer.readStackRequest(version) })
+    return ItemStackRequest(List(count) { buffer.readStackRequest() })
 }
 
-/** Reads one request, as a client on [version] lays it out. */
-internal fun ByteBuf.readStackRequest(version: GameVersion): StackRequest {
+/** Reads one request. */
+internal fun ByteBuf.readStackRequest(): StackRequest {
     val id = readVarInt()
     val count = readVarUInt()
     if (count > 100) throw PacketException("$count actions in one item stack request")
-    val actions = List(count) { readStackAction(version) }
+    val actions = List(count) { readStackAction() }
     val filterStrings = readList { readString() }
     readIntLE() // Why they need filtering
     return StackRequest(id, actions, filterStrings)
 }
 
-// Action types, as Mojang numbers them now, in 1.26.60.
+// Action types, as Mojang numbers them now, in 1.26.66.
 private const val TAKE = 0
 private const val PLACE = 1
 private const val SWAP = 2
@@ -206,9 +206,8 @@ private const val CRAFT_RESERVED = 16
 private const val CRAFT_NON_IMPLEMENTED = 17
 private const val CRAFT_RESULTS = 18
 
-private fun ByteBuf.readStackAction(version: GameVersion): StackAction {
-    // 1.26.50 has no reserved action, so the two after it are one lower.
-    val type = readVarUInt().let { if (version < GameVersion.V1_26_60 && it >= CRAFT_RESERVED) it + 1 else it }
+private fun ByteBuf.readStackAction(): StackAction {
+    val type = readVarUInt()
     readUnsignedByte() // The type again, as it was numbered before 1.26.40
     return when (type) {
         TAKE, PLACE -> StackAction.Transfer(readUnsignedByte().toInt(), readSlotRef(), readSlotRef())

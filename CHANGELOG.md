@@ -4,7 +4,10 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
-- Kore advertises protocol **2225** (Minecraft Bedrock **1.26.60**) by default, and saves worlds as it, existing ones too the next time they save. Clients on 1.26.50 (protocol 2193) still join, and load their own version's vanilla packs
+- Kore speaks protocol **2225**, for Minecraft Bedrock **1.26.66** and the other 1.26.60 releases, and saves worlds as 1.26.66, existing ones too the next time they save.
+  Clients on 1.26.50 (protocol 2193) can no longer join
+- The game data is from 1.26.60: the frostbite spawn egg, the disc press, icicles and ice crystals are in it, and fire and chorus plants have the
+  shapes 1.26.60 gives them. Fire off the ground climbs what catches around it
 - Players fight each other: hits hurt by the weapon, with Sharpness, Strength and Weakness, critical hits, knockback and Fire Aspect.
   The pvp game rule and a `combat` switch in `kore.jsonc` turn it off
 - A Totem of Undying in either hand saves a player from dying, but in the void

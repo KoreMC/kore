@@ -127,7 +127,7 @@ fun FlatWorld.douse(pos: BlockPos): Changes? {
  */
 internal fun FlatWorld.setFire(at: BlockPos, age: Int, random: Random): List<BlockPos> {
     openNetherPortal(at)?.let { return it }
-    val fire = if (stateAt(at.side(Face.DOWN))?.name in SOUL_GROUND) blocks.defaultOf(SOUL_FIRE) else blocks.find(FIRE, mapOf(AGE to age))
+    val fire = if (stateAt(at.side(Face.DOWN))?.name in SOUL_GROUND) blocks.defaultOf(SOUL_FIRE) else blocks.find(FIRE, fireShape(at) + (AGE to age))
     if (fire == null || !fireStays(at, fire)) return emptyList()
     set(at, fire)
     if (fire.name == FIRE) schedule(at, FIRE_TICKS + random.nextInt(FIRE_TICKS_MORE), BlockUpdate.FIRE)
@@ -139,6 +139,20 @@ internal fun FlatWorld.fireStays(pos: BlockPos, state: BlockState): Boolean {
     val below = stateAt(pos.side(Face.DOWN))
     if (state.name == SOUL_FIRE) return below?.name in SOUL_GROUND
     return below?.hasFullFace(Face.UP) == true || catchesAround(pos)
+}
+
+/** The sides fire reaches to: those beside it, and above. */
+private val FIRE_REACHES = AROUND + Face.UP
+
+/**
+ * How fire at [pos] reaches out, as it has since 1.26.60: on a whole top,
+ * or on something that catches, it burns upright, and otherwise it climbs
+ * the sides, and the underside, of the blocks around it that catch.
+ */
+internal fun FlatWorld.fireShape(pos: BlockPos): Map<String, Any> {
+    val below = pos.side(Face.DOWN)
+    val floored = stateAt(below)?.hasFullFace(Face.UP) == true || flameOddsAt(below) > 0
+    return FIRE_REACHES.associate { side -> "minecraft:connection_${side.id}" to bit(!floored && flameOddsAt(pos.side(side)) > 0) }
 }
 
 /** Whether anything beside [pos] catches fire. */

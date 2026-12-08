@@ -32,7 +32,7 @@ data class ServerConfig(
     val operatorDomain: String = "localhost",
     /** What players still on the server are told as it stops, which the game has no words of its own for. */
     val shutdownMessage: String = "Server closed",
-    /** Where the game's item and block data lives: a checkout of https://github.com/KoreMC/data, which may be from an older release than [version]. */
+    /** Where the game's item and block data lives: a checkout of https://github.com/KoreMC/data, for the release [protocol] is. */
     val dataDirectory: Path = Path.of("data"),
     val name: String = "Kore Server",
     /** The world's name, and the folder it's saved in, under [worldsDirectory]. */
@@ -71,9 +71,9 @@ data class ServerConfig(
     /** What the logs keep: what players say and the commands they run, and detail in the console, as kore.jsonc says. */
     val logs: LogSettings = LogSettings(),
     // The version the server list shows and new worlds are saved as. Clients on any of the versions Kore
-    // speaks can join, whichever this is: see GameVersion. The game data may still be from an older release.
+    // speaks can join, whichever this is: see GameVersion.
     val protocol: Int = 2225,
-    val version: String = "1.26.60",
+    val version: String = "1.26.66",
 )
 
 fun ServerConfig.toJoinInfo(onlinePlayers: Int, maxPlayers: Int = this.maxPlayers) = JoinInfo(

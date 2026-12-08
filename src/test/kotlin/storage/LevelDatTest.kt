@@ -33,7 +33,7 @@ class LevelDatTest {
         directory.toFile().deleteRecursively()
     }
 
-    private fun create() = LevelDat.create("Test", classic, BlockPos(0, -60, 0), GameMode.CREATIVE, Difficulty.EASY, seed = 42, cheats = true, version = "1.26.50", protocol = 2193)
+    private fun create() = LevelDat.create("Test", classic, BlockPos(0, -60, 0), GameMode.CREATIVE, Difficulty.EASY, seed = 42, cheats = true, version = "1.26.66", protocol = 2225)
 
     @Test
     fun `a new world's settings are the game's defaults, with the flat layers, spawn and versions Kore says, and read back as written`() {
@@ -52,7 +52,7 @@ class LevelDatTest {
         assertEquals(classic, read.flatLayers(blocks))
         assertEquals(1, read.data.getInt("GameType"))
         assertEquals(1, read.data.getInt("Difficulty"))
-        assertEquals(listOf(1, 26, 50, 0, 0), read.data.getList("lastOpenedWithVersion", org.cloudburstmc.nbt.NbtType.INT))
+        assertEquals(listOf(1, 26, 66, 0, 0), read.data.getList("lastOpenedWithVersion", org.cloudburstmc.nbt.NbtType.INT))
         assertTrue(read.data.getBoolean("dodaylightcycle"))
     }
 

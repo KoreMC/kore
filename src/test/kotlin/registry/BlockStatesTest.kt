@@ -11,7 +11,7 @@ import kotlin.test.assertNotEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-// Expected network IDs are the ones the game gave these states, from Cloudburst's 1.26.50 palette.
+// Expected network IDs are the ones the game gave these states, from Cloudburst's 1.26.60 palette.
 class BlockStatesTest {
     @Test
     fun `a block without properties hashes its name and an empty compound`() {

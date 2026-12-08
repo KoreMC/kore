@@ -75,6 +75,24 @@ class FireTest {
     }
 
     @Test
+    fun `fire off the ground climbs what catches around it, and fire on the ground burns upright`() {
+        val floating = BlockPos(0, above.y + 3, 0)
+        val fire = floating.side(Face.EAST)
+        world[floating] = block("minecraft:stone")
+        world[fire.side(Face.EAST)] = block("minecraft:oak_planks")
+        world[fire.side(Face.UP)] = block("minecraft:oak_planks")
+        world.ignite(floating, Face.EAST, flintAndSteel)
+        val climbing = world.stateAt(fire)!!.properties
+        assertEquals(bit(true), climbing["minecraft:connection_east"])
+        assertEquals(bit(true), climbing["minecraft:connection_up"])
+        assertEquals(bit(false), climbing["minecraft:connection_west"], "stone doesn't catch")
+
+        world[BlockPos(1, above.y, 0)] = block("minecraft:oak_planks")
+        world.ignite(ground, Face.UP, flintAndSteel)
+        assertTrue(world.stateAt(above)!!.properties.filterKeys { it.startsWith("minecraft:connection_") }.values.all { it == bit(false) })
+    }
+
+    @Test
     fun `flint and steel lights a campfire or candle that's out, rather than starting fire`() {
         world[above] = block("minecraft:campfire", "extinguished" to bit(true))
         world.ignite(above, Face.UP, flintAndSteel)

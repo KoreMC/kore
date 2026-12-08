@@ -34,7 +34,7 @@ class ItemStackRequestTest {
             action(5, legacy = 5) { writeByte(1); slot(13, 28, 5) } // Consume
             action(8, legacy = 10) { writeVarInt(1).writeVarInt(10) } // Pay a beacon for Speed and Regeneration
             action(10, legacy = 12) { writeVarUInt(9).writeByte(1) } // Craft a recipe
-            action(17, legacy = 19) { // The deprecated results: one named item
+            action(18, legacy = 20) { // The deprecated results: one named item
                 writeVarUInt(1).writeVarUInt(1).writeByte(1).writeString("minecraft:stick").writeVarInt(0)
                 writeShortLE(4).writeVarUInt(0).writeVarUInt(2).writeShortLE(0)
                 writeByte(1)
@@ -57,13 +57,13 @@ class ItemStackRequestTest {
     }
 
     @Test
-    fun `from 1_26_60 a reserved action comes before the last two, which are numbered one higher`() {
+    fun `a reserved action comes before the last two`() {
         val packet = request(id = -5) {
             action(16, legacy = 18) { writeString("future").writeByte(1) } // Reserved
             action(18, legacy = 20) { writeVarUInt(0).writeByte(1) } // The deprecated results: nothing
         }
 
-        val actions = (decodeClientPacket(packet, GameVersion.V1_26_60) as ItemStackRequest).requests.single().actions
+        val actions = (decodeClientPacket(packet) as ItemStackRequest).requests.single().actions
         assertEquals(listOf(StackAction.Unsupported(16), StackAction.Informational(18)), actions)
     }
 

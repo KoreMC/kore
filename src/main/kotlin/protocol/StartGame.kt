@@ -45,7 +45,7 @@ enum class Generator { LEGACY, OVERWORLD, FLAT, NETHER, THE_END, VOID }
  * client gives up on the connection if a single field is off, so every
  * field is written in order, including the many Kore leaves at a default.
  *
- * The layout follows Mojang's schema for 1.26.50, checked against
+ * The layout follows Mojang's schema for 1.26.66, checked against
  * gophertunnel and minecraft-data. Where those disagree with the schema, it
  * omits optional fields entirely and marks a few one-byte fields as varints,
  * and the implementations, which real clients accept, win.
@@ -70,7 +70,7 @@ data class StartGame(
     /** How many chunks around each player the world simulates. */
     val serverChunkTickRange: Int = 4,
     val worldName: String,
-    /** The game version the server speaks, like "1.26.50". */
+    /** The game version the server speaks, like "1.26.66". */
     val serverVersion: String,
     /** The game version whose vanilla content the client should load. See [ResourcePackStack.baseGameVersion]. */
     val baseGameVersion: String,
@@ -85,17 +85,17 @@ data class StartGame(
     val multiplayerCorrelationId: String = UUID.randomUUID().toString(),
     /** The blocks defined in data, which the client can't show or use without their definitions. */
     val blockDefinitions: BlockDefinitions = BlockDefinitions(emptyList()),
-) : VersionedPacket {
+) : ServerPacket {
     override val id get() = START_GAME
 
-    override fun encodeBody(out: ByteBuf, version: GameVersion) {
+    override fun encodeBody(out: ByteBuf) {
         out.writeVarLong(entityId)
         out.writeVarULong(runtimeId)
         out.writeVarInt(playerGameMode.id)
         out.writeVec3(position)
         out.writeFloatLE(pitch)
         out.writeFloatLE(yaw)
-        writeLevelSettings(out, version)
+        writeLevelSettings(out)
         out.writeString("") // Level ID
         out.writeString(worldName)
         out.writeString("") // Template content identity
@@ -125,7 +125,7 @@ data class StartGame(
         repeat(4) { out.writeString("") } // Telemetry: server, scenario, world and owner IDs
     }
 
-    private fun writeLevelSettings(out: ByteBuf, version: GameVersion) {
+    private fun writeLevelSettings(out: ByteBuf) {
         out.writeLongLE(seed)
         out.writeShortLE(0) // Spawn biome type: default
         out.writeString("") // User-defined spawn biome
@@ -139,7 +139,7 @@ data class StartGame(
         out.writeVarInt(0) // Editor world type: not an editor world
         out.writeBoolean(false) // Created in editor
         out.writeBoolean(false) // Exported from editor
-        if (version >= GameVersion.V1_26_60) out.writeByte(0) // How far the editor has moved the world on: not at all
+        out.writeByte(0) // How far the editor has moved the world on: not at all
         out.writeVarInt(0) // Day cycle stop time
         out.writeVarUInt(0) // Education edition offer
         out.writeBoolean(false) // Education features

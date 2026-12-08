@@ -93,7 +93,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
-private const val PROTOCOL = 2193
+private const val PROTOCOL = 2225
 
 // Packet IDs, for telling apart what a client got.
 private const val ADD_PLAYER = 12
@@ -233,7 +233,7 @@ class PlayersTest {
         fun attacks(target: Long, held: Int = 0, slot: Int = 0) = sends(
             ByteBufUtil.getBytes(
                 Unpooled.buffer().writeVarUInt(30).writeVarInt(0).writeBoolean(false).writeVarUInt(3).writeVarUInt(0)
-                    .writeVarULong(target).writeVarInt(1).writeVarInt(slot)
+                    .writeVarULong(target).writeVarInt(1).writeVarInt(slot).writeByte(0) // The main hand
                     .writeShortLE(held).writeShortLE(if (held == 0) 0 else 1).writeVarUInt(0).writeBoolean(false).writeVarUInt(0).writeByteArray(ByteArray(0))
                     .writeZero(24), // Where they stood, and where they hit
             ),
@@ -342,7 +342,7 @@ class PlayersTest {
         alex.received()
 
         // Swinging at nothing, as when mining.
-        alex.sends(ByteBufUtil.getBytes(Unpooled.buffer().writeVarUInt(44).writeByte(1).writeVarULong(2).writeFloatLE(0f).writeBoolean(true).writeString("mine")))
+        alex.sends(ByteBufUtil.getBytes(Unpooled.buffer().writeVarUInt(44).writeByte(1).writeVarULong(2).writeFloatLE(0f).writeBoolean(true).writeString("mine").writeBoolean(false)))
         assertContentEquals(Animate(Animate.SWING_ARM, 2, swingSource = "mine").encode(), steve.received().single())
         assertTrue(alex.received().isEmpty()) // Their own client already showed it
     }

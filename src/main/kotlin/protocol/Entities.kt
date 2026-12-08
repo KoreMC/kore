@@ -57,10 +57,10 @@ data class AddItemActor(val entityId: Long, val stack: ItemStack, val position: 
  * An experience orb appearing to the client: the entity [entityId], worth
  * [value], at [position] and moving at [velocity] blocks a tick.
  */
-data class AddExperienceOrb(val entityId: Long, val position: Vec3, val velocity: Vec3, val value: Int) : VersionedPacket {
+data class AddExperienceOrb(val entityId: Long, val position: Vec3, val velocity: Vec3, val value: Int) : ServerPacket {
     override val id get() = ADD_ACTOR
 
-    override fun encodeBody(out: ByteBuf, version: GameVersion) {
+    override fun encodeBody(out: ByteBuf) {
         out.writeVarLong(entityId)
         out.writeVarULong(entityId)
         out.writeString("minecraft:xp_orb")
@@ -73,7 +73,7 @@ data class AddExperienceOrb(val entityId: Long, val position: Vec3, val velocity
         out.writeActorData(listOf(flagsItem(setOf(ActorFlag.HAS_GRAVITY)), IntItem(ActorDataId.VALUE, value), FloatItem(ActorDataId.WIDTH, ITEM_SIZE), FloatItem(ActorDataId.HEIGHT, ITEM_SIZE)))
         out.writeVarUInt(0) // Int properties
         out.writeVarUInt(0) // Float properties
-        out.writeRidesNothing(version)
+        out.writeRidesNothing()
     }
 }
 
@@ -82,10 +82,10 @@ data class AddExperienceOrb(val entityId: Long, val position: Vec3, val velocity
  * as the block [block], by its network ID, [size] each way, at [position]
  * and moving at [velocity] blocks a tick.
  */
-data class AddFallingBlock(val entityId: Long, val block: Int, val position: Vec3, val velocity: Vec3, val size: Float) : VersionedPacket {
+data class AddFallingBlock(val entityId: Long, val block: Int, val position: Vec3, val velocity: Vec3, val size: Float) : ServerPacket {
     override val id get() = ADD_ACTOR
 
-    override fun encodeBody(out: ByteBuf, version: GameVersion) {
+    override fun encodeBody(out: ByteBuf) {
         out.writeVarLong(entityId)
         out.writeVarULong(entityId)
         out.writeString("minecraft:falling_block")
@@ -106,7 +106,7 @@ data class AddFallingBlock(val entityId: Long, val block: Int, val position: Vec
         )
         out.writeVarUInt(0) // Int properties
         out.writeVarUInt(0) // Float properties
-        out.writeRidesNothing(version)
+        out.writeRidesNothing()
     }
 }
 
@@ -116,10 +116,10 @@ data class AddFallingBlock(val entityId: Long, val block: Int, val position: Vec
  * particles in [colour], ARGB. Kore shrinks it, so the client is told it
  * lasts for ever and barely shrinks, and hears of its radius as it changes.
  */
-data class AddEffectCloud(val entityId: Long, val position: Vec3, val radius: Float, val colour: Int) : VersionedPacket {
+data class AddEffectCloud(val entityId: Long, val position: Vec3, val radius: Float, val colour: Int) : ServerPacket {
     override val id get() = ADD_ACTOR
 
-    override fun encodeBody(out: ByteBuf, version: GameVersion) {
+    override fun encodeBody(out: ByteBuf) {
         out.writeVarLong(entityId)
         out.writeVarULong(entityId)
         out.writeString(AREA_EFFECT_CLOUD)
@@ -142,15 +142,15 @@ data class AddEffectCloud(val entityId: Long, val position: Vec3, val radius: Fl
         )
         out.writeVarUInt(0) // Int properties
         out.writeVarUInt(0) // Float properties
-        out.writeRidesNothing(version)
+        out.writeRidesNothing()
     }
 }
 
 /** A lightning bolt striking, as the entity [entityId], which the client draws and flashes from [position] up. */
-data class AddLightning(val entityId: Long, val position: Vec3) : VersionedPacket {
+data class AddLightning(val entityId: Long, val position: Vec3) : ServerPacket {
     override val id get() = ADD_ACTOR
 
-    override fun encodeBody(out: ByteBuf, version: GameVersion) {
+    override fun encodeBody(out: ByteBuf) {
         out.writeVarLong(entityId)
         out.writeVarULong(entityId)
         out.writeString(LIGHTNING_BOLT)
@@ -163,14 +163,14 @@ data class AddLightning(val entityId: Long, val position: Vec3) : VersionedPacke
         out.writeActorData(listOf(flagsItem(emptySet())))
         out.writeVarUInt(0) // Int properties
         out.writeVarUInt(0) // Float properties
-        out.writeRidesNothing(version)
+        out.writeRidesNothing()
     }
 }
 
-/** That an entity appearing rides nothing: no entity, nor, from 1.26.60, a block, as someone sitting on one would. */
-internal fun ByteBuf.writeRidesNothing(version: GameVersion) {
+/** That an entity appearing rides nothing: no entity, nor a block, as someone sitting on one would. */
+internal fun ByteBuf.writeRidesNothing() {
     writeVarUInt(0) // Entities it rides or is ridden by
-    if (version >= GameVersion.V1_26_60) writeBoolean(false) // A block it rides
+    writeBoolean(false) // A block it rides
 }
 
 /**
@@ -198,10 +198,10 @@ data class AddProjectile(
     val potion: Int? = null,
     val bottle: Int? = null,
     val firework: NbtMap? = null,
-) : VersionedPacket {
+) : ServerPacket {
     override val id get() = ADD_ACTOR
 
-    override fun encodeBody(out: ByteBuf, version: GameVersion) {
+    override fun encodeBody(out: ByteBuf) {
         out.writeVarLong(entityId)
         out.writeVarULong(entityId)
         out.writeString(type)
@@ -226,7 +226,7 @@ data class AddProjectile(
         out.writeVarUInt(properties.size)
         for ((index, value) in properties) out.writeVarUInt(index).writeVarInt(value)
         out.writeVarUInt(0) // Float properties
-        out.writeRidesNothing(version)
+        out.writeRidesNothing()
     }
 }
 

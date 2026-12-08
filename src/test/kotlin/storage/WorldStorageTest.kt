@@ -66,7 +66,7 @@ class WorldStorageTest {
     private val coal = ItemDefinition("minecraft:coal", 1, componentBased = false, ItemVersion.NONE)
     private val rawIron = ItemDefinition("minecraft:raw_iron", 2, componentBased = false, ItemVersion.NONE)
     private val items = ItemStacks(listOf(coal, rawIron), CreativeInventory(emptyList(), emptyList()), blocks)
-    private val settings = WorldSettings(GameMode.SURVIVAL, Difficulty.NORMAL, cheats = true, seed = 7, version = "1.26.50", protocol = 2193)
+    private val settings = WorldSettings(GameMode.SURVIVAL, Difficulty.NORMAL, cheats = true, seed = 7, version = "1.26.66", protocol = 2225)
 
     private val directory = createTempDirectory("kore-world")
 

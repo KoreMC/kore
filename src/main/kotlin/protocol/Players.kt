@@ -105,10 +105,10 @@ sealed interface PlayerListEntry {
  * shows, and where the client looks up the skin of each player it's shown.
  * A player must be on it before they appear.
  */
-data class PlayerList(val entries: List<PlayerListEntry>) : VersionedPacket {
+data class PlayerList(val entries: List<PlayerListEntry>) : ServerPacket {
     override val id get() = PLAYER_LIST
 
-    override fun encodeBody(out: ByteBuf, version: GameVersion) {
+    override fun encodeBody(out: ByteBuf) {
         out.writeVarUInt(entries.size)
         for (entry in entries) {
             // Each entry says which it is twice: as a variant, where Remove is 0 and Add 1, then as an action, where Add is 0 and Remove 1.
@@ -119,10 +119,10 @@ data class PlayerList(val entries: List<PlayerListEntry>) : VersionedPacket {
                     out.writeVarLong(entry.entityId)
                     out.writeString(entry.name)
                     out.writeString(entry.xuid)
-                    if (version >= GameVersion.V1_26_60) out.writeString(entry.skin.playFabId) // Which their skin carries before 1.26.60
+                    out.writeString(entry.skin.playFabId)
                     out.writeString("") // Platform chat ID
                     out.writeIntLE(entry.platform)
-                    out.writeSkin(entry.skin, version)
+                    out.writeSkin(entry.skin)
                     out.writeBoolean(false) // Teacher, in Education Edition
                     out.writeBoolean(false) // Host
                     out.writeBoolean(false) // A split screen player sharing another's connection
@@ -153,10 +153,10 @@ data class AddPlayer(
     val abilities: Set<Ability>,
     val platform: Int,
     val permissions: PermissionLevel = PermissionLevel.MEMBER,
-) : VersionedPacket {
+) : ServerPacket {
     override val id get() = ADD_PLAYER
 
-    override fun encodeBody(out: ByteBuf, version: GameVersion) {
+    override fun encodeBody(out: ByteBuf) {
         out.writeUuid(uuid)
         out.writeString(name)
         out.writeVarULong(entityId)
@@ -172,7 +172,7 @@ data class AddPlayer(
         out.writeVarUInt(0) // Int properties, which only entities from behaviour packs have
         out.writeVarUInt(0) // Float properties, likewise
         out.writeAbilities(entityId, permissions, abilities)
-        out.writeRidesNothing(version)
+        out.writeRidesNothing()
         out.writeString("") // Device ID
         out.writeIntLE(platform)
     }
@@ -224,7 +224,7 @@ data class MovePlayer(
  * An entity doing something brief that the client animates, like a player
  * swinging their arm, with [data] about it, like how many sparks a hit
  * throws off. The client sends it when its own player swings, with
- * [swingSource] saying why, like `mine` or `build`, and since 1.26.60 the
+ * [swingSource] saying why, like `mine` or `build`, and the
  * [hand] that swings, if not the main one, and the server passes it on for
  * everyone else to see.
  */
@@ -234,16 +234,15 @@ data class Animate(
     val data: Float = 0f,
     val swingSource: String? = null,
     val hand: Int? = null,
-) : ClientPacket, VersionedPacket {
+) : ClientPacket, ServerPacket {
     override val id get() = ANIMATE
 
-    override fun encodeBody(out: ByteBuf, version: GameVersion) {
+    override fun encodeBody(out: ByteBuf) {
         out.writeByte(action)
         out.writeVarULong(entityId)
         out.writeFloatLE(data)
         out.writeBoolean(swingSource != null)
         swingSource?.let(out::writeString)
-        if (version < GameVersion.V1_26_60) return
         out.writeBoolean(hand != null)
         hand?.let(out::writeByte)
     }
@@ -297,11 +296,11 @@ data class ShowArmour(val entityId: Long, val armour: List<ItemStack?>) : Server
     }
 }
 
-internal fun decodeAnimate(buffer: ByteBuf, version: GameVersion): Animate {
+internal fun decodeAnimate(buffer: ByteBuf): Animate {
     val action = buffer.readUnsignedByte().toInt()
     val entityId = buffer.readVarULong()
     val data = buffer.readFloatLE()
     val swingSource = if (buffer.readBoolean()) buffer.readString() else null
-    val hand = if (version >= GameVersion.V1_26_60 && buffer.readBoolean()) buffer.readUnsignedByte().toInt() else null
+    val hand = if (buffer.readBoolean()) buffer.readUnsignedByte().toInt() else null
     return Animate(action, entityId, data, swingSource, hand)
 }

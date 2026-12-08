@@ -12,8 +12,8 @@ import org.koremc.world.Vec3
 import java.util.EnumSet
 import java.util.UUID
 
-// Packet IDs and layouts follow Mojang's protocol schemas for 1.26.50 (protocol 2193), and those
-// 1.26.60 changes, for it, as each GameVersion has them: https://github.com/Mojang/bedrock-protocol-docs
+// Packet IDs and layouts follow Mojang's protocol schemas for 1.26.66 (protocol 2225), and any a
+// GameVersion changes, for it, as each has them: https://github.com/Mojang/bedrock-protocol-docs
 private const val LOGIN = 1
 private const val PLAY_STATUS = 2
 private const val DISCONNECT = 5
@@ -306,7 +306,7 @@ data class ResourcePacksInfo(
 /** The order to apply packs in. Kore's is empty: just the vanilla packs the client already has. */
 data class ResourcePackStack(
     /**
-     * The game version whose vanilla packs to build on, like "1.26.50".
+     * The game version whose vanilla packs to build on, like "1.26.60".
      * Sending `*` instead left blocks new in 26.50 without textures, and
      * other servers send their game version.
      */
@@ -457,7 +457,7 @@ data class ChunkRadiusUpdated(val radius: Int) : ServerPacket {
     }
 }
 
-private fun decodePlayerAuthInput(buffer: ByteBuf, version: GameVersion): PlayerAuthInput {
+private fun decodePlayerAuthInput(buffer: ByteBuf): PlayerAuthInput {
     val pitch = buffer.readFloatLE()
     val yaw = buffer.readFloatLE()
     val position = buffer.readVec3()
@@ -472,7 +472,7 @@ private fun decodePlayerAuthInput(buffer: ByteBuf, version: GameVersion): Player
     val delta = buffer.readVec3()
     // Each action is there if a flag before it says so.
     val itemUse = if (buffer.readBoolean()) buffer.readPackedItemUse() else null
-    val stackRequest = if (buffer.readBoolean()) buffer.readStackRequest(version) else null
+    val stackRequest = if (buffer.readBoolean()) buffer.readStackRequest() else null
     val blockActions = if (buffer.readBoolean()) buffer.readList { readBlockAction() } else emptyList()
     return PlayerAuthInput(pitch, yaw, headYaw, position, delta, tick, inputs, itemUse, stackRequest, blockActions)
 }
@@ -496,16 +496,16 @@ fun decodeClientPacket(packet: ByteArray, version: GameVersion = GameVersion.OLD
             LOADING_SCREEN -> LoadingScreen(type = buffer.readVarInt()).also { if (buffer.readBoolean()) buffer.readUnsignedIntLE() } // An ID, for a screen the server opened
             INTERACT -> Interact(action = buffer.readUnsignedByte().toInt(), targetRuntimeId = buffer.readVarULong())
             CONTAINER_CLOSE -> ContainerClose(buffer.readUnsignedByte().toInt(), buffer.readUnsignedByte().toInt(), buffer.readBoolean())
-            ITEM_STACK_REQUEST -> decodeItemStackRequest(buffer, version)
-            INVENTORY_TRANSACTION -> decodeInventoryTransaction(buffer, version)
+            ITEM_STACK_REQUEST -> decodeItemStackRequest(buffer)
+            INVENTORY_TRANSACTION -> decodeInventoryTransaction(buffer)
             LEVEL_SOUND_EVENT -> decodeLevelSoundEvent(buffer)
             MOB_EQUIPMENT -> decodeMobEquipment(buffer)
             ACTOR_EVENT -> ActorEvent(entityId = buffer.readVarULong(), event = buffer.readUnsignedByte().toInt(), data = buffer.readVarInt())
-            ANIMATE -> decodeAnimate(buffer, version)
+            ANIMATE -> decodeAnimate(buffer)
             TEXT -> decodeText(buffer)
             COMMAND_REQUEST -> decodeCommandRequest(buffer)
             PLAYER_ACTION -> decodePlayerAction(buffer)
-            PLAYER_AUTH_INPUT -> decodePlayerAuthInput(buffer, version)
+            PLAYER_AUTH_INPUT -> decodePlayerAuthInput(buffer)
             LECTERN_UPDATE -> decodeLecternUpdate(buffer)
             BLOCK_ACTOR_DATA -> decodeEditedBlockData(buffer)
             ITEM_FRAME_DROP_ITEM -> decodeItemFrameDropItem(buffer)

@@ -82,6 +82,9 @@ fun readDataDrivenMining(definitions: List<BlockDefinition>): Map<String, Mining
  * Fills in the blocks of [palette] that [mining] lacks, which are those
  * newer than minecraft-data's table, from older blocks of their family:
  * poplar wood from spruce, leaves from oak leaves, and beds from the bed.
+ * 1.26.60's icicles mine as ice, ice crystals as amethyst clusters, and
+ * the disc press as a flower pot, at once, as minecraft-data's own 1.26.60
+ * table has them, which Kore doesn't read for its renamed enchantments.
  */
 fun withNewerBlocks(mining: Map<String, Mining>, palette: BlockPalette): Map<String, Mining> {
     val missing = palette.states.map { it.name }.distinct().filter { it !in mining }
@@ -90,6 +93,9 @@ fun withNewerBlocks(mining: Map<String, Mining>, palette: BlockPalette): Map<Str
             name.endsWith("_leaves") -> "minecraft:oak_leaves"
             "poplar" in name -> name.replace("poplar", "spruce")
             name.endsWith("_bed") -> "minecraft:bed"
+            name == "minecraft:icicle" -> "minecraft:ice"
+            name == "minecraft:ice_crystal" -> "minecraft:amethyst_cluster"
+            name == "minecraft:disc_press" -> "minecraft:flower_pot"
             else -> null
         }
         older?.let(mining::get)?.let { name to it }

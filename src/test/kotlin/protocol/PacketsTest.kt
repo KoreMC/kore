@@ -17,25 +17,25 @@ import kotlin.test.assertIs
 class PacketsTest {
     @Test
     fun `request network settings carries a big-endian protocol`() {
-        // ID 193 as a varuint, then 2193 as a big-endian int32.
-        val packet = decodeClientPacket(bytes(0xC1, 0x01, 0x00, 0x00, 0x08, 0x91))
+        // ID 193 as a varuint, then 2225 as a big-endian int32.
+        val packet = decodeClientPacket(bytes(0xC1, 0x01, 0x00, 0x00, 0x08, 0xB1))
 
-        assertEquals(RequestNetworkSettings(protocol = 2193), packet)
+        assertEquals(RequestNetworkSettings(protocol = 2225), packet)
     }
 
     @Test
     fun `sub-client bits in the header are ignored`() {
         val header = 193 or (1 shl 10) or (2 shl 12)
-        val packet = decodeClientPacket(bytes((header and 0x7F) or 0x80, header shr 7, 0, 0, 0x08, 0x91))
+        val packet = decodeClientPacket(bytes((header and 0x7F) or 0x80, header shr 7, 0, 0, 0x08, 0xB1))
 
-        assertEquals(RequestNetworkSettings(protocol = 2193), packet)
+        assertEquals(RequestNetworkSettings(protocol = 2225), packet)
     }
 
     @Test
     fun `login carries a protocol and a connection request`() {
-        val login = assertIs<Login>(decodeClientPacket(bytes(0x01, 0x00, 0x00, 0x08, 0x91, 0x03, 0x0A, 0x0B, 0x0C)))
+        val login = assertIs<Login>(decodeClientPacket(bytes(0x01, 0x00, 0x00, 0x08, 0xB1, 0x03, 0x0A, 0x0B, 0x0C)))
 
-        assertEquals(2193, login.protocol)
+        assertEquals(2225, login.protocol)
         assertContentEquals(bytes(0x0A, 0x0B, 0x0C), login.connectionRequest)
     }
 
@@ -71,8 +71,8 @@ class PacketsTest {
 
     @Test
     fun `the pack stack counts experiments with a plain uint32`() {
-        val version = bytes(7) + "1.26.50".toByteArray()
-        assertContentEquals(bytes(0x07, 0x00, 0x00) + version + bytes(0x00, 0x00, 0x00, 0x00, 0x00, 0x00), ResourcePackStack(baseGameVersion = "1.26.50").encode())
+        val version = bytes(7) + "1.26.60".toByteArray()
+        assertContentEquals(bytes(0x07, 0x00, 0x00) + version + bytes(0x00, 0x00, 0x00, 0x00, 0x00, 0x00), ResourcePackStack(baseGameVersion = "1.26.60").encode())
         assertContentEquals(
             bytes(0x07, 0x00, 0x00, 0x01, '*'.code, 0x01, 0x00, 0x00, 0x00) + bytes(0x07) + "cameras".toByteArray() + bytes(0x01, 0x01, 0x00),
             ResourcePackStack(baseGameVersion = "*", experiments = mapOf("cameras" to true)).encode(),

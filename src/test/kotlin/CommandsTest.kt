@@ -79,7 +79,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-private const val PROTOCOL = 2193
+private const val PROTOCOL = 2225
 
 // Packet IDs, for telling apart what a client got.
 private const val DISCONNECT = 5

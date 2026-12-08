@@ -191,7 +191,7 @@ fun readRecipes(recipes: String, items: ItemStacks, blocks: BlockPalette, tags: 
                 val inputs = shape.flatMap { row -> (0 until width).map { column -> row.getOrNull(column)?.takeIf { it != ' ' }?.let { keys[it.toString()] } } }
                 ShapedRecipe(
                     id, width, shape.size, inputs, outputs(), block, priority,
-                    recipe["assumeSymetry"]?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true, recipeUuid(id), networkId,
+                    (recipe["assumeSymmetry"] ?: recipe["assumeSymetry"])?.jsonPrimitive?.content?.toBooleanStrictOrNull() ?: true, recipeUuid(id), networkId,
                 )
             }
             MULTI -> MultiRecipe(UUID.fromString(recipe.getValue("uuid").jsonPrimitive.content), networkId)

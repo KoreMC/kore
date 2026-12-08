@@ -22,15 +22,10 @@ class LevelChunkTest {
 
         // The first biome storage in full: no index bits, then plains (1). The other 23 repeat it. Then no border blocks.
         val payload = bytes(0x01, 0x02) + ByteArray(SUB_CHUNK_COUNT - 1) { 0xFF.toByte() } + bytes(0x00)
+        // After it, that it isn't only biomes the client changed, as the editor sends.
         // ID 58, x 1 and z -1 zigzagged, the overworld, no sub-chunks here, two to ask for, no cache, no blob hashes.
         val header = bytes(0x3A, 0x02, 0x01, 0x00, 0x00, 0x01, 0x04, 0x00, 0x00)
-        assertContentEquals(header + bytes(payload.size) + payload, packet)
-    }
-
-    @Test
-    fun `from 1_26_60 a chunk says it isn't only biomes the client changed`() {
-        val chunk = LevelChunk(ChunkPos(1, -1), Chunk(listOf(PalettedStorage.filled(9)), List(SUB_CHUNK_COUNT) { plains }))
-        assertContentEquals(chunk.encode() + bytes(0x00), chunk.encode(GameVersion.V1_26_60))
+        assertContentEquals(header + bytes(payload.size) + payload + bytes(0x00), packet)
     }
 
     @Test

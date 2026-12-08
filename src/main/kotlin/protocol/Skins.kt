@@ -118,10 +118,9 @@ private fun colour(text: String?): Int {
     return if (digits.length == 6) (0xFF000000 or value).toInt() else value.toInt()
 }
 
-/** [skin] as the player list carries it, to a client on [version]. */
-internal fun ByteBuf.writeSkin(skin: Skin, version: GameVersion): ByteBuf {
+/** [skin] as the player list carries it, its PlayFab ID aside, which the entry carries itself. */
+internal fun ByteBuf.writeSkin(skin: Skin): ByteBuf {
     writeString(skin.id)
-    if (version < GameVersion.V1_26_60) writeString(skin.playFabId) // Which the player list carries instead from 1.26.60
     writeByteArray(skin.resourcePatch)
     writeSkinImage(skin.image)
     writeVarUInt(skin.animations.size)
