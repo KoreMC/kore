@@ -161,18 +161,50 @@ private fun foodOf(nbt: JsonObject?): Food? {
 }
 
 /**
+ * How many of [name] stack, for an item the game's data doesn't say of, by
+ * the items in [known] named most like it: those ending the same, as a
+ * poplar boat stacks as the other boats do and a poplar sign as the other
+ * signs, or else those beginning the same, as a new music disc stacks as
+ * the others do. The more words of the name they share the better.
+ * Among the best, each kind of them, by the word beside what they share,
+ * has one say, so the 71 double slabs, which can't be held, don't outvote
+ * the slabs of every other kind. Null if no item shares a word of it.
+ */
+internal fun stackSizeByName(name: String, known: Map<String, Int>): Int? {
+    val words = name.removePrefix("minecraft:").split('_')
+    val names = known.mapKeys { it.key.removePrefix("minecraft:") }
+    for (shared in words.size - 1 downTo 1) {
+        val end = words.takeLast(shared).joinToString("_")
+        val start = words.take(shared).joinToString("_")
+        // Each item named like it, by the word next to what they share.
+        val like = names.filterKeys { it == end || it.endsWith("_$end") }.map { (other, size) -> other.removeSuffix(end).removeSuffix("_").substringAfterLast('_') to size }
+            .ifEmpty { names.filterKeys { it.startsWith("${start}_") }.map { (other, size) -> other.removePrefix("${start}_").substringBefore('_') to size } }
+        if (like.isEmpty()) continue
+        val kinds = like.groupBy({ it.first }, { it.second }).values.map { sizes -> sizes.mostCommon() }
+        return kinds.mostCommon()
+    }
+    return null
+}
+
+private fun List<Int>.mostCommon() = groupingBy { it }.eachCount().maxBy { it.value }.key
+
+/**
  * Reads the item list from `runtime_item_states.json`, giving each item its
  * entry from `item_components.nbt`, which is keyed by item name. How many
  * of an item a slot holds, what it's called, how long it lasts, what mends
  * it, which enchantments it takes and what eating it does come from the
  * [details] in minecraft-data's `items.json`, unless its components say.
  * The drinks those have no food for drink as [DRINKS] has them. Items
- * newer than those details stack to 64, and get a name made from their
- * identifier.
+ * newer than those details stack as the items named like them do, as
+ * [stackSizeByName] has it, and get a name made from their identifier.
  */
 fun readItems(itemStates: String, components: NbtMap, details: String = "[]"): List<ItemDefinition> {
     val byName = json.decodeFromString<List<ItemDetails>>(details).associateBy { "minecraft:${it.name}" }
-    val items = json.decodeFromString<List<ItemState>>(itemStates).map { item ->
+    val states = json.decodeFromString<List<ItemState>>(itemStates)
+    val stackSizes = states.mapNotNull { item ->
+        (components.getCompound(item.name, NbtMap.EMPTY).maxStackSize() ?: byName[item.name]?.stackSize)?.let { item.name to it }
+    }.toMap()
+    val items = states.map { item ->
         val itemComponents = components.getCompound(item.name, NbtMap.EMPTY)
         val detail = byName[item.name]
         val categories = detail?.enchantCategories.orEmpty().toSet()
@@ -182,7 +214,7 @@ fun readItems(itemStates: String, components: NbtMap, details: String = "[]"): L
             componentBased = item.componentBased,
             version = ItemVersion.entries.getOrNull(item.version) ?: error("${item.name} has unknown item version ${item.version}"),
             components = itemComponents,
-            maxStackSize = itemComponents.maxStackSize() ?: detail?.stackSize ?: 64,
+            maxStackSize = stackSizes[item.name] ?: stackSizeByName(item.name, stackSizes) ?: 64,
             displayName = detail?.displayName ?: displayNameOf(item.name),
             maxDurability = itemComponents.maxDurability() ?: detail?.maxDurability ?: 0,
             repairItems = detail?.repairWith.orEmpty().mapTo(HashSet()) { "minecraft:$it" },
