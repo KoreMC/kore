@@ -5340,7 +5340,7 @@ private const val BURST_PARTICLES = 6
 /** What everyone around sees and hears of [kind] landing [at]: a snowball's puff, an egg smashing, in bits of its own colour, an ice ball shattering, or an ender pearl's flash. */
 private fun burst(kind: ProjectileKind, at: Vec3, game: GameData): List<ServerPacket> = when {
     kind == ProjectileKind.SNOWBALL -> List(BURST_PARTICLES) { LevelEvent(LevelEvent.PARTICLE_SNOWBALL_POOF, at, 0) }
-    kind == ProjectileKind.ICE_BALL -> List(BURST_PARTICLES) { LevelEvent(LevelEvent.PARTICLE_ICE_BALL_BREAK, at, 0) } +
+    kind == ProjectileKind.ICE_BALL -> List(BURST_PARTICLES) { LevelEvent(LevelEvent.PARTICLE_OF_TYPE, at, LevelEvent.ICE_BALL_BREAK) } +
         LevelSoundEvent(LevelSoundEvent.LAND, at, -1, entityType = kind.entity)
     kind.egg -> {
         val egg = (kind.item?.let { game.items.of(it) }?.item?.runtimeId ?: 0) shl Short.SIZE_BITS

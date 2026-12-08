@@ -118,6 +118,8 @@ class DropsTest {
         assertEquals(emptyList(), drops.of(grown(SWEET_BERRY_BUSH, GROWTH to 1)))
         assertEquals((2..3).toSet(), (1..100).map { drops.of(grown(SWEET_BERRY_BUSH, GROWTH to MAX_BERRY_GROWTH)).single().count }.toSet())
         assertEquals(listOf("minecraft:pitcher_plant"), drops.of(grown(PITCHER_CROP, GROWTH to MAX_PITCHER_GROWTH)).map { it.item.name })
+        // A shelf mushroom drops two of itself once grown, as the game's loot tables have it.
+        assertEquals(listOf(1, 2), (0..1).map { drops.of(grown("minecraft:shelf_mushroom", GROWTH to it)).single().count })
     }
 
     @Test

@@ -4,6 +4,7 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- A grown shelf mushroom drops two of itself, as Mojang's loot tables have it
 - Ice balls are thrown, as snowballs are, and shatter where they land, with their own crackle and break. Whatever's thrown makes its own
   sound leaving the thrower's hand, as 1.26.60 has it, rather than the eye of ender's launch the client plays for a throw by a player
 - Items newer than the data that says how many stack, like Flurry and poplar boats and signs, stack as the items named like

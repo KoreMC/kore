@@ -108,6 +108,7 @@ private const val POISONOUS_CHANCE = 0.02
 private const val MOST_WART = 7
 
 internal const val SWEET_BERRIES = "minecraft:sweet_berries"
+private const val SHELF_MUSHROOM = "minecraft:shelf_mushroom"
 
 /**
  * Blocks that break into more of something else, by name: what, from the
@@ -232,7 +233,7 @@ class Drops(items: List<ItemDefinition>, creative: CreativeInventory, blocks: Bl
      * of them more with Fortune; younger, each drops just its seed. Grown
      * nether wart drops two to four, and a grown cocoa pod two or three.
      * Sweet berry bushes drop the berries on them, and a pitcher crop its pod,
-     * or the plant once grown.
+     * or the plant once grown, and a shelf mushroom two of itself once grown.
      */
     private fun grown(state: BlockState, fortune: Int): List<ItemStack>? {
         fun ripe(stage: String, most: Int) = (state.properties[stage] as? Int ?: 0) >= most
@@ -254,6 +255,8 @@ class Drops(items: List<ItemDefinition>, creative: CreativeInventory, blocks: Bl
             COCOA -> listOfNotNull(stacks.of("minecraft:cocoa_beans", if (ripe(AGE, MAX_COCOA_AGE)) random.nextInt(2, 4) else 1))
             SWEET_BERRY_BUSH -> berriesOn(state)?.let { count -> listOfNotNull(stacks.of(SWEET_BERRIES, count + random.nextInt(fortune + 1))) } ?: emptyList()
             PITCHER_CROP -> listOfNotNull(stacks.of(if (ripe(GROWTH, MAX_PITCHER_GROWTH)) "minecraft:pitcher_plant" else "minecraft:pitcher_pod"))
+            // One, or two once it's grown, as the game's own loot tables have it.
+            SHELF_MUSHROOM -> listOfNotNull(stacks.of(SHELF_MUSHROOM, if (ripe(GROWTH, 1)) 2 else 1))
             else -> null
         }
     }
