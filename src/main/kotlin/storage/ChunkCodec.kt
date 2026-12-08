@@ -77,10 +77,16 @@ internal fun decodeSubChunk(bytes: ByteArray, palette: BlockPalette): SubChunkLa
     return SubChunkLayers(blocks, liquid)
 }
 
-/** The network ID of the state the game saved as [entry]: its name and properties, or its block's default, or air. */
+/**
+ * The network ID of the state the game saved as [entry]: its name and
+ * properties, with any the block has gained since at their defaults, as
+ * dust's reach and fire's in 1.26.60; or else its block's default, or air.
+ */
 private fun blockFrom(entry: NbtMap, palette: BlockPalette): Int {
     val name = entry.getString("name")
-    val state = palette.find(name, entry.getCompound("states", NbtMap.EMPTY)) ?: palette.defaultOf(name)
+    val saved = entry.getCompound("states", NbtMap.EMPTY)
+    val state = palette.find(name, saved)
+        ?: palette.defaultOf(name)?.let { default -> palette.find(name, default.properties + saved) ?: default }
     return state?.networkId ?: AIR_NETWORK_ID
 }
 

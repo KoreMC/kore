@@ -185,6 +185,27 @@ internal fun FlatWorld.wirePoints(pos: BlockPos): List<Face> {
     }
 }
 
+/** The property naming how dust reaches out on its [side], since 1.26.60. */
+private fun wireReach(side: Face) = "redstone_${side.id}"
+
+/**
+ * How the dust at [pos] reaches out on each side, which the client draws
+ * as it is told since 1.26.60: `side` along the ground where it points,
+ * `up` where it climbs the block beside to the dust on top, and `none`
+ * where it doesn't point. So it draws as it carries power: a line through
+ * dust that points one way, and a cross for dust with nothing around it.
+ */
+internal fun FlatWorld.wireShape(pos: BlockPos): Map<String, Any> {
+    val points = wirePoints(pos)
+    return AROUND.associate { side ->
+        wireReach(side) to when {
+            side !in points -> "none"
+            wireBeside(pos, side) == pos.side(side).side(Face.UP) -> "up"
+            else -> "side"
+        }
+    }
+}
+
 /**
  * The dust the dust at [pos] runs to on its [side], if any: right beside
  * it, a step up, on the block beside it, or a step down, beside that

@@ -8,6 +8,8 @@ Each release, newest first, with the client version it's for. What's done since 
   Clients on 1.26.50 (protocol 2193) can no longer join
 - The game data is from 1.26.60: the frostbite spawn egg, the disc press, icicles and ice crystals are in it, and fire and chorus plants have the
   shapes 1.26.60 gives them. Fire off the ground climbs what catches around it
+- Redstone dust draws as the lines, corners and steps it runs along, rather than a dot, as 1.26.60 has the server say. A world saved before
+  1.26.60 keeps its dust's power, and its fire's age, when it loads
 - Players fight each other: hits hurt by the weapon, with Sharpness, Strength and Weakness, critical hits, knockback and Fire Aspect.
   The pvp game rule and a `combat` switch in `kore.jsonc` turn it off
 - A Totem of Undying in either hand saves a player from dying, but in the void

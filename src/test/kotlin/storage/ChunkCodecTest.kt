@@ -62,6 +62,16 @@ class ChunkCodecTest {
     }
 
     @Test
+    fun `a state saved before its block gained properties reads with those at their defaults, keeping the rest`() {
+        val dust = (0..1).map { signal -> state("minecraft:redstone_wire", "redstone_east" to "none", "redstone_north" to "none", "redstone_signal" to signal, "redstone_south" to "none", "redstone_west" to "none") }
+        val out = Unpooled.buffer().writeByte(8).writeByte(1).writeByte(0 shl 1) // Format 8, one layer, one value
+        writeNbt(out, NbtMap.builder().putString("name", "minecraft:redstone_wire").putCompound("states", NbtMap.builder().putInt("redstone_signal", 1).build()).build())
+
+        val read = decodeSubChunk(ByteBufUtil.getBytes(out), BlockPalette(listOf(state(AIR)) + dust))!!
+        assertEquals(dust[1].networkId, read.blocks[0])
+    }
+
+    @Test
     fun `the water inside blocks saves as a second layer, and reads back`() {
         val water = state("minecraft:water", "liquid_depth" to 0)
         val withWater = BlockPalette(listOf(state(AIR), stone, log, water))

@@ -43,8 +43,8 @@ private val BlockState.gateFacing get() = Face.entries.find { it.id == propertie
  * Pointed dripstone thickens from its tip back, a big dripleaf is a leaf
  * at the top of its plant and stem below, and scaffolding knows how far it
  * is from what holds it up. A grown melon or pumpkin stem bends towards
- * its fruit. Fire off the ground climbs what catches around it. Any other
- * block is as it is.
+ * its fruit. Fire off the ground climbs what catches around it, and
+ * redstone dust reaches to what it points to. Any other block is as it is.
  */
 fun FlatWorld.joined(pos: BlockPos, state: BlockState): BlockState {
     val changes = when {
@@ -54,6 +54,7 @@ fun FlatWorld.joined(pos: BlockPos, state: BlockState): BlockState {
             (ATTACHED to bit(tripwireStrung(pos)))
         state.name == TRIPWIRE_HOOK -> mapOf(ATTACHED to bit(hookStrung(pos, state)))
         state.name == FIRE -> fireShape(pos)
+        state.isWire -> wireShape(pos)
         THICKNESS in state.properties -> mapOf(THICKNESS to dripstoneThickness(pos, state))
         state.name in STEM_FRUIT -> mapOf(FACING_DIRECTION to stemFacing(pos, state))
         state.isWall -> wallShape(pos, state)

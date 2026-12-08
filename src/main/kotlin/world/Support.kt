@@ -428,13 +428,15 @@ fun FlatWorld.tickBlocks(random: Random = Random.Default): Changes {
 /**
  * Blocks besides its neighbours that a change at [pos] can reshape: the
  * tripwire hooks and tripwire along its lines, for a change that can
- * string them together or part them.
+ * string them together or part them, and dust a step up or down beside it.
  */
 private fun FlatWorld.alsoAffectedBy(pos: BlockPos): List<BlockPos> = AROUND.flatMap { side ->
     (1..TRIPWIRE_REACH).asSequence()
         .map { BlockPos(pos.x + side.dx * it, pos.y, pos.z + side.dz * it) }
         .takeWhile { stateAt(it)?.name.let { name -> name == TRIPWIRE || name == TRIPWIRE_HOOK } }
-        .toList()
+        .toList() +
+        // Dust a step up or down, which joins dust here across the corner.
+        listOf(pos.side(side).side(Face.UP), pos.side(side).side(Face.DOWN)).filter { stateAt(it)?.isWire == true }
 }
 
 /**
