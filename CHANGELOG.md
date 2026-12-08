@@ -4,6 +4,9 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Icicles fall when the block they hang from goes, all those hanging under it too, and break when the block they stand on goes,
+  as Mojang's server has them, rather than float. Nor do they and ice crystals count as whole blocks any more.
+  `gradlew blockPalette` takes a downloaded copy of bedrock-samples, with `--samples=`, as `voxelShapes` does
 - Items, experience orbs and firework rockets move against the shapes the game gives each block, from AllayMC's data, rather than
   Kore's rough heights: they land on a fence's or wall's top, half a block up, rest in a cauldron or a hopper's bowl, and pass beside
   panes, bars and lanterns where there's room. Ice, packed ice and blue ice let things slide further, and slime and honey less, as

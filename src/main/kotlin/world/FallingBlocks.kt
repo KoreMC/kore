@@ -37,6 +37,7 @@ private const val BREAK = "break"
 
 internal const val POINTED_DRIPSTONE = "minecraft:pointed_dripstone"
 private const val SULFUR_SPIKE = "minecraft:sulfur_spike"
+internal const val ICICLE = "minecraft:icicle"
 
 /** Blocks that fall when there's nothing under them, besides concrete powder of every colour. */
 private val FALLING = setOf(
@@ -54,8 +55,13 @@ private val ANVIL_WEAR = mapOf(
     "minecraft:damaged_anvil" to null,
 )
 
-/** Pointed dripstone and sulfur spikes, which grow from the block above or below them. */
-internal val BlockState.isDripstone get() = name == POINTED_DRIPSTONE || name == SULFUR_SPIKE
+/**
+ * Pointed dripstone, sulfur spikes and icicles, which grow from the block
+ * above or below them. Mojang's server drops a hanging icicle, and those
+ * hanging under it, when the block it hangs from goes, and breaks one
+ * standing on a block that goes, as it does dripstone.
+ */
+internal val BlockState.isDripstone get() = name == POINTED_DRIPSTONE || name == SULFUR_SPIKE || name == ICICLE
 
 /** Whether this block falls when there's nothing under it, as sand does. */
 internal val BlockState.fallsFreely: Boolean

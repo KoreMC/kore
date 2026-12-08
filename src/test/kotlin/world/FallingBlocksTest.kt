@@ -25,7 +25,10 @@ class FallingBlocksTest {
     private val snow = state(SNOW_LAYER, "covered_bit" to 0.toByte(), "height" to 0)
     private val suspicious = (0..1).map { hanging -> state("minecraft:suspicious_sand", "brushed_progress" to 0, HANGING to hanging.toByte()) }
     private val dripstone = listOf("tip", "frustum").associateWith { state("minecraft:pointed_dripstone", "dripstone_thickness" to it, HANGING to 1.toByte()) }
-    private val palette = BlockPalette(listOf(air, stone, sand, gravel, shortGrass, torch, snow) + anvils.values + suspicious + dripstone.values)
+    private val icicles = listOf(0, 1).flatMap { hanging -> listOf("tip", "frustum").map { thickness ->
+        state(ICICLE, "attached_bit" to 0.toByte(), "dripstone_thickness" to thickness, HANGING to hanging.toByte())
+    } }
+    private val palette = BlockPalette(listOf(air, stone, sand, gravel, shortGrass, torch, snow) + anvils.values + suspicious + dripstone.values + icicles)
 
     // One layer of stone at the bottom of the world, which the ground is the top of.
     private val world = FlatWorld(palette, listOf(stone))
@@ -151,6 +154,28 @@ class FallingBlocksTest {
         assertEquals(listOf(air, air, air), listOf(world.stateAt(ground), world.stateAt(up(4)), world.stateAt(up(5))))
         assertEquals(listOf(dripstone.getValue("tip"), dripstone.getValue("frustum")), ticks.flatMap { it.dropped }.map { it.second })
         assertEquals(2, ticks.flatMap { it.sounds }.count { it.sound == "land" })
+    }
+
+    @Test
+    fun `icicles hanging from a block that goes fall, all of them, and those standing on one break, as Mojang's server has it`() {
+        val (standingTip, standingFrustum, hangingTip, hangingFrustum) = icicles
+        world[up(6)] = stone
+        world[up(5)] = hangingFrustum
+        world[up(4)] = hangingTip
+        val beside = ground.copy(x = 3)
+        world[beside] = stone
+        world[beside.side(Face.UP)] = standingFrustum
+        world[beside.side(Face.UP).side(Face.UP)] = standingTip
+        untilSettled()
+
+        world.breakBlock(up(6))
+        val ticks = untilSettled()
+        assertEquals(listOf(hangingTip, hangingFrustum), ticks.flatMap { it.dropped }.map { it.second })
+
+        world.breakBlock(beside)
+        val broken = untilSettled().flatMap { it.broken.keys }
+        assertEquals(setOf(beside.side(Face.UP), beside.side(Face.UP).side(Face.UP)), broken.toSet())
+        assertTrue(world.fallingBlocks.isEmpty())
     }
 
     @Test

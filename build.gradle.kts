@@ -66,7 +66,7 @@ fun tool(name: String, main: String, what: String) = tasks.register<JavaExec>(na
 
 tool("protocolDiff", "ProtocolDiff", "Shows how the packets Kore speaks change between two tags of Mojang's protocol docs: --args=\"v1.26.66 v1.26.70\"")
 tool("serverInfo", "ServerInfo", "Asks a server on the local network, as Mojang's dedicated server, its name, protocol and version: --args=\"127.0.0.1\"")
-tool("blockPalette", "BlockPalette", "Builds the block palette from Mojang's block list for a tag of bedrock-samples, and compares it with data/: --args=\"v1.26.70.2 [--write]\"")
+tool("blockPalette", "BlockPalette", "Builds the block palette from Mojang's block list for a tag of bedrock-samples, and compares it with data/: --args=\"v1.26.70.2 [--samples=path] [--write]\"")
 tool("voxelShapes", "VoxelShapeData", "Builds data/voxel_shapes.json, the collision shapes blocks name, from bedrock-samples at a tag, or a download of it: --args=\"v1.26.70.26-preview [--samples=path] [--write]\"")
 tool("blockProbe", "BlockProbe", "Probes the block states AllayMC's data doesn't name with Mojang's dedicated server: --args=\"--server=26.70/bedrock_server [--module=2.13.0-beta] [--write]\"")
 

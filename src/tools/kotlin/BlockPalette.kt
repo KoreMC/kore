@@ -30,10 +30,13 @@ import kotlin.system.exitProcess
  * so only the set of states and each block's default, its first, matter.
  * What the list doesn't say is in `block_palette_overrides.json`.
  */
+private const val MOJANG_BLOCKS = "metadata/vanilladata_modules/mojang-blocks.json"
+
 fun main(args: Array<String>) {
     val tag = args.firstOrNull { !it.startsWith("--") }
-    if (tag == null) {
-        System.err.println("Give a tag of https://github.com/Mojang/bedrock-samples/tags, as --args=\"v1.26.70.2\", and --write to replace data/block_palette.nbt")
+    val samples = args.firstOrNull { it.startsWith("--samples=") }?.substringAfter('=')
+    if (tag == null && samples == null) {
+        System.err.println("Give a tag of https://github.com/Mojang/bedrock-samples/tags, as --args=\"v1.26.70.2\", or --samples= a downloaded copy's folder, and --write to replace data/block_palette.nbt")
         exitProcess(1)
     }
     val file = Path.of(args.firstOrNull { it.startsWith("--palette=") }?.substringAfter('=') ?: "data/block_palette.nbt")
@@ -41,9 +44,11 @@ fun main(args: Array<String>) {
     // Every state carries the version of the block format that wrote it, which Mojang's list doesn't give, and which seldom changes.
     val version = current.groupingBy { it.version }.eachCount().maxBy { it.value }.key
     val overrides = object {}.javaClass.getResource("/block_palette_overrides.json")!!.readText()
-    val (built, warnings) = buildPalette(bedrockSample(tag, "metadata/vanilladata_modules/mojang-blocks.json"), overrides, version)
+    val (built, warnings) = buildPalette(
+        if (samples != null) File(samples, MOJANG_BLOCKS).readText() else bedrockSample(tag!!, MOJANG_BLOCKS), overrides, version,
+    )
 
-    println(comparePalettes(current, built, "$file", "Mojang's list at $tag"))
+    println(comparePalettes(current, built, "$file", "Mojang's list at ${tag ?: samples}"))
     warnings.forEach { println("Warning: $it") }
     if ("--write" in args) {
         writePalette(built, file.toFile())
