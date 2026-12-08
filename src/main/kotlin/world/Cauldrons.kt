@@ -43,6 +43,10 @@ private const val TOOK_LAVA = 3513
 private const val FILLED_POWDER_SNOW = 3514
 private const val TOOK_POWDER_SNOW = 3515
 
+// A bottle filled from a cauldron, and one poured into it.
+private const val BOTTLE_FILL = "bottle.fill"
+private const val BOTTLE_EMPTY = "bottle.empty"
+
 private const val WATER_BUCKET = "minecraft:water_bucket"
 private const val LAVA_BUCKET = "minecraft:lava_bucket"
 private const val POWDER_SNOW_BUCKET = "minecraft:powder_snow_bucket"
@@ -181,7 +185,13 @@ private fun FlatWorld.refill(
     colour: Int? = null,
 ): ItemUsedOn {
     fillCauldron(pos, contents, level, potion, colour)
-    return ItemUsedOn(listOf(pos), held = HeldAfter.SWAPPED, given = items.of(into, aux = aux), events = listOf(WorldEvent(pos, event, 0)))
+    // A bottle poured in, or one filled, sounds as it does, which the event doesn't play.
+    val sound = when {
+        into == GLASS_BOTTLE -> BOTTLE_EMPTY
+        into != WATER_BUCKET && (event == TOOK_WATER || event == TOOK_POTION) -> BOTTLE_FILL
+        else -> null
+    }
+    return ItemUsedOn(listOf(pos), sound?.let { BlockSound(pos, it, -1) }, HeldAfter.SWAPPED, given = items.of(into, aux = aux), events = listOf(WorldEvent(pos, event, 0)))
 }
 
 /** Mixes [held] into the cauldron at [pos], which leaves it empty, and the bottle or bucket [held] was in. */

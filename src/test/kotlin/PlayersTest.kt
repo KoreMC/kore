@@ -25,6 +25,7 @@ import org.koremc.protocol.GameMode
 import org.koremc.protocol.GameVersion
 import org.koremc.protocol.InventoryContent
 import org.koremc.protocol.InventorySlot
+import org.koremc.protocol.LEVEL_SOUND_EVENT
 import org.koremc.protocol.LevelSoundEvent
 import org.koremc.protocol.MobEffect
 import org.koremc.protocol.MovePlayer
@@ -1167,9 +1168,12 @@ class PlayersTest {
             ),
         )
         tick()
+        // Steve hears it go on, then sees it.
+        val shown = steve.received()
+        assertEquals(LEVEL_SOUND_EVENT, idOf(shown[0]))
         assertEquals(
             listOf(ShowEquipment(2, null, 0).encode().toList(), ShowArmour(2, listOf(ItemStack(helmet), ItemStack(chestplate), null, null)).encode().toList()),
-            steve.received().map { it.toList() },
+            shown.drop(1).map { it.toList() },
         )
     }
 

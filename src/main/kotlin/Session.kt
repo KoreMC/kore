@@ -827,7 +827,33 @@ private const val BERRY_PRICK_MOVE = 0.003f
 private const val FIRE_PROTECTION_SHARE = 15
 
 /** The armour slots of a player's head and feet. */
+/** The pop of items given to a player by command. */
+private const val GIVEN_POP = "pop"
+
+/** The sound of a map made from an empty one. */
+private const val MAP_MADE = "ui.cartography_table.take_result"
+
 private const val HEAD_SLOT = 0
+
+/** How far under the eyes a helmet put on sounds. */
+private const val HELMET_SOUND_DROP = 0.1f
+
+/** The sound of a piece of armour, named [name], put on: its material's, or generic. */
+internal fun armourEquipSound(name: String): String {
+    if (name == "minecraft:elytra") return LevelSoundEvent.ARMOR_EQUIP_ELYTRA
+    val piece = name.removePrefix("minecraft:")
+    val material = listOf("_helmet", "_chestplate", "_leggings", "_boots").firstOrNull { piece.endsWith(it) }?.let { piece.removeSuffix(it) }
+    return when (material) {
+        "leather" -> LevelSoundEvent.ARMOR_EQUIP_LEATHER
+        "chainmail" -> LevelSoundEvent.ARMOR_EQUIP_CHAIN
+        "iron" -> LevelSoundEvent.ARMOR_EQUIP_IRON
+        "golden" -> LevelSoundEvent.ARMOR_EQUIP_GOLD
+        "diamond" -> LevelSoundEvent.ARMOR_EQUIP_DIAMOND
+        "netherite" -> LevelSoundEvent.ARMOR_EQUIP_NETHERITE
+        "copper" -> LevelSoundEvent.ARMOR_EQUIP_COPPER
+        else -> LevelSoundEvent.ARMOR_EQUIP_GENERIC
+    }
+}
 private const val FEET_SLOT = 3
 
 /** What a player turned away from a full server is told, in their own language. */
@@ -2205,6 +2231,8 @@ class Session(
         val drawn = blank.showing(map)
         world.drawMap(map, position.x, position.z, game.traits)
         swapHeld(drawn)
+        // As BDS, a map made sounds as one taken from a cartography table, at the eyes.
+        showAround(position.toBlockPos(), LevelSoundEvent(MAP_MADE, position, -1))
         log.debug("{} started map {}, around {}, {}", player?.displayName, map.id, map.centreX, map.centreZ)
     }
 
@@ -2625,6 +2653,14 @@ class Session(
         inventory.items[heldSlot] = worn
         if (legacyRequestId != 0) stackRequests.rememberLegacyAt(legacyRequestId, listOf(Location(inventory.armour, slot)))
         send(InventorySlot(slot, held.stack, held.id, ARMOUR_WINDOW))
+        // As BDS, the piece sounds where it goes: a helmet just under the eyes, boots at the feet, the rest at the middle.
+        val height = when (slot) {
+            HEAD_SLOT -> position.y - HELMET_SOUND_DROP
+            FEET_SLOT -> feet.y
+            else -> feet.y + PLAYER_HEIGHT / 2
+        }
+        val at = Vec3(position.x, height, position.z)
+        showAround(at.toBlockPos(), LevelSoundEvent(armourEquipSound(held.stack.item.name), at, -1, PLAYER_ENTITY, entityId = entityId))
         log.debug("{} put on {}", player?.displayName, held.stack.item.name)
     }
 
@@ -4877,6 +4913,8 @@ class Session(
             world.spawnItem(stack.copy(count = count), feet, Vec3(0f, 0f, 0f), pickupDelay = 0)
             dropping -= count
         }
+        // As BDS, it pops at their eyes, for everyone around to hear.
+        showAround(position.toBlockPos(), LevelSoundEvent(GIVEN_POP, position, -1))
         log.debug("{} was given {} {}", name, stack.count, stack.item.name)
     }
 

@@ -4,6 +4,9 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Armour sounds as it's put on from the hand, of what it's made of, leather, chainmail, iron, gold, diamond, netherite, copper,
+  an elytra's own, and anything else generic, a helmet at the eyes, boots at the feet, as Mojang's server plays it, for everyone
+  around. Bottles filled from or poured into a cauldron sound, a map made from an empty one does, and so do items given by `/give`
 - Every packet of 1.26.70 is there to use: `gradlew packetGen` reads Mojang's protocol docs and writes a class, with its codec, for
   each of the 159 packets whose bytes the docs settle, and every packet's ID, all 244 of them, as Basalt does. It guesses at nothing:
   the 85 whose fields are optional, unions or maps it lists with why, for writing by hand. It says too how the IDs Kore's own

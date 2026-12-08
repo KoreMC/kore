@@ -377,6 +377,20 @@ data class LevelSoundEvent(
         const val TRIDENT_RETURN = "item.trident.return"
         const val TRIDENT_THUNDER = "item.trident.thunder"
         val TRIDENT_RIPTIDE = listOf("item.trident.riptide_1", "item.trident.riptide_2", "item.trident.riptide_3")
+
+        /**
+         * A piece of armour put on, sounding of what it's made of: elytra,
+         * and anything else, like a turtle shell, generic.
+         */
+        const val ARMOR_EQUIP_LEATHER = "armor.equip_leather"
+        const val ARMOR_EQUIP_CHAIN = "armor.equip_chain"
+        const val ARMOR_EQUIP_IRON = "armor.equip_iron"
+        const val ARMOR_EQUIP_GOLD = "armor.equip_gold"
+        const val ARMOR_EQUIP_DIAMOND = "armor.equip_diamond"
+        const val ARMOR_EQUIP_NETHERITE = "armor.equip_netherite"
+        const val ARMOR_EQUIP_COPPER = "armor.equip_copper"
+        const val ARMOR_EQUIP_ELYTRA = "armor.equip_elytra"
+        const val ARMOR_EQUIP_GENERIC = "armor.equip_generic"
     }
 }
 

@@ -61,9 +61,13 @@ class CauldronsTest {
     @Test
     fun `bottles take a third of the water out and put it back`() {
         use("minecraft:water_bucket")
-        assertEquals("minecraft:potion" to 0, use("minecraft:glass_bottle")?.given?.let { it.item.name to it.aux })
+        val filled = use("minecraft:glass_bottle")
+        assertEquals("minecraft:potion" to 0, filled?.given?.let { it.item.name to it.aux })
+        assertEquals("bottle.fill", filled?.sound?.sound)
         assertEquals("water" to 4, inside)
-        assertEquals("minecraft:glass_bottle", use("minecraft:potion")?.given?.item?.name)
+        val poured = use("minecraft:potion")
+        assertEquals("minecraft:glass_bottle", poured?.given?.item?.name)
+        assertEquals("bottle.empty", poured?.sound?.sound)
         assertEquals("water" to 6, inside)
         assertNull(use("minecraft:potion")) // Full
     }

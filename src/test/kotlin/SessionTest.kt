@@ -974,11 +974,17 @@ class SessionTest {
     fun `using armour puts it on, and the client can go on naming it as it did`() {
         spawn()
         session.give(ItemStack(helmet))
+        val eyes = session.position
+        assertTrue(receivedPackets().any { it.contentEquals(LevelSoundEvent("pop", eyes, -1).encode()) })
         sent.clear()
 
         clientSends(useInAir(slot = 0, held = HELMET_ITEM, legacyRequestId = -38388))
         assertNull(session.heldStack)
-        assertTrue(receivedPackets().any { it.contentEquals(InventorySlot(0, ItemStack(helmet), stackId = 1, window = ARMOUR_WINDOW).encode()) })
+        val packets = receivedPackets()
+        assertTrue(packets.any { it.contentEquals(InventorySlot(0, ItemStack(helmet), stackId = 1, window = ARMOUR_WINDOW).encode()) })
+        // It sounds of leather, just under the eyes.
+        val equipped = LevelSoundEvent("armor.equip_leather", Vec3(eyes.x, eyes.y - 0.1f, eyes.z), -1, "minecraft:player", entityId = session.entityId)
+        assertTrue(packets.any { it.contentEquals(equipped.encode()) })
 
         // Request -9 drops the helmet from the armour slot, which the client names -38388.
         clientSends(
@@ -989,6 +995,16 @@ class SessionTest {
             ),
         )
         assertEquals(0, receivedPacket()[3].toInt()) // The response's result: accepted
+    }
+
+    @Test
+    fun `each piece of armour sounds of what it's made of`() {
+        assertEquals("armor.equip_chain", armourEquipSound("minecraft:chainmail_boots"))
+        assertEquals("armor.equip_gold", armourEquipSound("minecraft:golden_chestplate"))
+        assertEquals("armor.equip_netherite", armourEquipSound("minecraft:netherite_leggings"))
+        assertEquals("armor.equip_copper", armourEquipSound("minecraft:copper_helmet"))
+        assertEquals("armor.equip_elytra", armourEquipSound("minecraft:elytra"))
+        assertEquals("armor.equip_generic", armourEquipSound("minecraft:turtle_helmet"))
     }
 
     @Test
