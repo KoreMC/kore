@@ -115,6 +115,7 @@ import org.koremc.protocol.PlayerAction
 import org.koremc.protocol.PlayerAuthInput
 import org.koremc.protocol.PlayerEnchantOptions
 import org.koremc.protocol.PlayerList
+import org.koremc.protocol.PlayerSkin
 import org.koremc.protocol.PlayerListEntry
 import org.koremc.protocol.PlayerStartItemCooldown
 import org.koremc.protocol.RecordStarted
@@ -1257,6 +1258,7 @@ class Session(
                 is MobEquipment -> onEquip(packet)
                 is ActorEvent -> if (packet.event == ActorEvent.EATING_ITEM) onEating()
                 is Animate -> if (packet.action == Animate.SWING_ARM) viewers().forEach { it.showSwing(entityId, packet.swingSource, packet.hand) }
+                is PlayerSkin -> onSkinChange(packet)
                 is LevelSoundEvent -> onSound(packet)
                 is LecternUpdate -> onLecternUpdate(packet)
                 is EditedBlockData -> onEditedBlockData(packet)
@@ -3795,6 +3797,22 @@ class Session(
             if (now.shieldUp != before.shieldUp) packets += SetActorData(other.entityId, listOf(secondFlagsItem(shownFlags(now))))
         }
         if (packets.isNotEmpty()) send(*packets.toTypedArray())
+    }
+
+    /**
+     * The player changing skin, as they pick another in the Dressing Room:
+     * everyone sees them in it, they too, and whoever joins later. Their
+     * PlayFab ID stays as their login gave it, and a skin for anyone else is
+     * passed over.
+     */
+    private fun onSkinChange(change: PlayerSkin) {
+        val identity = player ?: return
+        if (change.uuid != identity.uuid) return
+        val now = change.skin.carrying(skin?.playFabId.orEmpty())
+        skin = now
+        val shown = PlayerSkin(identity.uuid, now, change.newName, change.oldName)
+        viewers().filter { it.isInGame }.forEach { it.send(shown) }
+        log.debug("{} changed skin to {}", identity.displayName, change.newName)
     }
 
     /** This player's entry on everyone's player list. They must have logged in. */

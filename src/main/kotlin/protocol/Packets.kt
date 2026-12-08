@@ -558,6 +558,8 @@ fun decodeClientPacket(packet: ByteArray, version: GameVersion = GameVersion.OLD
             BLOCK_PICK_REQUEST -> BlockPick(buffer.readBlockPos(), buffer.readBoolean(), buffer.readUnsignedByte().toInt())
             SUB_CHUNK_REQUEST -> decodeSubChunkRequest(buffer)
             RESPAWN -> Respawn(buffer.readVec3(), buffer.readUnsignedByte().toInt(), buffer.readVarULong())
+            // Whose skin it is, which says whose PlayFab ID it carries, is for the session to check.
+            PLAYER_SKIN -> PlayerSkin(buffer.readUuid(), buffer.readSkin(playFabId = ""), buffer.readString(), buffer.readString())
             else -> UnhandledPacket(id, ByteBufUtil.getBytes(buffer))
         }
     } catch (e: IndexOutOfBoundsException) {

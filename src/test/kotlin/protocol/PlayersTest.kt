@@ -58,9 +58,23 @@ class PlayersTest {
             "00000000" + "00000000" + "00" + // No cape
             "027b7d" + "07312e32362e3730" + "00" + "00" + "0d63313865363561615f416c6578" + // Geometry, its version, animation data, cape and full ID
             "01" + "627bb3ff" + "00" + "00" + // Wide arms, the colour as little-endian ARGB, no persona pieces or tints
-            "0001000001" + "0474727565" + "0468617368" + // Flags, trusted, profile hash
+            "0001000001" + "0454727565" + "0468617368" + // Flags, trusted as the game names it, "True", and the profile hash
             "000000" + "00000000" // Not a teacher, host or split screen player, and no colour
         assertContentEquals(hex(expected), packet.encode())
+    }
+
+    @Test
+    fun `a skin change from the Dressing Room reads back as it was written`() {
+        val change = PlayerSkin(steve, skin, newName = "Persona", oldName = "Steve")
+        val bytes = change.encode()
+        val read = decodeClientPacket(bytes) as PlayerSkin
+
+        assertEquals(steve, read.uuid)
+        assertEquals("Persona", read.newName)
+        assertEquals("Steve", read.oldName)
+        assertEquals(skin.fullId, read.skin.fullId)
+        assertEquals(true, read.skin.persona == skin.persona && read.skin.slimArms == skin.slimArms)
+        assertContentEquals(bytes, read.encode())
     }
 
     @Test

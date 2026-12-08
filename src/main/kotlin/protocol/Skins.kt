@@ -57,7 +57,13 @@ class Skin(
      * mistake one for the other.
      */
     val id: String = UUID.randomUUID().toString(),
-)
+) {
+    /** This skin, carrying [playFabId], as the player list does for whoever wears it. */
+    fun carrying(playFabId: String) = Skin(
+        fullId, playFabId, resourcePatch, image, animations, cape, capeId, geometry, geometryEngineVersion, animationData, slimArms, colour,
+        premium, persona, capeOnClassicSkin, profileHash, id,
+    )
+}
 
 /**
  * The skin described by a client's [clientData]. An image the wrong size
@@ -145,11 +151,68 @@ internal fun ByteBuf.writeSkin(skin: Skin): ByteBuf {
     writeBoolean(skin.capeOnClassicSkin)
     writeBoolean(false) // Whether it's the primary user's, on a client with split screen
     writeBoolean(true) // Whether it overrides how the player looks otherwise
-    writeString("true") // Whether the skin is trusted, which a client set to show only trusted skins needs
+    // Whether the skin is trusted, by the name of one of the game's three values, Unset, False and True. A client that shows only
+    // trusted skins, as it does unless its player says otherwise, draws any other as a default skin, "true" included.
+    writeString(TRUSTED)
     return writeString(skin.profileHash)
 }
 
+/**
+ * A skin as [writeSkin] lays it out, as a client sends it when its player
+ * changes skin, carrying [playFabId], which the player list carries apart.
+ * It gets a name of its own, and its persona pieces and their tints, and
+ * the client's word on whether it's trusted, are passed over, as Kore
+ * leaves them out. An image the wrong size is left out, as at login.
+ */
+internal fun ByteBuf.readSkin(playFabId: String): Skin {
+    val id = readString() // The client's name for this copy of it
+    val resourcePatch = readByteArray()
+    val image = readSkinImage() ?: SkinImage.NONE
+    val animations = List(readLength(readVarUInt())) {
+        val frames = readSkinImage()
+        val type = readVarUInt()
+        val count = readFloatLE()
+        val expression = readVarUInt()
+        frames?.let { SkinAnimation(it, type, count, expression) }
+    }.filterNotNull()
+    val cape = readSkinImage() ?: SkinImage.NONE
+    val geometry = readByteArray()
+    val geometryEngineVersion = readByteArray()
+    val animationData = readByteArray()
+    val capeId = readString()
+    val fullId = readString()
+    val slimArms = readUnsignedByte().toInt() == SLIM_ARMS
+    val colour = readIntLE()
+    repeat(readLength(readVarUInt())) {
+        readString() // The piece's ID
+        skipBytes(PERSONA_PIECE_FIXED) // Its type, the pack it's from and whether it's a default piece
+        readString() // The product it's from
+    }
+    repeat(readLength(readVarUInt())) {
+        readIntLE() // The type of piece it tints
+        repeat(readLength(readVarUInt())) { readIntLE() } // Its colours
+    }
+    val premium = readBoolean()
+    val persona = readBoolean()
+    val capeOnClassicSkin = readBoolean()
+    readBoolean() // Whether it's the primary user's, on a client with split screen
+    readBoolean() // Whether it overrides how the player looks otherwise
+    readString() // Whether the client trusts it, which is for the server to say
+    return Skin(
+        fullId, playFabId, resourcePatch, image, animations, cape, capeId, geometry.takeIf { it.isNotEmpty() } ?: "{}".encodeToByteArray(),
+        geometryEngineVersion, animationData, slimArms, colour, premium, persona, capeOnClassicSkin, profileHash = readString(), id,
+    )
+}
+
+private fun ByteBuf.readSkinImage(): SkinImage? = image(readIntLE(), readIntLE(), readByteArray())
+
 private fun ByteBuf.writeSkinImage(image: SkinImage): ByteBuf = writeIntLE(image.width).writeIntLE(image.height).writeByteArray(image.pixels)
+
+// The name of the trusted-skin flag's value for a skin the server vouches for.
+private const val TRUSTED = "True"
+
+// The bytes of a persona piece between its ID and its product's: its type, as four bytes, its pack's UUID and whether it's a default piece.
+private const val PERSONA_PIECE_FIXED = 4 + 16 + 1
 
 // How wide a skin's arms are.
 private const val SLIM_ARMS = 0

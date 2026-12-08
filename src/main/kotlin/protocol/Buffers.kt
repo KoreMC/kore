@@ -95,7 +95,7 @@ fun <T> ByteBuf.readList(readItem: ByteBuf.() -> T): List<T> {
 /** A UTF-8 string behind a little-endian int32 length, as the login connection request uses. */
 fun ByteBuf.readIntLEString(): String = ByteArray(readLength(readIntLE())).also { readBytes(it) }.decodeToString()
 
-private fun ByteBuf.readLength(length: Int): Int {
+internal fun ByteBuf.readLength(length: Int): Int {
     if (length < 0 || length > readableBytes()) throw PacketException("length $length runs past the ${readableBytes()} bytes left")
     return length
 }

@@ -12,6 +12,7 @@ private const val SET_SPAWN_POSITION = 43
 internal const val ANIMATE = 44
 internal const val RESPAWN = 45
 private const val PLAYER_LIST = 63
+internal const val PLAYER_SKIN = 93
 private const val PLAYER_START_ITEM_COOLDOWN = 176
 private const val DEATH_INFO = 189
 
@@ -130,6 +131,22 @@ data class PlayerList(val entries: List<PlayerListEntry>) : ServerPacket {
                 }
             }
         }
+    }
+}
+
+/**
+ * A player changing skin: the client asking to, as its player picks
+ * another in the Dressing Room, and the server telling everyone, the
+ * player too, who then sees it. The names are the skins' own, in the
+ * player's language, which the client shows.
+ */
+data class PlayerSkin(val uuid: UUID, val skin: Skin, val newName: String, val oldName: String) : ServerPacket, ClientPacket {
+    override val id get() = PLAYER_SKIN
+
+    override fun encodeBody(out: ByteBuf) {
+        out.writeUuid(uuid).writeSkin(skin)
+        out.writeString(newName)
+        out.writeString(oldName)
     }
 }
 
