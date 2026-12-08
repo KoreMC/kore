@@ -4,6 +4,9 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Ice crystals, icicles and red shrubs can be placed. The game defines their items in data, naming the block each places, which Kore
+  now reads, along with the blocks such an item goes on, where it names them. A red shrub needs ground under it, and gives way to a
+  block placed into it, as short grass does
 - The blocks 1.26.70 adds show on maps and stop light as the game has them, rather than not at all: calcite, packed ice and snow
   bricks and their stairs, slabs and walls, and brittle ice. `gradlew blockProbe` asks Mojang's dedicated server about the blocks
   AllayMC's data doesn't name yet, with a behaviour pack that places each state and reads what the game says of it

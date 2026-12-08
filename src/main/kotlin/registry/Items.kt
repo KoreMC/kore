@@ -34,6 +34,10 @@ data class ItemDefinition(
     val enchantability: Int = components.enchantability() ?: 0,
     /** What eating or drinking it does, or null for an item that's neither food nor a drink. */
     val food: Food? = null,
+    /** The block a data-driven item places, as its block placer component names it, like the ice crystal 1.26.60 adds, or null. */
+    val placesBlock: String? = components.component(BLOCK_PLACER)?.getString("block")?.ifEmpty { null },
+    /** The blocks a data-driven item that places a block goes on, if only some, by name; empty if any. */
+    val placesOn: Set<String> = components.placesOn(),
 )
 
 /**
@@ -80,6 +84,17 @@ const val DEFAULT_EATING_TICKS = 32
 /** The most of an item one slot holds, if its [components][ItemDefinition.components] say. */
 internal fun NbtMap.maxStackSize(): Int? =
     getCompound("components", NbtMap.EMPTY).getCompound("item_properties", NbtMap.EMPTY).takeIf { it.containsKey("max_stack_size") }?.getInt("max_stack_size")
+
+private const val BLOCK_PLACER = "minecraft:block_placer"
+
+/** The blocks a block placer component goes on, each by name or as a compound naming it. */
+private fun NbtMap.placesOn(): Set<String> = (component(BLOCK_PLACER)?.get("use_on") as? List<*>).orEmpty().mapNotNullTo(HashSet()) { block ->
+    when (block) {
+        is String -> block
+        is NbtMap -> block.getString("name").ifEmpty { null }
+        else -> null
+    }
+}
 
 /** The component called [name], if these components have it. */
 internal fun NbtMap.component(name: String): NbtMap? = getCompound("components", NbtMap.EMPTY).getCompound(name, null)

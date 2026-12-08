@@ -37,6 +37,43 @@ class PlacingTest {
     }
 
     @Test
+    fun `items the game defines in data place the block their block placer names`() {
+        val item = { name: String -> data.items.first { it.name == name } }
+
+        // None of them comes with a block of its own in the creative inventory, nor did Kore know them by name.
+        for (name in listOf("minecraft:ice_crystal", "minecraft:icicle", "minecraft:red_shrub")) {
+            assertNull(blocks.blockPlacedBy(name))
+            assertEquals(name, blocks.blockPlacedBy(item(name))?.name)
+        }
+
+        val crystal = blocks.blockPlacedBy(item("minecraft:ice_crystal"))!!
+        assertEquals(listOf(above), world.place(crystal, ground, Face.UP, 0f, Placer(Face.NORTH)))
+        assertEquals("up", world.stateAt(above)?.properties?.get("minecraft:block_face"))
+
+        val shrub = blocks.blockPlacedBy(item("minecraft:red_shrub"))!!
+        val beside = above.side(Face.EAST)
+        assertEquals(listOf(beside), world.place(shrub, ground.side(Face.EAST), Face.UP, 0f, Placer(Face.NORTH)))
+        assertEquals(listOf(beside), world.place(crystal, beside, Face.UP, 0f, Placer(Face.NORTH)), "a shrub gives way, as short grass does")
+    }
+
+    @Test
+    fun `a block placer that names the blocks it goes on goes only on those`() {
+        val placer = org.cloudburstmc.nbt.NbtMap.builder().putCompound(
+            "components",
+            org.cloudburstmc.nbt.NbtMap.builder().putCompound(
+                "minecraft:block_placer",
+                org.cloudburstmc.nbt.NbtMap.builder().putString("block", "minecraft:ice_crystal")
+                    .putList("use_on", org.cloudburstmc.nbt.NbtType.STRING, listOf("minecraft:packed_ice")).build(),
+            ).build(),
+        ).build()
+        val item = org.koremc.registry.ItemDefinition("kore:test", 9999, componentBased = true, org.koremc.registry.ItemVersion.DATA_DRIVEN, placer)
+
+        assertEquals("minecraft:ice_crystal", item.placesBlock)
+        assertEquals(setOf("minecraft:packed_ice"), item.placesOn)
+        assertEquals(emptySet(), data.items.first { it.name == "minecraft:ice_crystal" }.placesOn)
+    }
+
+    @Test
     fun `signs, banners and coral fans on a side take their kind on a wall, and drop the item they came from`() {
         val pillar = pillar()
         place("minecraft:standing_sign", pillar, Face.EAST)

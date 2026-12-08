@@ -2,6 +2,7 @@ package org.koremc.world
 
 import org.koremc.registry.BlockPalette
 import org.koremc.registry.BlockState
+import org.koremc.registry.ItemDefinition
 
 /**
  * Items that place a block of another name: crops by their seeds, signs by
@@ -43,11 +44,20 @@ private val PLACES_ITSELF = setOf(
 internal val BLOCK_ITEMS: Set<String> get() = PLACES.keys + PLACES_ITSELF
 
 /**
+ * The block placed by [item] when the item isn't a block itself, or null
+ * for an item that places nothing: what [blockPlacedBy] by its name says,
+ * or else the block a data-driven item's block placer component names, as
+ * ice crystals and icicles do.
+ */
+fun BlockPalette.blockPlacedBy(item: ItemDefinition): BlockState? = blockPlacedBy(item.name) ?: item.placesBlock?.let(::defaultOf)
+
+/**
  * The block placed by the item called [item] when the item isn't a block
- * itself, or null for an item that places nothing. Doors and hanging signs
- * place the block of the same name, as do a few others, like cauldrons;
- * seeds place their crops, and signs and banners the standing kind, which
- * [wallVariantOf] turns into the kind on a wall.
+ * itself, or null for an item that places nothing, as far as Kore knows by
+ * name. Doors and hanging signs place the block of the same name, as do a
+ * few others, like cauldrons; seeds place their crops, and signs and
+ * banners the standing kind, which [wallVariantOf] turns into the kind on
+ * a wall.
  */
 fun BlockPalette.blockPlacedBy(item: String): BlockState? = when {
     item.endsWith("_door") || item.endsWith("_hanging_sign") || item in PLACES_ITSELF -> defaultOf(item)

@@ -2850,7 +2850,7 @@ class Session(
             blockFirst && clicked.name == SWEET_BERRY_BUSH && !(boneMeal && clicked.number(GROWTH) < MAX_BERRY_GROWTH) -> world.pick(pos, clicked, game.items)
             blockFirst && clicked.hasGlowBerries -> world.pick(pos, clicked, game.items)
             blockFirst && clicked.isItemFrame -> world.useFrame(pos, clicked, held)
-            blockFirst && clicked.isFlowerPot -> world.usePot(pos, clicked, held, held?.let { it.block ?: world.blocks.blockPlacedBy(it.item.name) }, game.items)
+            blockFirst && clicked.isFlowerPot -> world.usePot(pos, clicked, held, held?.let { it.block ?: world.blocks.blockPlacedBy(it.item) }, game.items)
             blockFirst && clicked.isNoteBlock && !headOnTop -> ItemUsedOn(emptyList(), notes = listOfNotNull(world.tuneNote(pos)))
             blockFirst && clicked.isJukebox -> world.useJukebox(pos, held, game.items)
             blockFirst && clicked.isComposter -> world.useComposter(pos, clicked, held, game.items)
@@ -3093,9 +3093,11 @@ class Session(
         // The client's item must be the one Kore has in the slot.
         val stack = inventory.items[heldSlot]?.stack?.takeIf { use.hotbarSlot == heldSlot && it.item.runtimeId == use.heldItem }
         if (stack?.item?.name in BUCKETS) return useBucket(use, face, stack!!)
-        val block = stack?.let { it.block ?: world.blocks.blockPlacedBy(it.item.name) }
+        val block = stack?.let { it.block ?: world.blocks.blockPlacedBy(it.item) }
         val placer = Placer(facing(yaw), yaw, position, sneaking)
-        val placed = if (block != null && canBuild() && inReach(use.position.side(face))) {
+        // An item whose block placer names the blocks it goes on goes only on those.
+        val allowed = stack?.item?.placesOn.orEmpty().let { it.isEmpty() || world.stateAt(use.position)?.name in it }
+        val placed = if (block != null && allowed && canBuild() && inReach(use.position.side(face))) {
             world.place(block, use.position, face, use.clickPosition.y, placer, stack)
         } else {
             emptyList()

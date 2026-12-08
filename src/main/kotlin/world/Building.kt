@@ -123,7 +123,7 @@ private val REPLACEABLE = setOf(
     "minecraft:fire", "minecraft:soul_fire", "minecraft:short_grass", "minecraft:fern", "minecraft:deadbush",
     "minecraft:bush", "minecraft:short_dry_grass", "minecraft:tall_dry_grass", "minecraft:seagrass",
     "minecraft:crimson_roots", "minecraft:warped_roots", "minecraft:nether_sprouts", "minecraft:hanging_roots",
-    "minecraft:glow_lichen", "minecraft:vine", "minecraft:snow_layer", "minecraft:structure_void",
+    "minecraft:glow_lichen", "minecraft:vine", "minecraft:snow_layer", "minecraft:structure_void", "minecraft:red_shrub",
 )
 
 internal const val UPPER_BLOCK = "upper_block_bit"
