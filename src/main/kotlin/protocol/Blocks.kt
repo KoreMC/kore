@@ -246,10 +246,11 @@ data class LevelEvent(val event: Int, val position: Vec3, val data: Int) : Serve
          * Particles of the old kinds, numbered as the game's particle types:
          * the bits of an item breaking, whose data is the item's network ID
          * shifted up 16 bits and its data value, as an egg smashing shows, and
-         * a snowball's puff.
+         * a snowball's puff, and an ice ball shattering, the newest type, which 1.26.70 adds.
          */
         const val PARTICLE_ITEM_BREAK = 0x4000 or 14
         const val PARTICLE_SNOWBALL_POOF = 0x4000 or 15
+        const val PARTICLE_ICE_BALL_BREAK = 0x4000 or 98
 
         /** Dust bursting from the ground under someone a mace smashes, and the gust of Wind Burst launching its wielder. */
         const val PARTICLES_SMASH_GROUND_DUST = 9815
@@ -325,8 +326,13 @@ data class LevelSoundEvent(
         /** A gust of wind bursting, as Wind Burst's does. */
         const val WIND_CHARGE_BURST = "wind_charge.burst"
 
-        /** Something thrown leaving its thrower's hand, which names them as a player, and an ender pearl taking its thrower away. */
+        /**
+         * Something thrown leaving its thrower's hand, which names what's
+         * thrown, as each makes its own sound, and an ender pearl taking its
+         * thrower away. Something thrown landing, as an ice ball shatters.
+         */
         const val THROW = "throw"
+        const val LAND = "land"
         const val TELEPORT = "teleport"
 
         /** Glass breaking, as a thrown potion does. */

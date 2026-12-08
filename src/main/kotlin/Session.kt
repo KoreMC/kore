@@ -2213,7 +2213,7 @@ class Session(
      * fall outruns them. Nothing's thrown with projectiles switched off, or
      * while they're still waiting to throw another of its kind, as after an
      * ender pearl, which they then wait a moment to throw again. Everyone
-     * around hears it, the thrower from their own client.
+     * around hears it.
      */
     private fun throwHeld(kind: ProjectileKind) {
         if (!world.features.projectiles) return
@@ -2223,7 +2223,7 @@ class Session(
         val way = throwVector(yaw, pitch, kind.tilt)
         val from = eyes()
         val falling = if (onGround) 0f else delta.y
-        world.spawnProjectile(
+        val thrown = world.spawnProjectile(
             kind, entityId, Vec3(from.x, from.y - kind.drop, from.z),
             Vec3(way.x * kind.speed + delta.x, way.y * kind.speed + falling, way.z * kind.speed + delta.z), item = held.copy(count = 1).takeIf { kind.thrownPotion },
         )
@@ -2232,10 +2232,11 @@ class Session(
             send(PlayerStartItemCooldown(cooldown.category, cooldown.ticks))
         }
         if (!creative) inventory.remove(heldSlot)
-        // The thrower's own sound, from their hand, as the game has it, for everyone else: the thrower's client plays its own as it throws.
+        // What's thrown makes the sound, its own since 1.26.60, a snowball's whoosh, an ice ball's crackle, from the thrower's hand. As the player's,
+        // the client plays an eye of ender's launch.
         val facing = Math.toRadians(yaw.toDouble())
         val hand = Vec3((from.x - sin(facing) * THROW_SOUND_AHEAD).toFloat(), from.y - THROW_SOUND_DROP, (from.z + cos(facing) * THROW_SOUND_AHEAD).toFloat())
-        viewers().filter { it !== this }.showAround(listOf(hand.toBlockPos() to LevelSoundEvent(LevelSoundEvent.THROW, hand, -1, entityType = PLAYER_ENTITY, entityId = entityId)))
+        showAround(hand.toBlockPos(), LevelSoundEvent(LevelSoundEvent.THROW, hand, -1, entityType = kind.entity, entityId = thrown.id))
         log.debug("{} threw {}", name, kind.name.lowercase())
     }
 
@@ -5336,12 +5337,14 @@ private const val ITEM_EYE_HEIGHT = 0.2125f
 /** How many bits a snowball or an egg bursts into where it hits. */
 private const val BURST_PARTICLES = 6
 
-/** What everyone around sees and hears of [kind] landing [at]: a snowball's puff, an egg smashing, in bits of its own colour, an ice ball breaking into bits, or an ender pearl's flash. */
+/** What everyone around sees and hears of [kind] landing [at]: a snowball's puff, an egg smashing, in bits of its own colour, an ice ball shattering, or an ender pearl's flash. */
 private fun burst(kind: ProjectileKind, at: Vec3, game: GameData): List<ServerPacket> = when {
     kind == ProjectileKind.SNOWBALL -> List(BURST_PARTICLES) { LevelEvent(LevelEvent.PARTICLE_SNOWBALL_POOF, at, 0) }
-    kind.egg || kind == ProjectileKind.ICE_BALL -> {
-        val bits = (kind.item?.let { game.items.of(it) }?.item?.runtimeId ?: 0) shl Short.SIZE_BITS
-        List(BURST_PARTICLES) { LevelEvent(LevelEvent.PARTICLE_ITEM_BREAK, at, bits) }
+    kind == ProjectileKind.ICE_BALL -> List(BURST_PARTICLES) { LevelEvent(LevelEvent.PARTICLE_ICE_BALL_BREAK, at, 0) } +
+        LevelSoundEvent(LevelSoundEvent.LAND, at, -1, entityType = kind.entity)
+    kind.egg -> {
+        val egg = (kind.item?.let { game.items.of(it) }?.item?.runtimeId ?: 0) shl Short.SIZE_BITS
+        List(BURST_PARTICLES) { LevelEvent(LevelEvent.PARTICLE_ITEM_BREAK, at, egg) }
     }
     else -> listOf(LevelEvent(LevelEvent.PARTICLES_TELEPORT, at, 0), LevelSoundEvent(LevelSoundEvent.TELEPORT, at, -1))
 }
