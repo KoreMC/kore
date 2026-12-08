@@ -29,13 +29,16 @@ class StackSizesTest {
     }
 
     @Test
-    fun `music discs, Flurry too, don't stack, nor do new boats and beds, and new signs stack to 16`() {
+    fun `music discs, Flurry too, don't stack, nor do new boats, and new signs, straw beds and cushions stack to 16`() {
         assumeGameData()
         val items = vanillaData.items.associateBy { it.name }
         val discs = items.values.filter { it.name.startsWith("minecraft:music_disc_") }
         assertEquals(emptyList(), discs.filter { it.maxStackSize != 1 }.map { "${it.name} ${it.maxStackSize}" })
-        for (name in listOf("poplar_boat", "poplar_chest_boat", "straw_bed")) assertEquals(1, items.getValue("minecraft:$name").maxStackSize, name)
-        for (name in listOf("poplar_sign", "poplar_hanging_sign")) assertEquals(16, items.getValue("minecraft:$name").maxStackSize, name)
+        for (name in listOf("poplar_boat", "poplar_chest_boat", "bed")) assertEquals(1, items.getValue("minecraft:$name").maxStackSize, name)
+        // A straw bed and cushions stack to 16 in the game, unlike the beds named like them, which the name alone would follow.
+        for (name in listOf("poplar_sign", "poplar_hanging_sign", "straw_bed", "white_cushion", "light_blue_cushion")) {
+            assertEquals(16, items.getValue("minecraft:$name").maxStackSize, name)
+        }
         for (name in listOf("poplar_door", "white_wool_stairs", "white_wool_slab", "poplar_slab", "calcite_slab", "snow_bricks", "calcite_wall")) assertEquals(64, items.getValue("minecraft:$name").maxStackSize, name)
     }
 }

@@ -4,8 +4,8 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
-- Items newer than the data that says how many stack, like Flurry, poplar boats and signs and straw beds, stack as the items named like
-  them do, rather than to 64. Picking up a second Flurry no longer stacks it
+- Items newer than the data that says how many stack, like Flurry and poplar boats and signs, stack as the items named like
+  them do, rather than to 64, and straw beds and cushions to 16, as the game has them. Picking up a second Flurry no longer stacks it
 - Flurry, by Hyper Potions, the music disc 1.26.70 adds, plays in jukeboxes, for two minutes and 35 seconds, and a comparator reads 7 from it
 - A jukebox's song stops when its disc is taken out. The client turned away the packet that stops it, which said too much
 - Tools for updating to a new release from what Mojang publishes: `gradlew protocolDiff` shows how the packets Kore speaks change between two

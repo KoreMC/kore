@@ -161,6 +161,18 @@ private fun foodOf(nbt: JsonObject?): Food? {
 }
 
 /**
+ * How many of [name] stack, as seen in the game, for the items newer than
+ * the data that says so that stack otherwise than the items named like
+ * them: a straw bed stacks to 16, though other beds don't stack, and so do
+ * cushions, as a 1.26.70 client stacks them.
+ */
+private fun seenStackSize(name: String): Int? = when {
+    name == "minecraft:straw_bed" -> 16
+    name.startsWith("minecraft:") && name.endsWith("_cushion") -> 16
+    else -> null
+}
+
+/**
  * How many of [name] stack, for an item the game's data doesn't say of, by
  * the items in [known] named most like it: those ending the same, as a
  * poplar boat stacks as the other boats do and a poplar sign as the other
@@ -214,7 +226,7 @@ fun readItems(itemStates: String, components: NbtMap, details: String = "[]"): L
             componentBased = item.componentBased,
             version = ItemVersion.entries.getOrNull(item.version) ?: error("${item.name} has unknown item version ${item.version}"),
             components = itemComponents,
-            maxStackSize = stackSizes[item.name] ?: stackSizeByName(item.name, stackSizes) ?: 64,
+            maxStackSize = stackSizes[item.name] ?: seenStackSize(item.name) ?: stackSizeByName(item.name, stackSizes) ?: 64,
             displayName = detail?.displayName ?: displayNameOf(item.name),
             maxDurability = itemComponents.maxDurability() ?: detail?.maxDurability ?: 0,
             repairItems = detail?.repairWith.orEmpty().mapTo(HashSet()) { "minecraft:$it" },
