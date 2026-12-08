@@ -13,6 +13,7 @@ import java.util.UUID
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 
 class PlayersTest {
     private val dirt = ItemDefinition("minecraft:dirt", 3, componentBased = false, ItemVersion.NONE)
@@ -139,6 +140,15 @@ class PlayersTest {
                 },
             )
             put("SkinGeometryData", JsonPrimitive(""))
+            put(
+                "PersonaPieces",
+                buildJsonArray {
+                    add(buildJsonObject { put("PieceId", "hair-1"); put("PieceType", "persona_hair"); put("PackId", "0123abcd-0000-0000-0000-000000000001"); put("IsDefault", true); put("ProductId", "") })
+                    add(buildJsonObject { put("PieceId", "beard-1"); put("PieceType", "persona_facial_hair"); put("PackId", "not a uuid") })
+                    add(buildJsonObject { put("PieceId", "glove-1"); put("PieceType", "persona_hand") })
+                },
+            )
+            put("PieceTintColors", buildJsonArray { add(buildJsonObject { put("PieceType", "persona_eyes"); put("Colors", buildJsonArray { add(JsonPrimitive("#ff2b4c7f")); add(JsonPrimitive("#0")) }) }) })
         }
 
         val skin = skinFrom(clientData, gameVersion = "1.26.70")
@@ -152,7 +162,36 @@ class PlayersTest {
         assertEquals(true, skin.slimArms)
         assertEquals(0xFFB37B62.toInt(), skin.colour)
         assertEquals(true, skin.persona)
+        assertEquals(
+            listOf(
+                PersonaPiece("hair-1", 14, UUID.fromString("0123abcd-0000-0000-0000-000000000001"), isDefault = true, ""),
+                PersonaPiece("beard-1", 11, UUID(0, 0), isDefault = false, ""),
+                PersonaPiece("glove-1", 9, UUID(0, 0), isDefault = false, ""),
+            ),
+            skin.personaPieces,
+        )
+        assertEquals(listOf(PieceTint("Eyes", listOf(0xFF2B4C7F.toInt(), 0, 0, 0))), skin.tints)
     }
+
+    @Test
+    fun `a persona skin's pieces and tints go with it, each tint by the name of the type it colours`() {
+        val pack = UUID(0x0123456789ABCDEF, 0x0FEDCBA987654321)
+        val persona = Skin(
+            "p", "", "{}".encodeToByteArray(), SkinImage.NONE, emptyList(), SkinImage.NONE, "", "{}".encodeToByteArray(), ByteArray(0), ByteArray(0),
+            slimArms = false, colour = 0, premium = false, persona = true, capeOnClassicSkin = false, profileHash = "", id = "i",
+            personaPieces = listOf(PersonaPiece("hair", 14, pack, isDefault = true, "")), tints = listOf(PieceTint("Eyes", listOf(1, 2, 3, 4))),
+        )
+        val bytes = PlayerSkin(steve, persona, "a", "b").encode()
+        val pieces = "01" + "0468616972" + "0e000000" + "efcdab8967452301" + "21436587a9cbed0f" + "01" + "00" +
+            "01" + "0445796573" + "01000000" + "02000000" + "03000000" + "04000000"
+
+        assertTrue(bytes.toHex().contains(pieces), "pieces and tints as Mojang's docs lay them out")
+        val read = decodeClientPacket(bytes) as PlayerSkin
+        assertEquals(persona.personaPieces, read.skin.personaPieces)
+        assertEquals(persona.tints, read.skin.tints)
+    }
+
+    private fun ByteArray.toHex() = joinToString("") { "%02x".format(it) }
 
     private fun base64(bytes: ByteArray) = Base64.getEncoder().encodeToString(bytes)
 

@@ -22,13 +22,23 @@ class SkinImage(val width: Int, val height: Int, val pixels: ByteArray) {
 class SkinAnimation(val image: SkinImage, val type: Int, val frames: Float, val expression: Int)
 
 /**
+ * A piece a persona skin is made of, as hair or a top: its ID, its type by
+ * the game's number for it, the pack it's from, whether it's one every
+ * player has, and the product it came with.
+ */
+data class PersonaPiece(val id: String, val type: Int, val packId: UUID, val isDefault: Boolean, val productId: String)
+
+/** The colours a persona skin tints a piece of [type] with, by the game's name for the type, as "Eyes", each ARGB. */
+data class PieceTint(val type: String, val colours: List<Int>)
+
+/**
  * How a player looks to everyone else, as their client described it when
  * they logged in: the skin's image and the geometry that wraps it around
  * them, any animations and cape, and a few flags.
  *
  * A persona skin, made in the game's character creator, comes with the
- * pieces it's made of and their tints too. Kore leaves those out, as
- * Dragonfly does: the image already shows them, and the client draws it.
+ * pieces it's made of and their tints too, which the client draws it from:
+ * without them, it draws no one.
  */
 class Skin(
     /** What the skin is called, which the client knows it by. */
@@ -57,11 +67,13 @@ class Skin(
      * mistake one for the other.
      */
     val id: String = UUID.randomUUID().toString(),
+    val personaPieces: List<PersonaPiece> = emptyList(),
+    val tints: List<PieceTint> = emptyList(),
 ) {
     /** This skin, carrying [playFabId], as the player list does for whoever wears it. */
     fun carrying(playFabId: String) = Skin(
         fullId, playFabId, resourcePatch, image, animations, cape, capeId, geometry, geometryEngineVersion, animationData, slimArms, colour,
-        premium, persona, capeOnClassicSkin, profileHash, id,
+        premium, persona, capeOnClassicSkin, profileHash, id, personaPieces, tints,
     )
 }
 
@@ -101,8 +113,45 @@ fun skinFrom(clientData: JsonObject, gameVersion: String): Skin {
         persona = flag("PersonaSkin"),
         capeOnClassicSkin = flag("CapeOnClassicSkin"),
         profileHash = clientData.string("ProfileHash").orEmpty(),
+        personaPieces = (clientData["PersonaPieces"] as? JsonArray).orEmpty().mapNotNull { element ->
+            val piece = element as? JsonObject ?: return@mapNotNull null
+            PersonaPiece(
+                piece.string("PieceId").orEmpty(),
+                pieceType(piece.string("PieceType")),
+                piece.string("PackId")?.let { runCatching { UUID.fromString(it) }.getOrNull() } ?: UUID(0, 0),
+                (piece["IsDefault"] as? JsonPrimitive)?.booleanOrNull ?: false,
+                piece.string("ProductId").orEmpty(),
+            )
+        },
+        tints = (clientData["PieceTintColors"] as? JsonArray).orEmpty().mapNotNull { element ->
+            val tint = element as? JsonObject ?: return@mapNotNull null
+            val colours = (tint["Colors"] as? JsonArray).orEmpty().map { colour((it as? JsonPrimitive)?.content) }
+            PieceTint(PIECE_TYPES[pieceType(tint.string("PieceType"))], List(TINT_COLOURS) { colours.getOrElse(it) { 0 } })
+        },
     )
 }
+
+/**
+ * The game's names for the types of persona piece, by their numbers, as
+ * Mojang's protocol docs have them. A client's login names them in lower
+ * case, with "persona_" before them, as "persona_facial_hair".
+ */
+private val PIECE_TYPES = listOf(
+    "Unknown", "Skeleton", "Body", "Skin", "Bottom", "Feet", "Dress", "Top", "High_Pants", "Hands", "Outerwear", "FacialHair", "Mouth", "Eyes",
+    "Hair", "Hood", "Back", "FaceAccessory", "Head", "Legs", "LeftLeg", "RightLeg", "Arms", "LeftArm", "RightArm", "Capes", "ClassicSkin",
+    "Emote", "CoCo", "Unsupported",
+)
+private val UNSUPPORTED_PIECE = PIECE_TYPES.indexOf("Unsupported")
+
+/** The number of the type of piece a login names, as "persona_eyes", or the one for a type the game doesn't support. */
+private fun pieceType(name: String?): Int {
+    val plain = name?.removePrefix("persona_")?.replace("_", "")?.lowercase() ?: return UNSUPPORTED_PIECE
+    val index = PIECE_TYPES.indexOfFirst { it.replace("_", "").lowercase() == plain || it.lowercase() + "s" == plain || it.lowercase() == plain + "s" }
+    return if (index < 0) UNSUPPORTED_PIECE else index
+}
+
+// How many colours each tint has.
+private const val TINT_COLOURS = 4
 
 /** An image of [width] by [height] pixels, or null if [pixels] isn't that many, four bytes each. */
 private fun image(width: Int, height: Int, pixels: ByteArray?): SkinImage? =
@@ -144,8 +193,19 @@ internal fun ByteBuf.writeSkin(skin: Skin): ByteBuf {
     writeString(skin.fullId)
     writeByte(if (skin.slimArms) SLIM_ARMS else WIDE_ARMS)
     writeIntLE(skin.colour)
-    writeVarUInt(0) // Persona pieces
-    writeVarUInt(0) // Their tints
+    writeVarUInt(skin.personaPieces.size)
+    for (piece in skin.personaPieces) {
+        writeString(piece.id)
+        writeIntLE(piece.type)
+        writeUuid(piece.packId)
+        writeBoolean(piece.isDefault)
+        writeString(piece.productId)
+    }
+    writeVarUInt(skin.tints.size)
+    for (tint in skin.tints) {
+        writeString(tint.type) // By name, as the trusted flag is
+        repeat(TINT_COLOURS) { writeIntLE(tint.colours.getOrElse(it) { 0 }) }
+    }
     writeBoolean(skin.premium)
     writeBoolean(skin.persona)
     writeBoolean(skin.capeOnClassicSkin)
@@ -160,9 +220,8 @@ internal fun ByteBuf.writeSkin(skin: Skin): ByteBuf {
 /**
  * A skin as [writeSkin] lays it out, as a client sends it when its player
  * changes skin, carrying [playFabId], which the player list carries apart.
- * It gets a name of its own, and its persona pieces and their tints, and
- * the client's word on whether it's trusted, are passed over, as Kore
- * leaves them out. An image the wrong size is left out, as at login.
+ * The client's word on whether it's trusted is passed over, as that's for
+ * the server to say. An image the wrong size is left out, as at login.
  */
 internal fun ByteBuf.readSkin(playFabId: String): Skin {
     val id = readString() // The client's name for this copy of it
@@ -183,15 +242,8 @@ internal fun ByteBuf.readSkin(playFabId: String): Skin {
     val fullId = readString()
     val slimArms = readUnsignedByte().toInt() == SLIM_ARMS
     val colour = readIntLE()
-    repeat(readLength(readVarUInt())) {
-        readString() // The piece's ID
-        skipBytes(PERSONA_PIECE_FIXED) // Its type, the pack it's from and whether it's a default piece
-        readString() // The product it's from
-    }
-    repeat(readLength(readVarUInt())) {
-        readIntLE() // The type of piece it tints
-        repeat(readLength(readVarUInt())) { readIntLE() } // Its colours
-    }
+    val pieces = List(readLength(readVarUInt())) { PersonaPiece(readString(), readIntLE(), readUuid(), readBoolean(), readString()) }
+    val tints = List(readLength(readVarUInt())) { PieceTint(readString(), List(TINT_COLOURS) { readIntLE() }) }
     val premium = readBoolean()
     val persona = readBoolean()
     val capeOnClassicSkin = readBoolean()
@@ -200,7 +252,7 @@ internal fun ByteBuf.readSkin(playFabId: String): Skin {
     readString() // Whether the client trusts it, which is for the server to say
     return Skin(
         fullId, playFabId, resourcePatch, image, animations, cape, capeId, geometry.takeIf { it.isNotEmpty() } ?: "{}".encodeToByteArray(),
-        geometryEngineVersion, animationData, slimArms, colour, premium, persona, capeOnClassicSkin, profileHash = readString(), id,
+        geometryEngineVersion, animationData, slimArms, colour, premium, persona, capeOnClassicSkin, profileHash = readString(), id, pieces, tints,
     )
 }
 
@@ -210,9 +262,6 @@ private fun ByteBuf.writeSkinImage(image: SkinImage): ByteBuf = writeIntLE(image
 
 // The name of the trusted-skin flag's value for a skin the server vouches for.
 private const val TRUSTED = "True"
-
-// The bytes of a persona piece between its ID and its product's: its type, as four bytes, its pack's UUID and whether it's a default piece.
-private const val PERSONA_PIECE_FIXED = 4 + 16 + 1
 
 // How wide a skin's arms are.
 private const val SLIM_ARMS = 0

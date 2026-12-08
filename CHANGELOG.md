@@ -5,7 +5,8 @@ Each release, newest first, with the client version it's for. What's done since 
 ## Unreleased
 
 - Players show the skins they join in, custom and persona alike, rather than Steve or Alex: the player list said the skin
-  was trusted as "true", where the game reads the name "True". A skin picked in the Dressing Room while playing shows for everyone too
+  was trusted as "true", where the game reads the name "True". A persona skin comes with the pieces it's made of and their tints, which
+  the client draws it from. A skin picked in the Dressing Room while playing shows for everyone too
 - Kore sends the collision shapes blocks name, as the game's own server does, from Mojang's samples. Without them the client gave every
   block no shape and filled its content log saying so. `gradlew voxelShapes` builds them for a new release
 - A grown shelf mushroom drops two of itself, as Mojang's loot tables have it
