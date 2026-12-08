@@ -39,6 +39,34 @@ kotlin {
     jvmToolchain(25)
 }
 
+// The tools for updating Kore to a new release, run with Gradle and kept out of the server's jar. They use Kore's own code, internals included.
+val tools: SourceSet = sourceSets.create("tools") {
+    compileClasspath += sourceSets.main.get().output
+    runtimeClasspath += sourceSets.main.get().output
+}
+configurations[tools.implementationConfigurationName].extendsFrom(configurations.implementation.get())
+configurations[tools.runtimeOnlyConfigurationName].extendsFrom(configurations.runtimeOnly.get())
+kotlin.target.compilations.getByName("tools").associateWith(kotlin.target.compilations.getByName("main"))
+
+// The tests check the tools as well.
+sourceSets.test {
+    compileClasspath += tools.output
+    runtimeClasspath += tools.output
+}
+kotlin.target.compilations.getByName("test").associateWith(kotlin.target.compilations.getByName("tools"))
+
+/** A tool from src/tools, run in the project's directory with what follows --args. */
+fun tool(name: String, main: String, what: String) = tasks.register<JavaExec>(name) {
+    group = "kore tools"
+    description = what
+    classpath = tools.runtimeClasspath
+    mainClass = "org.koremc.tools.${main}Kt"
+    workingDir = projectDir
+}
+
+tool("protocolDiff", "ProtocolDiff", "Shows how the packets Kore speaks change between two tags of Mojang's protocol docs: --args=\"v1.26.66 v1.26.70\"")
+tool("blockPalette", "BlockPalette", "Builds the block palette from Mojang's block list for a tag of bedrock-samples, and compares it with data/: --args=\"v1.26.70.2 [--write]\"")
+
 application {
     mainClass = "org.koremc.MainKt"
 }

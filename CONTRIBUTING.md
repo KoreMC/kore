@@ -116,6 +116,22 @@ The compiler now tells you when a new packet isn't handled. That's the kind of s
 - **Game data lives in [KoreMC/data](https://github.com/KoreMC/data), not here.** The item and block state definitions clients expect come from [CloudburstMC/Data](https://github.com/CloudburstMC/Data). Changes to them go to that repository, and this one never commits data files.
 - When a PR implements protocol behaviour, state the client version and platform you verified it against.
 
+### Updating to a New Release
+
+Mojang publishes what changes with each release, and two Gradle tasks read it:
+
+- `gradlew protocolDiff --args="v1.26.66 v1.26.70"` compares two tags of [Mojang's protocol docs](https://github.com/Mojang/bedrock-protocol-docs),
+  which give a JSON schema for every packet. It finds the packets Kore speaks in its source, and lists each one whose layout changed,
+  however deep in it the change is, with each changed type's fields, old against new. It also catches a packet ID that moved. The report is
+  printed and kept in `build/reports/`. Without tags, it lists the latest.
+- `gradlew blockPalette --args="v1.26.70.2"` builds the block palette from Mojang's own block list in
+  [bedrock-samples](https://github.com/Mojang/bedrock-samples) at a tag, and says which states and defaults differ from `data/block_palette.nbt`.
+  Add `--write` to replace that file. The list gives each property every value any block takes, and leaves out blocks players never see, so
+  [`block_palette_overrides.json`](src/tools/resources/block_palette_overrides.json) says what it doesn't. A new block with fewer values than
+  the list gives shows as states only in Mojang's list; narrow it there. The tool warns of overrides that no longer fit.
+
+Both fetch what they read into `build/mojang/`.
+
 ## Pull Request Process
 
 1. **Fork** `KoreMC/kore`. KoreMC organization members can push branches to the main repository instead.

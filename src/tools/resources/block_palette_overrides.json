@@ -1,0 +1,30 @@
+{
+  "about": "What Mojang's block list (bedrock-samples, metadata/vanilladata_modules/mojang-blocks.json) doesn't say. It gives each property every value any block takes, so 'values' narrows them for the blocks that take fewer. It leaves out blocks players never see, which the client still knows, so 'blocks' gives those and their properties' values, the default first. Checked against the 1.26.60 and 26.70 palettes.",
+  "values": {
+    "minecraft:activator_rail": { "rail_direction": [0, 1, 2, 3, 4, 5] },
+    "minecraft:brittle_ice": { "age": [0, 1, 2, 3] },
+    "minecraft:chorus_flower": { "age": [0, 1, 2, 3, 4, 5] },
+    "minecraft:cocoa": { "age": [0, 1, 2] },
+    "minecraft:detector_rail": { "rail_direction": [0, 1, 2, 3, 4, 5] },
+    "minecraft:frosted_ice": { "age": [0, 1, 2, 3] },
+    "minecraft:golden_rail": { "rail_direction": [0, 1, 2, 3, 4, 5] },
+    "minecraft:nether_wart": { "age": [0, 1, 2, 3] },
+    "minecraft:shelf_mushroom": { "growth": [0, 1] }
+  },
+  "blocks": {
+    "minecraft:chalkboard": { "direction": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15] },
+    "minecraft:client_request_placeholder_block": {},
+    "minecraft:deprecated_anvil": { "minecraft:cardinal_direction": ["south", "west", "north", "east"] },
+    "minecraft:deprecated_purpur_block_1": { "pillar_axis": ["y", "x", "z"] },
+    "minecraft:deprecated_purpur_block_2": { "pillar_axis": ["y", "x", "z"] },
+    "minecraft:end_gateway": {},
+    "minecraft:glowingobsidian": {},
+    "minecraft:info_update": {},
+    "minecraft:info_update2": {},
+    "minecraft:invisible_bedrock": {},
+    "minecraft:moving_block": {},
+    "minecraft:netherreactor": {},
+    "minecraft:reserved6": {},
+    "minecraft:stonecutter": {}
+  }
+}

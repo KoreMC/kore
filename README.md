@@ -92,6 +92,7 @@ Packages leave out the common root, so `org.koremc.network` lives in `src/main/k
 | [`command`](src/main/kotlin/command) | Commands, selectors, operators and the console |
 
 [`Session.kt`](src/main/kotlin/Session.kt) takes each player from login into the game, and [`Main.kt`](src/main/kotlin/Main.kt) wires it all together.
+[`src/tools`](src/tools/kotlin) holds the tools for updating Kore to a new release of the game, kept out of the server's jar; [CONTRIBUTING.md](CONTRIBUTING.md#updating-to-a-new-release) says how to use them.
 
 ## 🗺️ Milestones
 

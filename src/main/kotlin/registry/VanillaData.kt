@@ -315,5 +315,5 @@ private fun <T> List<T>.checkUnique(what: String, key: (T) -> Any) {
 }
 
 /** Reads one of Cloudburst's NBT files: gzipped, big-endian, with a compound at the root. */
-private fun readNbt(file: Path): NbtMap =
+internal fun readNbt(file: Path): NbtMap =
     NbtUtils.createGZIPReader(file.inputStream()).use { it.readTag() } as? NbtMap ?: error("$file doesn't hold an NBT compound")
