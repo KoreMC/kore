@@ -4,6 +4,10 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Every packet of 1.26.70 is there to use: `gradlew packetGen` reads Mojang's protocol docs and writes a class, with its codec, for
+  each of the 159 packets whose bytes the docs settle, and every packet's ID, all 244 of them, as Basalt does. It guesses at nothing:
+  the 85 whose fields are optional, unions or maps it lists with why, for writing by hand. It says too how the IDs Kore's own
+  packets give compare with the docs'. The 20 of Kore's own the docs lay out fully read and write the same as the generated ones
 - Crossbows load in game, with arrows or firework rockets: Kore loaded one only when the client used it again once it would be
   loaded, which the client doesn't, so it started over each time, and took back the load the client showed. It loads now as it's
   held long enough, or let go as it nearly is, and tells the client it's done using it, as Mojang's server does
