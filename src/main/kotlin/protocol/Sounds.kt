@@ -16,9 +16,6 @@ private const val SOUND_POSITION_SCALE = 8
 /** The kind of change to a sound that stops it, the first of those [UpdateSoundData] can make. */
 private const val STOP = 0
 
-/** How many changes to a sound [UpdateSoundData] carries: whether it stops, its volume, pitch, fade, place in it, pausing and resuming. */
-private const val SOUND_CHANGES = 7
-
 /**
  * Plays the sound the game calls [sound], like `record.cat`, at
  * [position], at [volume] and [pitch]. A sound played with a [handle] can
@@ -52,14 +49,19 @@ data class RecordStarted(val position: BlockPos, val handle: Long) : ServerPacke
     }
 }
 
-/** Stops the sound played as [handle], as a jukebox's song stops. The packet can change a sound in other ways, which Kore doesn't need. */
+/**
+ * Stops the sound played as [handle], as a jukebox's song stops. The
+ * packet carries one change to a sound: stopping it, or setting its volume,
+ * pitch, fade or place in it, or pausing or resuming it, which Kore doesn't
+ * need.
+ */
 data class UpdateSoundData(val handle: Long) : ServerPacket {
     override val id get() = UPDATE_SOUND_DATA
 
     override fun encodeBody(out: ByteBuf) {
         out.writeLongLE(handle)
-        // Each change names its kind first; the kind that stops a sound has nothing more, and stands for no change in the rest.
-        repeat(SOUND_CHANGES) { out.writeVarUInt(STOP) }
+        // The change, its kind first, as a byte; stopping has nothing more.
+        out.writeByte(STOP)
     }
 }
 
