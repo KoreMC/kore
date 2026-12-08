@@ -8,15 +8,15 @@ import org.cloudburstmc.nbt.NbtType
 import org.koremc.auth.MultiplayerTokenVerifier
 import org.koremc.auth.TestAuthority
 import org.koremc.auth.ecKeyPair
+import org.koremc.protocol.ARMOUR_WINDOW
 import org.koremc.protocol.ActorDataId
+import org.koremc.protocol.ActorEvent
+import org.koremc.protocol.ActorFlag
 import org.koremc.protocol.AddEffectCloud
 import org.koremc.protocol.AddProjectile
-import org.koremc.protocol.ActorEvent
-import org.koremc.protocol.CompletedUsingItem
-import org.koremc.protocol.ARMOUR_WINDOW
-import org.koremc.protocol.ActorFlag
 import org.koremc.protocol.Animate
 import org.koremc.protocol.BatchCodec
+import org.koremc.protocol.CompletedUsingItem
 import org.koremc.protocol.DeathInfo
 import org.koremc.protocol.Difficulty
 import org.koremc.protocol.Disconnect
@@ -30,6 +30,7 @@ import org.koremc.protocol.LevelSoundEvent
 import org.koremc.protocol.MobEffect
 import org.koremc.protocol.MovePlayer
 import org.koremc.protocol.OFFHAND_WINDOW
+import org.koremc.protocol.PlayerStartItemCooldown
 import org.koremc.protocol.RemoveActor
 import org.koremc.protocol.Respawn
 import org.koremc.protocol.SetActorData
@@ -40,15 +41,14 @@ import org.koremc.protocol.Text
 import org.koremc.protocol.clientDataToken
 import org.koremc.protocol.connectionRequest
 import org.koremc.protocol.encode
-import org.koremc.protocol.PlayerStartItemCooldown
 import org.koremc.protocol.flagsItem
-import org.koremc.protocol.secondFlagsItem
 import org.koremc.protocol.loginPacket
 import org.koremc.protocol.readString
 import org.koremc.protocol.readVarInt
 import org.koremc.protocol.readVarUInt
 import org.koremc.protocol.readVarULong
 import org.koremc.protocol.readVec3
+import org.koremc.protocol.secondFlagsItem
 import org.koremc.protocol.tokenAuthentication
 import org.koremc.protocol.writeBlockPos
 import org.koremc.protocol.writeByteArray
@@ -82,9 +82,11 @@ import org.koremc.world.Drops
 import org.koremc.world.Effect
 import org.koremc.world.Features
 import org.koremc.world.FlatWorld
+import org.koremc.world.MobKind
 import org.koremc.world.PLAYER_EYE_HEIGHT
 import org.koremc.world.ProjectileKind
 import org.koremc.world.Vec3
+import org.koremc.world.spawnMob
 import java.security.interfaces.ECPublicKey
 import java.util.UUID
 import kotlin.math.sqrt
@@ -130,6 +132,11 @@ private const val SPLASH_POTION = 14
 private const val LINGERING_POTION = 15
 private const val FIREWORK = 16
 
+/** The network IDs of the bucket and milk bucket the tests milk a cow with, and the wheat they feed it. */
+private const val BUCKET = 17
+private const val MILK_BUCKET = 18
+private const val WHEAT = 19
+
 /** The input flag set on the tick a player lands. */
 private const val VERTICAL_COLLISION = 50
 
@@ -158,6 +165,9 @@ class PlayersTest {
     private val splashPotion = ItemDefinition("minecraft:splash_potion", SPLASH_POTION, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
     private val lingeringPotion = ItemDefinition("minecraft:lingering_potion", LINGERING_POTION, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
     private val firework = ItemDefinition("minecraft:firework_rocket", FIREWORK, componentBased = false, ItemVersion.NONE)
+    private val bucket = ItemDefinition("minecraft:bucket", BUCKET, componentBased = false, ItemVersion.NONE, maxStackSize = 16)
+    private val milkBucket = ItemDefinition("minecraft:milk_bucket", MILK_BUCKET, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
+    private val wheat = ItemDefinition("minecraft:wheat", WHEAT, componentBased = false, ItemVersion.NONE)
 
     /** Chance that always rolls the most it can: rockets fly their longest before they burst, so tests know where. */
     private val longestRolls = object : Random() {
@@ -170,7 +180,9 @@ class PlayersTest {
     private var saved: NbtMap? = null
     private val game = GameData(
         world, emptyList(), org.koremc.protocol.BlockDefinitions(emptyList()), creative, emptyMap(), Drops(emptyList(), creative, palette),
-        items = ItemStacks(listOf(helmet, chestplate, shield, sword, axe, mace, snowball, enderPearl, bow, arrow, crossbow, trident, windCharge, splashPotion, lingeringPotion, firework), creative, palette),
+        items = ItemStacks(listOf(helmet, chestplate, shield, sword, axe, mace, snowball, enderPearl, bow, arrow, crossbow, trident, windCharge, splashPotion, lingeringPotion, firework, bucket, milkBucket, wheat),
+            creative, palette,
+        ),
         players = object : PlayerSaves {
             override fun load(player: UUID) = saved
 
@@ -250,6 +262,16 @@ class PlayersTest {
             ),
         )
 
+        /** Uses the item [held] in hotbar [slot] on the entity [target], as milking or feeding it does. */
+        fun usesOn(target: Long, held: Int, slot: Int = 0) = sends(
+            ByteBufUtil.getBytes(
+                Unpooled.buffer().writeVarUInt(30).writeVarInt(0).writeBoolean(false).writeVarUInt(3).writeVarUInt(0)
+                    .writeVarULong(target).writeVarInt(0).writeVarInt(slot).writeByte(0)
+                    .writeShortLE(held).writeShortLE(1).writeVarUInt(0).writeBoolean(false).writeVarUInt(0).writeByteArray(ByteArray(0))
+                    .writeZero(24),
+            ),
+        )
+
         /** Uses the item [held], in hotbar slot 0, in the air, as throwing it does. */
         fun throws(held: Int) = sends(
             ByteBufUtil.getBytes(
@@ -294,6 +316,39 @@ class PlayersTest {
 
     /** A tick of showing players to each other, as the server runs it. */
     private fun tick() = clients.forEach { it.session.syncPlayers() }
+
+    @Test
+    fun `players see mobs appear, hurt and knock them back with a hit, milk a grown cow and feed one, which falls in love`() {
+        val steve = Client(1, "Steve", "1111")
+        val cow = world.spawnMob(MobKind.COW, Vec3(1.5f, -63f, 0.5f), random = game.random)
+        clients.forEach { it.session.syncMobs() }
+        val appeared = steve.received()
+        assertEquals(listOf(addMob(cow).encode().toList()), appeared.map { it.toList() })
+
+        steve.session.give(ItemStack(sword))
+        steve.received()
+        steve.attacks(cow.id, held = SWORD)
+        assertEquals(10f - 8f, cow.health)
+        assertTrue(cow.velocity.x > 0, "knocked away from Steve")
+        val hurt = steve.received()
+        assertTrue(hurt.any { it.contentEquals(ActorEvent(cow.id, ActorEvent.HURT, 0).encode()) })
+        assertTrue(hurt.any { it.contentEquals(LevelSoundEvent("hurt", cow.eyes, -1, "minecraft:cow", entityId = cow.id).encode()) })
+
+        steve.session.give(ItemStack(bucket))
+        steve.usesOn(cow.id, held = BUCKET, slot = 1)
+        assertEquals("minecraft:milk_bucket", steve.session.heldStack?.item?.name)
+        assertTrue(steve.received().any { it.contentEquals(LevelSoundEvent("milk", cow.eyes, -1, "minecraft:cow", entityId = cow.id).encode()) })
+
+        steve.session.give(ItemStack(wheat, 2))
+        steve.usesOn(cow.id, held = WHEAT, slot = 2)
+        assertTrue(cow.inLove > 0)
+        assertEquals(1, steve.session.heldStack?.count)
+        clients.forEach { it.session.syncMobs() }
+        assertTrue(steve.received().any { it.contentEquals(ActorEvent(cow.id, ActorEvent.LOVE_HEARTS, 0).encode()) })
+        // Fed again, it's still in love, and eats nothing.
+        steve.usesOn(cow.id, held = WHEAT, slot = 2)
+        assertEquals(1, steve.session.heldStack?.count)
+    }
 
     @Test
     fun `a full server turns away anyone else who joins, telling them so, until someone leaves`() {

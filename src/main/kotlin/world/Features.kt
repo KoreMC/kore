@@ -58,6 +58,13 @@ data class Features(
      * lands, and a wind charge or potion bursting. Off, they're only items.
      */
     val projectiles: Boolean = true,
+    /**
+     * Mobs: cows, pigs, sheep and chickens, which fall, are hurt and die,
+     * dropping what they drop, are milked, sheared, dyed and fed, grow up,
+     * breed, lay eggs and appear on grass near players. Off, there are none,
+     * and spawn eggs do nothing.
+     */
+    val mobs: Boolean = true,
 ) {
     /** The names of the systems switched off, as kore.jsonc names them. */
     val off: List<String>
@@ -65,5 +72,6 @@ data class Features(
             "redstone".takeUnless { redstone }, "liquids".takeUnless { liquids }, "fallingBlocks".takeUnless { fallingBlocks },
             "growth".takeUnless { growth }, "machines".takeUnless { machines }, "damage".takeUnless { damage },
             "hunger".takeUnless { hunger }, "food".takeUnless { food }, "combat".takeUnless { combat }, "projectiles".takeUnless { projectiles },
+            "mobs".takeUnless { mobs },
         )
 }

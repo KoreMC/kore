@@ -84,6 +84,8 @@ private val COMMENTS = mapOf(
     "features.projectiles" to "Throwing and shooting: snowballs, eggs, ender pearls, wind charges, splash and lingering potions, bows, crossbows and\n" +
         "tridents, which fly and hit players, an ender pearl taking its thrower where it lands, and a wind charge or potion bursting.\n" +
         "Off, they're only items.",
+    "features.mobs" to "Mobs: cows, pigs, sheep and chickens, which fall, are hurt and die, dropping what they drop, are milked, sheared,\n" +
+        "dyed and fed, grow up, breed, lay eggs and appear on grass near players. Off, there are none, and spawn eggs do nothing.",
     "commandLimits" to "The most blocks a command changes at once: a number, true for the game's own limit, or false for none.\n" +
         "Past the game's own, a big fill or clone can hold the server up a moment as it works, and players' games as they take it in.",
     "commandLimits.fill" to "The most blocks /fill fills. The game's own limit is 32768.",

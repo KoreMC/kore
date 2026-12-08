@@ -130,7 +130,7 @@ class WeatherTest {
     @Test
     fun `a biome's climate is the game's, rain or snow falling by how warm it is, colder higher up, and nothing in a dry one`() {
         assertEquals(Climate(0.8f), climateOf("plains"))
-        assertEquals(Climate(0f, snowLayers = 8, snowCover = 2), climateOf("ice_plains"))
+        assertEquals(Climate(0f, snowLayers = 8, snowCover = 2, farmAnimals = COLD_VARIANT), climateOf("ice_plains"))
         assertEquals(Climate.PLAINS, Climate.of(null))
 
         fun fallsAt(biome: String, y: Int) = world.apply { climate = climateOf(biome) }.precipitationAt(BlockPos(0, y, 0))

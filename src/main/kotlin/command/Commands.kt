@@ -45,6 +45,7 @@ import org.koremc.world.INFINITE_EFFECT
 import org.koremc.world.ITEM_SIZE
 import org.koremc.world.MAX_Y
 import org.koremc.world.MIN_Y
+import org.koremc.world.MobKind
 import org.koremc.world.PLAYER_EYE_HEIGHT
 import org.koremc.world.Vec3
 import org.koremc.world.clone
@@ -52,6 +53,7 @@ import org.koremc.world.compare
 import org.koremc.world.fill
 import org.koremc.world.isClear
 import org.koremc.world.setWeather
+import org.koremc.world.spawnMob
 import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.atan2
@@ -185,6 +187,9 @@ class Commands(
         namespace = "minecraft",
     )
 
+    /** The mobs Kore has, which `/summon` makes, by their short names. */
+    private val entityTypes = SoftEnumType("EntityType", MobKind.entries.map { it.entity.removePrefix("minecraft:") }.sorted(), namespace = "minecraft")
+
     val map = CommandMap(vanilla(), config.allowCheats)
 
     /** Runs [line] for [source]. */
@@ -194,7 +199,7 @@ class Commands(
         val commands = listOf(
             list(), me(), tell(), tellRaw(), say(), title(), titleRaw(), gameMode(), give(), clear(), teleport(), kill(), effect(), xp(), enchant(),
             time(), weather(), toggleDownfall(), dayLock(), difficulty(), gameRule(), setWorldSpawn(), spawnPoint(), clearSpawnPoint(),
-            setBlock(), fill(), clone(), testForBlock(), testForBlocks(), testFor(), playSound(), stopSound(), particle(),
+            setBlock(), fill(), clone(), testForBlock(), testForBlocks(), testFor(), playSound(), stopSound(), particle(), summon(),
             kick(), op(), deop(), setMaxPlayers(), stop(),
         )
         return commands + help(commands.flatMap { listOf(it.name) + it.aliases } + listOf("help", "?"))
@@ -861,6 +866,18 @@ class Commands(
         success("commands.difficulty.success", "%options.difficulty.${difficulty.name.lowercase()}")
     }
 
+    /** Makes a mob of a kind Kore has at a point, or where the command runs, unless mobs are switched off. */
+    private fun summon() = command("summon", GAME_DIRECTORS, cheat = true) {
+        overload(required("entityType", entityTypes), optional("spawnPos", PositionType)) {
+            val kind = MobKind.of("minecraft:" + string("entityType").removePrefix("minecraft:"))
+            if (kind == null || !world.features.mobs) fail("commands.summon.failed")
+            val at = if (has("spawnPos")) point("spawnPos") else source.origin
+            if (at.y < MIN_Y || at.y > MAX_Y + 1) fail("commands.summon.outOfWorld")
+            world.spawnMob(kind, at, random = game.random)
+            success("commands.summon.success")
+        }
+    }
+
     /** Moves the world's spawn, where new players appear and those without a spawn point respawn, to a block, or where the command runs. */
     private fun setWorldSpawn() = command("setworldspawn", GAME_DIRECTORS, cheat = true) {
         overload(optional("spawnPoint", BlockPositionType)) {
@@ -1161,7 +1178,7 @@ class Commands(
 
     /**
      * Everything commands can pick out: the players in the game, and the
-     * items, experience orbs, falling blocks and projectiles in the world.
+     * items, experience orbs, falling blocks, projectiles and mobs in the world.
      */
     private val entities: List<Selectable>
         get() = players +
@@ -1170,7 +1187,9 @@ class Commands(
             world.fallingBlocks.map {
                 WorldEntity(FALLING_BLOCK_TYPE, FALLING_BLOCK_NAME, it.position, FALLING_BLOCK_SIZE, FALLING_BLOCK_SIZE, it::teleport) { world.removeFallingBlock(it.id) }
             } +
-            world.projectiles.map { WorldEntity(it.kind.entity, it.kind.title, it.position, it.kind.width, it.kind.height, it::teleport) { world.removeProjectile(it.id) } }
+            world.projectiles.map { WorldEntity(it.kind.entity, it.kind.title, it.position, it.kind.width, it.kind.height, it::teleport) { world.removeProjectile(it.id) } } +
+            // A mob killed dies, dropping what it drops.
+            world.mobs.filter { !it.dead }.map { WorldEntity(it.kind.entity, it.kind.title, it.position, it.width, it.height, it::teleport, it::kill) }
 
     /** [message] with each selector in it, like `@a`, written out as the names of what it means. */
     private fun CommandCall.expand(message: String): String = message.split(' ').joinToString(" ") { word ->

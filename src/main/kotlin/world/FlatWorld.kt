@@ -92,6 +92,7 @@ class FlatWorld(
     private val fallingEntities = LinkedHashMap<Long, FallingBlock>()
     private val projectileEntities = LinkedHashMap<Long, Projectile>()
     private val cloudEntities = LinkedHashMap<Long, EffectCloud>()
+    private val mobEntities = LinkedHashMap<Long, Mob>()
     private var nextEntityId = 1L
 
     /** The items lying in the world, oldest first. */
@@ -108,6 +109,9 @@ class FlatWorld(
 
     /** The clouds lingering potions left. */
     val clouds: Collection<EffectCloud> get() = cloudEntities.values
+
+    /** The mobs in the world. */
+    val mobs: Collection<Mob> get() = mobEntities.values
 
     /**
      * Where blocks, or the water inside them, changed since the blocks
@@ -271,6 +275,16 @@ class FlatWorld(
 
     fun removeCloud(id: Long) {
         cloudEntities.remove(id)
+    }
+
+    /** Puts [mob] in the world. */
+    internal fun addMob(mob: Mob): Mob = mob.also { mobEntities[it.id] = it }
+
+    /** The mob [id], or null if it's gone. */
+    fun mobWith(id: Long): Mob? = mobEntities[id]
+
+    fun removeMob(id: Long) {
+        mobEntities.remove(id)
     }
 
     /** What's inside the block at [pos], in the second layer: the water in a fence, say, or null for nothing. */

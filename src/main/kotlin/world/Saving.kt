@@ -248,7 +248,7 @@ private const val FALLING_STATE = "FallingBlock"
 private const val ORB_VALUE = "experience value"
 
 /**
- * The items, orbs and falling blocks in the world, as the game saves
+ * The items, orbs, falling blocks and mobs in the world, as the game saves
  * entities, by the chunk each is in, each under the unique ID [uniqueId]
  * gives its number.
  */
@@ -273,7 +273,71 @@ internal fun FlatWorld.savedActors(uniqueId: (Long) -> Long = { it }): Map<Chunk
             .putByte("Time", minOf(falling.age, Byte.MAX_VALUE.toInt()).toByte())
             .build()
     }
-    return (items + orbs + falling).groupBy({ it.first }, { it.second })
+    val mobs = mobs.filter { !it.dead }.map { mob ->
+        mob.position.toBlockPos().chunk to savedMob(mob, uniqueId(mob.id))
+    }
+    return (items + orbs + falling + mobs).groupBy({ it.first }, { it.second })
+}
+
+/**
+ * [mob] as the game saves one: its health as an attribute, the parts of
+ * its entity's definition it has, grown or a baby, its properties, like
+ * its climate variant, by their values' names, and its wool, love and fire.
+ */
+private fun savedMob(mob: Mob, id: Long): NbtMap {
+    val entity = mob.kind.entity
+    val definitions = listOf("+$entity", "+${entity}_${if (mob.baby) "baby" else "adult"}")
+    val properties = NbtMap.builder()
+    if (mob.kind.climate) {
+        properties.putString(CLIMATE_VARIANT, CLIMATE_VARIANTS[mob.climate])
+        properties.putString(SOUND_VARIANT, mob.kind.voices[mob.voice])
+    }
+    val health = NbtMap.builder()
+        .putString("Name", HEALTH).putFloat("Base", mob.kind.maxHealth).putFloat("Current", mob.health)
+        .putFloat("Max", mob.kind.maxHealth).putFloat("Min", 0f)
+        .build()
+    return actor(entity, id, mob.position, mob.velocity, mob.onGround)
+        .putList("Rotation", NbtType.FLOAT, listOf(mob.yaw, 0f))
+        .putList("Attributes", NbtType.COMPOUND, listOf(health))
+        .putList("definitions", NbtType.STRING, definitions)
+        .putCompound("properties", properties.build())
+        .putBoolean("IsBaby", mob.baby)
+        .putInt(GROWING, mob.growingFor)
+        .putByte("Color", mob.colour.toByte())
+        .putBoolean("Sheared", mob.sheared)
+        .putInt("InLove", mob.inLove)
+        .putInt("BreedCooldown", mob.breedCooldown)
+        .putShort("Fire", minOf(mob.fireTicks, Short.MAX_VALUE.toInt()).toShort())
+        .putFloat("FallDistance", mob.fallDistance)
+        .putBoolean("Persistent", true)
+        .build()
+}
+
+/** The name the game saves health under, among an entity's attributes, and how long Kore's babies have to grow up. */
+private const val HEALTH = "minecraft:health"
+private const val GROWING = "KoreGrowingFor"
+
+/**
+ * Puts back the mob of [kind] the game saved as [data], at [position], as
+ * [savedMob] has it, or as the game itself saved it, which says a baby is
+ * one by the definitions it has.
+ */
+private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, velocity: Vec3) {
+    val properties = data.getCompound("properties", NbtMap.EMPTY)
+    val climate = CLIMATE_VARIANTS.indexOf(properties.getString(CLIMATE_VARIANT, "")).coerceAtLeast(0)
+    val voice = kind.voices.indexOf(properties.getString(SOUND_VARIANT, "")).coerceAtLeast(0)
+    val definitions = data.getList("definitions", NbtType.STRING, emptyList())
+    val baby = data.getBoolean("IsBaby", false) || "+${kind.entity}_baby" in definitions
+    val yaw = data.getList("Rotation", NbtType.FLOAT, emptyList()).firstOrNull() ?: 0f
+    val colour = data.getByte("Color", 0).toInt().coerceIn(0, COLOURS.size - 1)
+    val mob = addMob(Mob(newEntityId(), kind, position, yaw, climate, voice, baby, colour))
+    val health = data.getList("Attributes", NbtType.COMPOUND, emptyList()).find { it.getString("Name") == HEALTH }?.getFloat("Current", kind.maxHealth)
+    mob.restore(
+        health ?: kind.maxHealth, data.getInt(GROWING, GROW_UP_TICKS), data.getBoolean("Sheared", false), data.getInt("InLove", 0),
+        data.getInt("BreedCooldown", 0), data.getShort("Fire", 0).toInt(),
+    )
+    mob.fallDistance = data.getFloat("FallDistance", 0f)
+    if (velocity.y != 0f || velocity.x != 0f || velocity.z != 0f) mob.knockedTo(velocity)
 }
 
 /** [state] as the game saves a block's state: its name, its properties and the version it's from. */
@@ -293,9 +357,9 @@ private fun actor(identifier: String, id: Long, position: Vec3, velocity: Vec3, 
     .putBoolean("OnGround", onGround)
 
 /**
- * Puts the item, orb or falling block the game saved as [data] back in
- * the world, making an item's stack with [items]. Returns whether it was
- * one, as Kore keeps no other kind of entity.
+ * Puts the item, orb, falling block or mob the game saved as [data] back
+ * in the world, making an item's stack with [items]. Returns whether it
+ * was one, as Kore keeps no other kind of entity.
  */
 internal fun FlatWorld.restoreActor(data: NbtMap, items: ItemStacks): Boolean {
     val position = data.getList("Pos", NbtType.FLOAT, emptyList()).takeIf { it.size == 3 }?.let { Vec3(it[0], it[1], it[2]) } ?: return false
@@ -315,7 +379,10 @@ internal fun FlatWorld.restoreActor(data: NbtMap, items: ItemStacks): Boolean {
             val state = blocks.find(saved.getString("name", ""), saved.getCompound("states", NbtMap.EMPTY)) ?: return true
             spawnFallingBlock(state, position, position.toBlockPos().y, velocity).age = data.getByte("Time", 0).toInt()
         }
-        else -> return false
+        else -> {
+            val kind = MobKind.of(data.getString("identifier")) ?: return false
+            restoreMob(kind, data, position, velocity)
+        }
     }
     return true
 }

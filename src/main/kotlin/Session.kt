@@ -32,13 +32,13 @@ import org.koremc.protocol.ARMOUR_WINDOW
 import org.koremc.protocol.Ability
 import org.koremc.protocol.ActorDataId
 import org.koremc.protocol.ActorEvent
-import org.koremc.protocol.CompletedUsingItem
 import org.koremc.protocol.ActorFlag
 import org.koremc.protocol.AddEffectCloud
 import org.koremc.protocol.AddExperienceOrb
 import org.koremc.protocol.AddFallingBlock
 import org.koremc.protocol.AddItemActor
 import org.koremc.protocol.AddLightning
+import org.koremc.protocol.AddMob
 import org.koremc.protocol.AddPlayer
 import org.koremc.protocol.AddProjectile
 import org.koremc.protocol.Animate
@@ -58,6 +58,7 @@ import org.koremc.protocol.ClientboundMapItemData
 import org.koremc.protocol.CommandOutput
 import org.koremc.protocol.CommandPermission
 import org.koremc.protocol.CommandRequest
+import org.koremc.protocol.CompletedUsingItem
 import org.koremc.protocol.ContainerClose
 import org.koremc.protocol.ContainerName
 import org.koremc.protocol.ContainerOpen
@@ -116,8 +117,8 @@ import org.koremc.protocol.PlayerAction
 import org.koremc.protocol.PlayerAuthInput
 import org.koremc.protocol.PlayerEnchantOptions
 import org.koremc.protocol.PlayerList
-import org.koremc.protocol.PlayerSkin
 import org.koremc.protocol.PlayerListEntry
+import org.koremc.protocol.PlayerSkin
 import org.koremc.protocol.PlayerStartItemCooldown
 import org.koremc.protocol.RecordStarted
 import org.koremc.protocol.RemoveActor
@@ -160,6 +161,7 @@ import org.koremc.protocol.abilitiesFor
 import org.koremc.protocol.decodeClientPacket
 import org.koremc.protocol.encode
 import org.koremc.protocol.flagsItem
+import org.koremc.protocol.mobData
 import org.koremc.protocol.parseConnectionRequest
 import org.koremc.protocol.secondFlagsItem
 import org.koremc.protocol.skinFrom
@@ -225,6 +227,7 @@ import org.koremc.world.CAKE_NUTRITION
 import org.koremc.world.CAKE_SATURATION
 import org.koremc.world.CLIMATE_VARIANT
 import org.koremc.world.CLIMATE_VARIANTS
+import org.koremc.world.COLOURS
 import org.koremc.world.CRAFTER_SLOTS
 import org.koremc.world.CRITICAL_HIT_PARTICLES
 import org.koremc.world.CROSSBOW_FIREWORK_SPEED
@@ -235,6 +238,7 @@ import org.koremc.world.Changes
 import org.koremc.world.ChunkPos
 import org.koremc.world.Crafter as CrafterMachine
 import org.koremc.world.DISPENSER_SLOTS
+import org.koremc.world.DYE_COLOURS
 import org.koremc.world.DamageCause
 import org.koremc.world.Dispenser
 import org.koremc.world.EFFECT_KINDS
@@ -249,8 +253,8 @@ import org.koremc.world.Effects
 import org.koremc.world.ExperienceOrb
 import org.koremc.world.FALLING_BLOCK_SIZE
 import org.koremc.world.FILLED_MAP
-import org.koremc.world.FIRE_ASPECT_TICKS
 import org.koremc.world.FIREWORK_ROCKET
+import org.koremc.world.FIRE_ASPECT_TICKS
 import org.koremc.world.FIRE_CHARGE
 import org.koremc.world.FLAME_TICKS
 import org.koremc.world.FLINT_AND_STEEL
@@ -285,10 +289,15 @@ import org.koremc.world.MAX_FOOD
 import org.koremc.world.MAX_HEALTH
 import org.koremc.world.MAX_OMINOUS_AMPLIFIER
 import org.koremc.world.MAX_Y
+import org.koremc.world.MILK
 import org.koremc.world.MIN_Y
 import org.koremc.world.MULTISHOT_SPREAD
 import org.koremc.world.Machine
 import org.koremc.world.MapData
+import org.koremc.world.Mob
+import org.koremc.world.MobDoing
+import org.koremc.world.MobKind
+import org.koremc.world.MobNews
 import org.koremc.world.NOTE_SOUND
 import org.koremc.world.OMINOUS_TICKS
 import org.koremc.world.PISTON_MOVE_TICKS
@@ -308,12 +317,14 @@ import org.koremc.world.ProjectileHit
 import org.koremc.world.ProjectileKind
 import org.koremc.world.REGENERATION_EXHAUSTION
 import org.koremc.world.ROCKET_START
+import org.koremc.world.SHEAR
 import org.koremc.world.SHIELD
 import org.koremc.world.SHIELD_COOLDOWN
 import org.koremc.world.SHIELD_DISABLED_TICKS
 import org.koremc.world.SHIELD_RAISE_TICKS
 import org.koremc.world.SMASH_FALL
 import org.koremc.world.SNOW_LAYER
+import org.koremc.world.SOUND_VARIANT
 import org.koremc.world.SPRINT_EXHAUSTION
 import org.koremc.world.SPRINT_JUMP_EXHAUSTION
 import org.koremc.world.STARTING_SATURATION
@@ -347,15 +358,16 @@ import org.koremc.world.biteCake
 import org.koremc.world.blockPlacedBy
 import org.koremc.world.blowOn
 import org.koremc.world.bowForce
-import org.koremc.world.burstsLarge
 import org.koremc.world.breakBlock
 import org.koremc.world.breakTicks
 import org.koremc.world.breaksInCreative
+import org.koremc.world.burstsLarge
 import org.koremc.world.cauldronNudge
 import org.koremc.world.centre
 import org.koremc.world.chestHalves
 import org.koremc.world.chunksAround
 import org.koremc.world.clearBetween
+import org.koremc.world.collisionAt
 import org.koremc.world.corner
 import org.koremc.world.critical
 import org.koremc.world.critsWith
@@ -364,8 +376,8 @@ import org.koremc.world.crossbowMiddleTick
 import org.koremc.world.damageAfter
 import org.koremc.world.disablesShields
 import org.koremc.world.dispenserKind
-import org.koremc.world.drawMap
 import org.koremc.world.douse
+import org.koremc.world.drawMap
 import org.koremc.world.dropExperience
 import org.koremc.world.dropFromBlock
 import org.koremc.world.emptyBucket
@@ -385,6 +397,7 @@ import org.koremc.world.grown
 import org.koremc.world.harvests
 import org.koremc.world.hasCandle
 import org.koremc.world.hasGlowBerries
+import org.koremc.world.hatchEgg
 import org.koremc.world.heightMap
 import org.koremc.world.ignite
 import org.koremc.world.impalingDamage
@@ -446,8 +459,9 @@ import org.koremc.world.smashDamage
 import org.koremc.world.smashesWith
 import org.koremc.world.smokeDirection
 import org.koremc.world.snapsUp
-import org.koremc.world.collisionAt
 import org.koremc.world.songTitleIn
+import org.koremc.world.spawnAnimals
+import org.koremc.world.spawnMob
 import org.koremc.world.stepOn
 import org.koremc.world.storage
 import org.koremc.world.strike
@@ -458,6 +472,7 @@ import org.koremc.world.throwVector
 import org.koremc.world.tickBlocks
 import org.koremc.world.tickEffectClouds
 import org.koremc.world.tickItems
+import org.koremc.world.tickMobs
 import org.koremc.world.tickOrbs
 import org.koremc.world.tickProjectiles
 import org.koremc.world.tickRandomly
@@ -482,6 +497,7 @@ import org.koremc.world.windBurstLift
 import org.koremc.world.windBurstPush
 import org.koremc.world.withBlockData
 import org.koremc.world.withStrength
+import org.koremc.world.woolOf
 import org.koremc.world.writeSign
 import org.slf4j.LoggerFactory
 import java.security.interfaces.ECPublicKey
@@ -827,6 +843,13 @@ private const val BERRY_PRICK_MOVE = 0.003f
 private const val FIRE_PROTECTION_SHARE = 15
 
 /** The armour slots of a player's head and feet. */
+/** What a player milks a cow with, and what they get, and shears a sheep with. */
+private const val MILK_BUCKET = "minecraft:milk_bucket"
+private const val SHEARS = "minecraft:shears"
+
+/** The sound of a mob eating what it's fed. */
+private const val EAT = "eat"
+
 /** The pop of items given to a player by command. */
 private const val GIVEN_POP = "pop"
 
@@ -1409,6 +1432,10 @@ class Session(
             ),
             // The client can't show an egg without hearing of its climate variant first.
             SyncActorProperty(EGG_ENTITY, listOf(EnumProperty(CLIMATE_VARIANT, CLIMATE_VARIANTS))),
+            // Nor a cow, pig or chicken without their climate variant and voice, which their AddActor names by these places.
+            *MobKind.entries.filter { it.climate }.map {
+                SyncActorProperty(it.entity, listOf(EnumProperty(CLIMATE_VARIANT, CLIMATE_VARIANTS), EnumProperty(SOUND_VARIANT, it.voices)))
+            }.toTypedArray(),
             *game.definitions.toTypedArray(),
         )
         state = State.LOADING_WORLD
@@ -2134,7 +2161,7 @@ class Session(
                 loadOnRelease()
                 loading = null
             }
-            InventoryTransaction.USE_ITEM_ON_ENTITY -> packet.useOnEntity?.takeIf { it.action == ItemUseOnEntity.ATTACK }?.let(::attack)
+            InventoryTransaction.USE_ITEM_ON_ENTITY -> packet.useOnEntity?.let { if (it.action == ItemUseOnEntity.ATTACK) attack(it) else if (it.action == ItemUseOnEntity.INTERACT) interactWith(it) }
             InventoryTransaction.NORMAL -> onDropFromSlot(packet.actions)
         }
         val acknowledged = if (packet.legacyRequestId != 0) acknowledge(packet) else emptyList()
@@ -2861,6 +2888,8 @@ class Session(
         // With something in hand, sneaking passes over what a block does when it's clicked, but not what the item does to it.
         val blockFirst = !sneaking || use.heldItem == 0
         if (!use.predictedToWork) {
+            // A spawn egg is the server's to use, whatever the client foresaw.
+            heldSpawnEgg(use)?.let { kind -> Face.of(use.face)?.let { return useSpawnEgg(use, it, kind) } }
             // Not each time the client tries again, which would scrape copper bare as the button's held.
             if (!use.repeated && clicked != null) useItemOn(use, clicked, blockFirst)
             return
@@ -3152,6 +3181,7 @@ class Session(
         // The client's item must be the one Kore has in the slot.
         val stack = inventory.items[heldSlot]?.stack?.takeIf { use.hotbarSlot == heldSlot && it.item.runtimeId == use.heldItem }
         if (stack?.item?.name in BUCKETS) return useBucket(use, face, stack!!)
+        heldSpawnEgg(use)?.let { return useSpawnEgg(use, face, it) }
         val block = stack?.let { it.block ?: world.blocks.blockPlacedBy(it.item) }
         val placer = Placer(facing(yaw), yaw, position, sneaking)
         // An item whose block placer names the blocks it goes on goes only on those.
@@ -3558,6 +3588,32 @@ class Session(
     /** The projectiles the client has been shown, and the clouds lingering potions left. */
     private val shownProjectiles = HashSet<Long>()
     private val shownClouds = HashSet<Long>()
+
+    /** The mobs the client has been shown, by their entity IDs. */
+    private val shownMobs = HashSet<Long>()
+
+    /**
+     * Shows the client the mobs in the chunks it has: those it hasn't seen
+     * appear, the rest move, and change as they grow up, are sheared or dyed,
+     * fall in love or burn, and those gone go. Run once a tick.
+     */
+    fun syncMobs() {
+        if (state != State.IN_GAME) return
+        val inView = if (world.features.mobs) world.mobs.filter { it.position.toBlockPos().chunk in sentChunks } else emptyList()
+        val ids = inView.mapTo(HashSet()) { it.id }
+        val packets = shownMobs.filter { it !in ids }.map(::RemoveActor).toMutableList<ServerPacket>()
+        for (mob in inView) {
+            if (mob.id !in shownMobs) {
+                packets += addMob(mob)
+                continue
+            }
+            if (mob.moved) packets += MoveActorAbsolute(mob.id, mob.position, mob.onGround, teleport = mob.snapped, yaw = mob.yaw)
+            if (mob.reshaped) packets += SetActorData(mob.id, mobData(flagsOf(mob), mob.scale, mob.width, mob.height, mob.shownColour))
+        }
+        shownMobs.retainAll(ids)
+        shownMobs += ids
+        if (packets.isNotEmpty()) send(*packets.toTypedArray())
+    }
 
     /**
      * Shows the client the clouds lingering potions left in the chunks it
@@ -4300,6 +4356,10 @@ class Session(
         if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
         val reach = if (gameMode == GameMode.CREATIVE) CREATIVE_ATTACK_REACH else ATTACK_REACH
         world.projectiles.find { it.id == use.target }?.let { return deflect(it, reach) }
+        world.mobWith(use.target)?.let { mob ->
+            if (world.features.mobs && !mob.dead && use.target in shownMobs && eyes().distanceTo(mob.position) <= reach) strikeMob(mob)
+            return
+        }
         if (!world.features.combat || !world.rules.pvp) return
         val target = viewers().find { it.entityId == use.target && it !== this && it.isInGame && !it.dead } ?: return
         if (use.target !in shownPlayers || eyes().distanceTo(target.feet) > reach) return
@@ -4355,6 +4415,125 @@ class Session(
         if (!creative && held != null) wearHeld(wearFromHitting(held.item.name), unforeseen = true)
         exhaust(ATTACK_EXHAUSTION)
         target.prick(this)
+    }
+
+    /**
+     * The player's hit on [mob], as on a player: by the weapon, Strength and
+     * Weakness, Sharpness, half again for a critical hit, knocking it back,
+     * the further for Knockback or a sprint, unless it's in the grace after
+     * its last hurt, and setting it burning for Fire Aspect. The weapon
+     * wears, and the player tires. Everyone around hears and sees it.
+     */
+    private fun strikeMob(mob: Mob) {
+        if (shieldRaisedAt != null) shieldRaisedAt = aliveTicks
+        val held = heldStack
+        val crit = canCrit(held)
+        val sharpness = sharpnessDamage(held)
+        val damage = withStrength(attackDamage(held), effects.level(Effect.STRENGTH), effects.level(Effect.WEAKNESS)) + sharpness
+        val fresh = !mob.inGrace
+        val news = mutableListOf<MobNews>()
+        val hurt = mob.hurt(if (crit) critical(damage) else damage, news, byPlayer = true)
+        showAround(mob.position.toBlockPos(), LevelSoundEvent(if (hurt) ATTACK_STRONG else ATTACK_NO_DAMAGE, mob.eyes, -1, entityType = PLAYER_ENTITY))
+        viewers().showMobNews(news)
+        log.debug("{} hit a {} with {}, for {}{}", name, mob.kind.title, held?.item?.name ?: "their hand", damage, if (crit) ", critically" else "")
+        if (!hurt) return
+        if (crit) viewers().forEach { it.showHit(mob.id, Animate.CRITICAL_HIT, CRITICAL_HIT_PARTICLES) }
+        if (sharpness > 0) viewers().forEach { it.showHit(mob.id, Animate.MAGIC_CRITICAL_HIT, ENCHANTED_HIT_PARTICLES) }
+        val knockback = (held?.levelOf(KNOCKBACK) ?: 0) + if (sprinting) 1 else 0
+        if (fresh) mob.knockBack(feet, knockback * KNOCKBACK_PER_LEVEL)
+        held?.levelOf(FIRE_ASPECT)?.takeIf { it > 0 }?.let { mob.setOnFire(it * FIRE_ASPECT_TICKS) }
+        if (!creative && held != null) wearHeld(wearFromHitting(held.item.name), unforeseen = true)
+        exhaust(ATTACK_EXHAUSTION)
+    }
+
+    /**
+     * The player using what they hold on a mob, within reach: a spawn egg of
+     * its kind makes a baby of it, a bucket milks a grown cow, shears shear a
+     * grown sheep's wool, which drops, and dye colours a sheep. What a mob
+     * eats feeds it: a baby grows up a little, and a grown one that can
+     * breed falls in love. Everyone around sees and hears it, and what's
+     * used is used up, outside creative.
+     */
+    private fun interactWith(use: ItemUseOnEntity) {
+        if (dead || gameMode == GameMode.SPECTATOR || !world.features.mobs) return
+        if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
+        val mob = world.mobWith(use.target)?.takeIf { !it.dead && it.id in shownMobs } ?: return
+        if (eyes().distanceTo(mob.position) > CREATIVE_ATTACK_REACH) return
+        val held = heldStack ?: return
+        val item = held.item.name
+        val news = mutableListOf<MobNews>()
+        val sounds = mutableListOf<String>()
+        when {
+            MobKind.hatchedFrom(item) == mob.kind -> {
+                val baby = world.spawnMob(mob.kind, mob.position, mob.yaw, baby = true, random = game.random, variant = mob.climate)
+                baby.colour = mob.colour
+                useUpHeld()
+            }
+            mob.kind == MobKind.COW && item == BUCKET && mob.grown -> {
+                val milk = game.items.of(MILK_BUCKET) ?: return
+                if (creative) give(milk) else swapHeld(milk)
+                sounds += MILK
+            }
+            mob.kind == MobKind.SHEEP && item == SHEARS && mob.grown && !mob.sheared -> {
+                mob.sheared = true
+                mob.reshaped = true
+                game.items.of(woolOf(mob.colour), game.random.nextInt(1, 4))?.let { world.spawnItem(it, Vec3(mob.position.x, mob.position.y + mob.height, mob.position.z), Vec3(0f, 0.1f, 0f), pickupDelay = 10) }
+                if (!creative) wearHeld(1, unforeseen = true)
+                sounds += SHEAR
+            }
+            mob.kind == MobKind.SHEEP && item in DYE_COLOURS -> {
+                val colour = COLOURS.indexOf(item.removePrefix("minecraft:").removeSuffix("_dye"))
+                if (colour < 0 || colour == mob.colour) return
+                mob.colour = colour
+                mob.reshaped = true
+                useUpHeld()
+            }
+            item in mob.kind.food && mob.baby -> {
+                mob.feedBaby()
+                viewers().showAround(listOf(mob.position.toBlockPos() to ActorEvent(mob.id, ActorEvent.BABY_AGE, 0)))
+                sounds += EAT
+                useUpHeld()
+            }
+            item in mob.kind.food && mob.canFallInLove -> {
+                mob.fallInLove()
+                news += MobNews(mob, doing = MobDoing.HEARTS)
+                sounds += EAT
+                useUpHeld()
+            }
+            else -> return
+        }
+        viewers().showMobNews(news + sounds.map { MobNews(mob, sound = it) })
+        log.debug("{} used {} on a {}", name, held.item.name, mob.kind.title)
+    }
+
+    /** The kind of mob the spawn egg [use] is made with makes, if it's one of Kore's, in the hotbar slot it names. */
+    private fun heldSpawnEgg(use: ItemUse): MobKind? {
+        if (use.hotbarSlot != heldSlot && use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
+        val held = inventory.items[heldSlot]?.stack?.takeIf { it.item.runtimeId == use.heldItem } ?: return null
+        return MobKind.hatchedFrom(held.item.name)
+    }
+
+    /** Uses up one of what the player holds, outside creative, telling their client. */
+    private fun useUpHeld() {
+        if (creative) return
+        inventory.remove(heldSlot)
+        send(slotOf(heldSlot))
+    }
+
+    /**
+     * The player using a spawn egg of [kind] on the face [face] of the block
+     * [use] clicks: the mob appears in the space beyond it, standing on
+     * whatever's there, facing the player, unless mobs are switched off or
+     * it's out of reach. Outside creative, the egg is used up.
+     */
+    private fun useSpawnEgg(use: ItemUse, face: Face, kind: MobKind) {
+        // Only the first click: the client tries again every frame the button's held.
+        if (use.repeated || !world.features.mobs || !inReach(use.position)) return
+        val at = use.position.side(face)
+        val ground = world.collisionAt(at).maxOfOrNull { it.max[1] }?.toFloat() ?: at.y.toFloat()
+        val mob = world.spawnMob(kind, Vec3(at.x + 0.5f, ground, at.z + 0.5f), (yaw + 180) % 360, random = game.random)
+        useUpHeld()
+        log.debug("{} made a {} at {}", name, kind.title, mob.position)
     }
 
     /** The player starting to spin, launched by Riptide, as their client says, with a trident with Riptide in hand. Everyone who sees them sees them spin. */
@@ -5215,13 +5394,20 @@ internal fun Collection<Session>.showAround(packets: List<Pair<BlockPos, ServerP
  */
 internal fun Collection<Session>.flyProjectiles(game: GameData) {
     val players = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }
-    val hits = game.world.tickProjectiles(players.associate { it.entityId to it.hitbox }, players.associate { it.entityId to it.position })
+    val mobs = if (game.world.features.mobs) game.world.mobs.filter { !it.dead } else emptyList()
+    val targets = players.associate { it.entityId to it.hitbox } + mobs.associate { it.id to it.box }
+    val hits = game.world.tickProjectiles(targets, players.associate { it.entityId to it.position })
     // A trident setting off back to whoever threw it calls out.
     for (trident in game.world.projectiles.filter { it.setOffBack }) showAround(listOf(trident.position.toBlockPos() to LevelSoundEvent(LevelSoundEvent.TRIDENT_RETURN, trident.position, -1)))
     for (hit in hits) {
         val projectile = hit.projectile
         val thrower = players.find { it.entityId == projectile.thrower }
         val target = (hit as? ProjectileHit.Entity)?.let { struck -> players.find { it.entityId == struck.entityId } }
+        val mob = (hit as? ProjectileHit.Entity)?.let { struck -> mobs.find { it.id == struck.entityId } }
+        if (mob != null) {
+            hitMob(hit, mob, thrower, game)
+            continue
+        }
         if (projectile.kind == ProjectileKind.TRIDENT) {
             landTrident(hit, target, thrower, game)
             continue
@@ -5257,7 +5443,66 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
         }
         showAround(burst(projectile.kind, hit.at, game).map { hit.at.toBlockPos() to it })
         if (projectile.kind == ProjectileKind.ENDER_PEARL) thrower?.arriveByPearl(hit.at)
+        hatch(projectile, hit.at, game)
     }
+}
+
+/** An egg that broke at [at] may hatch chicks, of its climate, unless mobs are switched off. */
+private fun hatch(egg: Projectile, at: Vec3, game: GameData) {
+    val climate = egg.kind.climate ?: return
+    if (game.world.features.mobs) game.world.hatchEgg(Vec3(at.x, at.y, at.z), climate, game.random)
+}
+
+/**
+ * The projectile that made [hit] hitting [mob], thrown or shot by
+ * [thrower]: an arrow hurts it by how fast it flew, setting it burning if
+ * it burns, and goes, unless it pierces on, and a trident hurts it and
+ * falls away, as on a player, each bouncing off if it didn't hurt it. A
+ * firework or potion bursts there, as against a block, and anything else
+ * thrown knocks it back, as a snowball does, and breaks, an egg perhaps
+ * hatching. Everyone around sees and hears it.
+ */
+private fun Collection<Session>.hitMob(hit: ProjectileHit, mob: Mob, thrower: Session?, game: GameData) {
+    val projectile = hit.projectile
+    val flew = projectile.velocity
+    val from = Vec3(mob.position.x - flew.x, mob.position.y, mob.position.z - flew.z)
+    val news = mutableListOf<MobNews>()
+    val byPlayer = thrower != null
+    when {
+        projectile.kind == ProjectileKind.ARROW -> {
+            val shot = projectile.arrow ?: return
+            val damage = arrowDamage(shot.damage, sqrt(flew.x * flew.x + flew.y * flew.y + flew.z * flew.z), shot.critical)
+            val fresh = !mob.inGrace
+            if (mob.hurt(damage, news, byPlayer)) {
+                if (fresh) mob.knockBack(from, shot.punch * PUNCH_PER_LEVEL)
+                if (shot.burns) mob.setOnFire(FLAME_TICKS)
+                if (projectile.pierced.size < shot.piercing) projectile.pierced += mob.id else game.world.removeProjectile(projectile.id)
+            } else {
+                projectile.bounce()
+            }
+            showAround(listOf(hit.at.toBlockPos() to LevelSoundEvent(LevelSoundEvent.BOW_HIT, hit.at, -1)))
+        }
+        projectile.kind == ProjectileKind.TRIDENT -> {
+            showAround(listOf(hit.at.toBlockPos() to LevelSoundEvent(LevelSoundEvent.TRIDENT_HIT, hit.at, -1)))
+            val fresh = !mob.inGrace
+            if (mob.hurt(TRIDENT_DAMAGE, news, byPlayer)) {
+                if (fresh) mob.knockBack(from)
+                projectile.fallAway()
+            } else {
+                projectile.bounce()
+            }
+        }
+        projectile.kind.thrownPotion -> splashPotion(hit, null, thrower, game)
+        projectile.kind == ProjectileKind.FIREWORK -> burstFirework(projectile, hit.at, thrower, game)
+        projectile.kind == ProjectileKind.WIND_CHARGE -> windBurst(hit.at, game)
+        else -> {
+            if (!mob.inGrace) mob.knockBack(from)
+            showAround(burst(projectile.kind, hit.at, game).map { hit.at.toBlockPos() to it })
+            if (projectile.kind == ProjectileKind.ENDER_PEARL) thrower?.arriveByPearl(hit.at)
+            hatch(projectile, hit.at, game)
+        }
+    }
+    showMobNews(news)
 }
 
 /**
@@ -5320,6 +5565,63 @@ private fun Collection<Session>.burstFirework(rocket: Projectile, at: Vec3, shoo
  * Ticks the clouds lingering potions left, at the players in the game: each
  * one a cloud reaches is reached by it. Run once a tick.
  */
+/** Where a mob's eyes are, which its sounds come from. */
+internal val Mob.eyes get() = Vec3(position.x, position.y + height * MOB_EYES, position.z)
+
+/** How high up a mob its eyes are, as a share of its height. */
+private const val MOB_EYES = 0.85f
+
+/** A sheep's colour, which the client shows of a sheep only. */
+internal val Mob.shownColour get() = colour.takeIf { kind == MobKind.SHEEP }
+
+/** The flags of [mob]'s own: a baby's, a sheared sheep's, one in love's and one burning's. */
+internal fun flagsOf(mob: Mob) = setOfNotNull(
+    ActorFlag.BABY.takeIf { mob.baby },
+    ActorFlag.SHEARED.takeIf { mob.sheared },
+    ActorFlag.IN_LOVE.takeIf { mob.inLove > 0 },
+    ActorFlag.ON_FIRE.takeIf { mob.fireTicks > 0 },
+)
+
+/** [mob] appearing to a client: with its climate variant and voice, for a kind that has them, as their place among its properties. */
+internal fun addMob(mob: Mob) = AddMob(
+    mob.id, mob.kind.entity, mob.position, mob.velocity, mob.yaw, mob.health, mob.kind.maxHealth, flagsOf(mob), mob.scale, mob.width, mob.height,
+    mob.shownColour, if (mob.kind.climate) listOf(0 to mob.climate, 1 to mob.voice) else emptyList(),
+)
+
+/** What those around see and hear of [news]: each sound as the mob's kind makes it, from its eyes, and its flinch, fall or hearts. */
+internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
+    if (news.isEmpty()) return
+    showAround(
+        news.flatMap { told ->
+            val mob = told.mob
+            val at = mob.position.toBlockPos()
+            listOfNotNull(
+                told.sound?.let { at to LevelSoundEvent(it, mob.eyes, -1, mob.kind.entity, mob.baby, mob.id) },
+                told.doing?.let {
+                    val event = when (it) {
+                        MobDoing.HURT -> ActorEvent.HURT
+                        MobDoing.DIED -> ActorEvent.DEATH
+                        MobDoing.HEARTS -> ActorEvent.LOVE_HEARTS
+                    }
+                    at to ActorEvent(mob.id, event, 0)
+                },
+            )
+        },
+    )
+}
+
+/**
+ * Runs the world's mobs a tick, for everyone around to see and hear,
+ * unless mobs are switched off, and lets animals appear near players by
+ * themselves, if the game rule says so.
+ */
+internal fun Collection<Session>.tickMobs(game: GameData) {
+    val world = game.world
+    if (!world.features.mobs) return
+    showMobNews(world.tickMobs(game.items, game.random))
+    if (world.rules.doMobSpawning) world.spawnAnimals(filter { it.isInGame && !it.dead }.map { it.feet }, game.random)
+}
+
 internal fun Collection<Session>.tickClouds(game: GameData) {
     val players = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }
     for (touch in game.world.tickEffectClouds(players.associate { it.entityId to it.hitbox })) {
@@ -5720,6 +6022,7 @@ class Sessions(
         game.world.tickOrbs(sessions.values.mapNotNull { it.orbTarget })
         sessions.values.flyProjectiles(game)
         sessions.values.tickClouds(game)
+        sessions.values.tickMobs(game)
         sessions.values.forEach { it.collectItems() }
         sessions.values.forEach { it.collectProjectiles() }
         sessions.values.forEach { it.collectOrbs() }
@@ -5727,6 +6030,8 @@ class Sessions(
         sessions.values.forEach { it.syncOrbs() }
         sessions.values.forEach { it.syncProjectiles() }
         sessions.values.forEach { it.syncClouds() }
+        sessions.values.forEach { it.syncMobs() }
+        game.world.mobs.forEach { it.shown() }
         sessions.values.forEach { it.syncWindow() }
         sessions.values.forEach { it.syncPlayers() }
         sessions.values.forEach { it.drawHeldMaps() }

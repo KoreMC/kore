@@ -168,6 +168,73 @@ data class AddLightning(val entityId: Long, val position: Vec3) : ServerPacket {
     }
 }
 
+/**
+ * A mob appearing to the client: the entity [entityId], of the game's
+ * [type], like `minecraft:cow`, its feet at [position], moving at
+ * [velocity] blocks a tick, facing [yaw], with [health] of its
+ * [maxHealth], [flags] of its own, like a baby's, drawn [scale] times as
+ * big, [width] across and [height] tall, a sheep's wool [colour]ed, and
+ * [properties] of its entity's, by their place among them, like its
+ * climate variant.
+ */
+data class AddMob(
+    val entityId: Long,
+    val type: String,
+    val position: Vec3,
+    val velocity: Vec3,
+    val yaw: Float,
+    val health: Float,
+    val maxHealth: Float,
+    val flags: Set<ActorFlag>,
+    val scale: Float,
+    val width: Float,
+    val height: Float,
+    val colour: Int?,
+    val properties: List<Pair<Int, Int>>,
+) : ServerPacket {
+    override val id get() = ADD_ACTOR
+
+    override fun encodeBody(out: ByteBuf) {
+        out.writeVarLong(entityId)
+        out.writeVarULong(entityId)
+        out.writeString(type)
+        out.writeVec3(position)
+        out.writeVec3(velocity)
+        out.writeFloatLE(0f).writeFloatLE(yaw) // Pitch and yaw
+        out.writeFloatLE(yaw) // Head yaw
+        out.writeFloatLE(yaw) // Body yaw
+        // Its health, as BDS sends first of a mob's attributes, each its name, least, now and most.
+        out.writeVarUInt(1)
+        out.writeString(HEALTH_ATTRIBUTE).writeFloatLE(0f).writeFloatLE(health).writeFloatLE(maxHealth)
+        out.writeActorData(mobData(flags, scale, width, height, colour))
+        out.writeVarUInt(properties.size)
+        for ((index, value) in properties) out.writeVarUInt(index).writeVarInt(value)
+        out.writeVarUInt(0) // Float properties
+        out.writeRidesNothing()
+    }
+
+    private companion object {
+        const val HEALTH_ATTRIBUTE = "minecraft:health"
+    }
+}
+
+/** The flags every mob has: it falls, bumps into things, walks, climbs and breathes. */
+val MOB_FLAGS = setOf(ActorFlag.HAS_GRAVITY, ActorFlag.HAS_COLLISION, ActorFlag.CAN_WALK, ActorFlag.CAN_CLIMB, ActorFlag.BREATHING)
+
+/** A mob's air, full, as BDS sends every mob's, so the client never takes it for drowning. */
+private const val MOB_AIR: Short = 300
+
+/** A mob's actor data: its [flags], with every mob's, its air, its size, and a sheep's [colour]. */
+fun mobData(flags: Set<ActorFlag>, scale: Float, width: Float, height: Float, colour: Int?): List<DataItem> = listOfNotNull(
+    flagsItem(MOB_FLAGS + flags),
+    ShortItem(ActorDataId.AIR_SUPPLY, MOB_AIR),
+    ShortItem(ActorDataId.AIR_SUPPLY_MAX, MOB_AIR),
+    FloatItem(ActorDataId.SCALE, scale),
+    FloatItem(ActorDataId.WIDTH, width),
+    FloatItem(ActorDataId.HEIGHT, height),
+    colour?.let { ByteItem(ActorDataId.COLOR, it.toByte()) },
+)
+
 /** That an entity appearing rides nothing: no entity, nor a block, as someone sitting on one would. */
 internal fun ByteBuf.writeRidesNothing() {
     writeVarUInt(0) // Entities it rides or is ridden by
@@ -380,6 +447,12 @@ data class ActorEvent(val entityId: Long, val event: Int, val data: Int) : Serve
 
         /** An arrow quivering as it sticks in a block. The data is for how many ticks. */
         const val ARROW_SHAKE = 39
+
+        /** Hearts rising from a mob, as one fed falls in love, or one's born. */
+        const val LOVE_HEARTS = 21
+
+        /** A baby mob fed, which gives off the happy villager's sparkles. */
+        const val BABY_AGE = 60
 
         /** A Totem of Undying saving an entity: its particles, and for the player it saved, the totem rising before their eyes. */
         const val TALISMAN_ACTIVATE = 65

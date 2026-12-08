@@ -24,7 +24,7 @@ val GAME_RULE_DEFAULTS: Map<String, Any> = linkedMapOf(
  * as the game does, so a world keeps its settings either way.
  */
 val GAME_RULES_IN_USE = setOf(
-    "doDaylightCycle", "doFireTick", "doImmediateRespawn", "doTileDrops", "doWeatherCycle", "drowningDamage", "fallDamage", "fireDamage",
+    "doDaylightCycle", "doFireTick", "doImmediateRespawn", "doMobLoot", "doMobSpawning", "doTileDrops", "doWeatherCycle", "drowningDamage", "fallDamage", "fireDamage",
     "keepInventory", "naturalRegeneration", "pvp", "randomTickSpeed", "showCoordinates", "showDaysPlayed", "showDeathMessages",
 )
 
@@ -86,6 +86,10 @@ class GameRules(saved: Map<String, Any> = emptyMap()) {
 
     /** Whether players can hurt each other. */
     val pvp get() = values["pvp"] == true
+
+    /** Whether mobs drop what they drop when they die, and whether they appear by themselves. */
+    val doMobLoot get() = values["domobloot"] == true
+    val doMobSpawning get() = values["domobspawning"] == true
 
     /** Whether players heal over time by themselves. */
     val naturalRegeneration get() = values["naturalregeneration"] == true

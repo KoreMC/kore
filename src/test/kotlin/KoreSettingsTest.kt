@@ -87,7 +87,11 @@ class KoreSettingsTest {
                     // Throwing and shooting: snowballs, eggs, ender pearls, wind charges, splash and lingering potions, bows, crossbows and
                     // tridents, which fly and hit players, an ender pearl taking its thrower where it lands, and a wind charge or potion bursting.
                     // Off, they're only items.
-                    "projectiles": true
+                    "projectiles": true,
+
+                    // Mobs: cows, pigs, sheep and chickens, which fall, are hurt and die, dropping what they drop, are milked, sheared,
+                    // dyed and fed, grow up, breed, lay eggs and appear on grass near players. Off, there are none, and spawn eggs do nothing.
+                    "mobs": true
                 },
 
                 // The most blocks a command changes at once: a number, true for the game's own limit, or false for none.

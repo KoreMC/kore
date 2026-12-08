@@ -40,7 +40,7 @@ enum class Precipitation { NONE, RAIN, SNOW }
  * for snow lying evenly, and more for it lying unevenly, in drifts and
  * patches, from none up to that.
  */
-data class Climate(val temperature: Float, val wet: Boolean = true, val snowLayers: Int = 1, val snowCover: Int = 0) {
+data class Climate(val temperature: Float, val wet: Boolean = true, val snowLayers: Int = 1, val snowCover: Int = 0, val farmAnimals: Int = TEMPERATE_VARIANT) {
     companion object {
         /** Plains', the climate of a world in a biome Kore doesn't know. */
         val PLAINS = Climate(0.8f)
@@ -57,10 +57,43 @@ data class Climate(val temperature: Float, val wet: Boolean = true, val snowLaye
         fun of(biome: BiomeDefinition?): Climate {
             if (biome == null) return PLAINS
             val (layers, cover) = SNOW[biome.name] ?: (1 to 0)
-            return Climate(biome.temperature, biome.rain, layers, cover)
+            val animals = when (biome.name.removePrefix("minecraft:")) {
+                in WARM_ANIMALS -> WARM_VARIANT
+                in COLD_ANIMALS -> COLD_VARIANT
+                else -> TEMPERATE_VARIANT
+            }
+            return Climate(biome.temperature, biome.rain, layers, cover, animals)
         }
     }
 }
+
+/**
+ * The variants of farm animals, cows, pigs and chickens, and the colours
+ * sheep come in, by their place in [CLIMATE_VARIANTS]: the temperate ones,
+ * and those of the biomes the game tags as spawning warm or cold ones.
+ */
+const val TEMPERATE_VARIANT = 0
+const val WARM_VARIANT = 1
+const val COLD_VARIANT = 2
+
+/** The biomes the game tags `spawns_warm_variant_farm_animals`, as its own biome files have them. */
+private val WARM_ANIMALS = setOf(
+    "bamboo_jungle", "bamboo_jungle_hills", "basalt_deltas", "crimson_forest", "deep_lukewarm_ocean", "deep_ocean", "deep_warm_ocean",
+    "desert", "desert_hills", "desert_mutated", "hell", "jungle", "jungle_edge", "jungle_edge_mutated", "jungle_hills", "jungle_mutated",
+    "lukewarm_ocean", "mangrove_swamp", "mesa", "mesa_bryce", "mesa_plateau", "mesa_plateau_mutated", "mesa_plateau_stone",
+    "mesa_plateau_stone_mutated", "savanna", "savanna_mutated", "savanna_plateau", "savanna_plateau_mutated", "soulsand_valley",
+    "warm_ocean", "warped_forest",
+)
+
+/** The biomes the game tags `spawns_cold_variant_farm_animals`. */
+private val COLD_ANIMALS = setOf(
+    "cold_beach", "cold_ocean", "cold_taiga", "cold_taiga_hills", "cold_taiga_mutated", "dappled_forest", "deep_cold_ocean", "deep_dark",
+    "deep_frozen_ocean", "extreme_hills", "extreme_hills_edge", "extreme_hills_mutated", "extreme_hills_plus_trees",
+    "extreme_hills_plus_trees_mutated", "frozen_ocean", "frozen_peaks", "frozen_river", "grove", "ice_caves", "ice_mountains",
+    "ice_plains", "ice_plains_spikes", "jagged_peaks", "legacy_frozen_ocean", "mega_taiga", "mega_taiga_hills",
+    "redwood_taiga_hills_mutated", "redwood_taiga_mutated", "snowy_slopes", "stony_peaks", "taiga", "taiga_hills", "taiga_mutated",
+    "the_end",
+)
 
 /** The drifts of a world's snow: noise this many blocks wide, from broad to fine, each with its share. */
 private val DRIFTS = listOf(10.0 to 0.55, 4.0 to 0.3, 1.7 to 0.15)

@@ -14,13 +14,14 @@ import org.koremc.auth.TestAuthority
 import org.koremc.auth.XUID
 import org.koremc.auth.ecKeyPair
 import org.koremc.inventory.HOTBAR_SIZE
-import org.koremc.protocol.Animate
-import org.koremc.protocol.BatchCodec
 import org.koremc.protocol.ARMOUR_WINDOW
 import org.koremc.protocol.ActorDataId
 import org.koremc.protocol.ActorEvent
 import org.koremc.protocol.ActorFlag
+import org.koremc.protocol.AddLightning
+import org.koremc.protocol.Animate
 import org.koremc.protocol.Attribute
+import org.koremc.protocol.BatchCodec
 import org.koremc.protocol.BiomeDefinitionList
 import org.koremc.protocol.BlockActorData
 import org.koremc.protocol.BlockDefinitions
@@ -28,49 +29,47 @@ import org.koremc.protocol.BlockEvent
 import org.koremc.protocol.ContainerClose
 import org.koremc.protocol.ContainerOpen
 import org.koremc.protocol.DeathInfo
+import org.koremc.protocol.EnumProperty
 import org.koremc.protocol.FloatItem
 import org.koremc.protocol.GameMode
-import org.koremc.protocol.EnumProperty
 import org.koremc.protocol.GameVersion
-import org.koremc.protocol.LevelEvent
 import org.koremc.protocol.InventorySlot
+import org.koremc.protocol.ItemRegistry
+import org.koremc.protocol.LevelEvent
 import org.koremc.protocol.LevelSoundEvent
 import org.koremc.protocol.MobEffect
 import org.koremc.protocol.OpenSign
-import org.koremc.protocol.PlayerStartItemCooldown
-import org.koremc.world.strike
-import org.koremc.protocol.SetTime
-import org.koremc.protocol.AddLightning
-import org.koremc.protocol.UpdateSoundData
-import org.koremc.protocol.RecordStarted
 import org.koremc.protocol.PlaySound
+import org.koremc.protocol.PlayerStartItemCooldown
+import org.koremc.protocol.RecordStarted
 import org.koremc.protocol.RemoveActor
+import org.koremc.protocol.ResourcePackStack
 import org.koremc.protocol.Respawn
-import org.koremc.protocol.TakeItemActor
-import org.koremc.protocol.UpdateAttributes
-import org.koremc.protocol.UpdateBlock
 import org.koremc.protocol.SetActorData
+import org.koremc.protocol.SetTime
 import org.koremc.protocol.ShowEquipment
 import org.koremc.protocol.SubChunk
 import org.koremc.protocol.SubChunkEntry
 import org.koremc.protocol.SubChunkOffset
 import org.koremc.protocol.SubChunkResult
 import org.koremc.protocol.SyncActorProperty
-import org.koremc.protocol.subChunkPayload
+import org.koremc.protocol.TakeItemActor
 import org.koremc.protocol.Text
-import org.koremc.protocol.flagsItem
-import org.koremc.protocol.ItemRegistry
-import org.koremc.protocol.ResourcePackStack
+import org.koremc.protocol.UpdateAttributes
+import org.koremc.protocol.UpdateBlock
+import org.koremc.protocol.UpdateSoundData
 import org.koremc.protocol.clientDataToken
 import org.koremc.protocol.connectionRequest
 import org.koremc.protocol.encode
+import org.koremc.protocol.flagsItem
 import org.koremc.protocol.loginPacket
+import org.koremc.protocol.readVarUInt
+import org.koremc.protocol.subChunkPayload
 import org.koremc.protocol.tokenAuthentication
 import org.koremc.protocol.writeBlockPos
 import org.koremc.protocol.writeByteArray
 import org.koremc.protocol.writeString
 import org.koremc.protocol.writeVarInt
-import org.koremc.protocol.readVarUInt
 import org.koremc.protocol.writeVarUInt
 import org.koremc.protocol.writeVarULong
 import org.koremc.registry.AIR
@@ -99,26 +98,28 @@ import org.koremc.registry.dyedColour
 import org.koremc.registry.withDamage
 import org.koremc.registry.withEnchantments
 import org.koremc.world.BlockPos
-import org.koremc.world.Effect
-import org.koremc.world.EffectLevel
 import org.koremc.world.ChunkPos
 import org.koremc.world.DamageCause
-import org.koremc.world.centre
 import org.koremc.world.Drops
-import org.koremc.world.tickItems
+import org.koremc.world.Effect
+import org.koremc.world.EffectLevel
 import org.koremc.world.Face
 import org.koremc.world.Features
 import org.koremc.world.FlatWorld
+import org.koremc.world.MobKind
 import org.koremc.world.PLAYER_EYE_HEIGHT
 import org.koremc.world.PLAYER_MAX_AIR
-import org.koremc.world.blockStateNbt
 import org.koremc.world.Vec3
+import org.koremc.world.blockStateNbt
+import org.koremc.world.centre
 import org.koremc.world.chunksAround
 import org.koremc.world.frameData
 import org.koremc.world.frameItem
 import org.koremc.world.plantInPot
 import org.koremc.world.side
 import org.koremc.world.signData
+import org.koremc.world.strike
+import org.koremc.world.tickItems
 import org.slf4j.LoggerFactory
 import java.security.interfaces.ECPublicKey
 import kotlin.test.Test
@@ -166,6 +167,7 @@ private const val CHORUS_ITEM = 597
 private const val CANDLE_ITEM = 662
 private const val SWORD_ITEM = 320
 private const val TOTEM_ITEM = 568
+private const val COW_EGG_ITEM = 450
 
 /** The PlayerAction for breaking a block in creative. */
 private const val CREATIVE_DESTROY_BLOCK = 13
@@ -276,6 +278,7 @@ class SessionTest {
     private val candle = ItemDefinition("minecraft:candle", CANDLE_ITEM, componentBased = false, ItemVersion.NONE)
     private val sword = ItemDefinition("minecraft:iron_sword", SWORD_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1, maxDurability = 250)
     private val totem = ItemDefinition("minecraft:totem_of_undying", TOTEM_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
+    private val cowEgg = ItemDefinition("minecraft:cow_spawn_egg", COW_EGG_ITEM, componentBased = false, ItemVersion.NONE)
 
     private val sent = mutableListOf<ByteArray>()
 
@@ -286,7 +289,7 @@ class SessionTest {
     private val mining = mapOf(stone.name to Mining(1.5, ToolKind.PICKAXE, harvestTier = 0))
     private val game = GameData(
         world, listOf(itemRegistry, biomes), blockDefinitions, creative, mining, Drops(creative.items.map { it.stack.item }, creative, palette),
-        ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem, creative, palette),
+        ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg, creative, palette),
     )
     private val session: Session by lazy {
         // The only player, so the only one to see what they change.
@@ -349,7 +352,7 @@ class SessionTest {
     }
 
     @Test
-    fun `resource packs end with start game, the egg's properties, the item registry and the biomes`() {
+    fun `resource packs end with start game, the egg's and farm animals' properties, the item registry and the biomes`() {
         logIn()
 
         clientSends(clientCacheStatus(supported = true))
@@ -359,15 +362,19 @@ class SessionTest {
 
         clientSends(packResponse(3, "resourcepackstackfinished"))
         val packets = batches.decode(sent.last())
-        val (jigsaws, voxelShapes, startGame, properties, registry) = packets
-        val biomeList = packets[5]
+        val (jigsaws, voxelShapes, startGame, properties) = packets
+        val (registry, biomeList) = packets.subList(7, 9)
         // The client disconnects unless these two come before StartGame.
         assertEquals(0xB9, jigsaws[0].toInt() and 0xFF)
         assertEquals(0xD1, voxelShapes[0].toInt() and 0xFF)
         assertEquals(0x0B, startGame[0].toInt())
         assertEquals(0x0E, startGame[1].toInt()) // Entity ID 7, zigzagged
         assertTrue("minecraft:white_wool_stairs" in startGame.decodeToString()) // The block definitions are in there
-        assertContentEquals(SyncActorProperty("minecraft:egg", listOf(EnumProperty("minecraft:climate_variant", listOf("temperate", "warm", "cold")))).encode(), properties)
+        val climates = EnumProperty("minecraft:climate_variant", listOf("temperate", "warm", "cold"))
+        assertContentEquals(SyncActorProperty("minecraft:egg", listOf(climates)).encode(), properties)
+        // A cow, pig and chicken have their climate variant too, and their voices.
+        assertContentEquals(SyncActorProperty("minecraft:cow", listOf(climates, EnumProperty("minecraft:sound_variant", listOf("default", "moody")))).encode(), packets[4])
+        assertContentEquals(SyncActorProperty("minecraft:chicken", listOf(climates, EnumProperty("minecraft:sound_variant", listOf("default", "picky")))).encode(), packets[6])
         assertContentEquals(itemRegistry.encode(), registry)
         assertContentEquals(biomes.encode(), biomeList)
         assertTrue(session.isLoadingWorld)
@@ -968,6 +975,21 @@ class SessionTest {
 
         val packets = receivedPackets()
         assertTrue(packets.any { it.contentEquals(UpdateSoundData(1).encode()) })
+    }
+
+    @Test
+    fun `a spawn egg used on a block makes its mob on top, once however long it's held, which the client then sees`() {
+        spawn()
+        session.give(ItemStack(cowEgg, 2))
+        sent.clear()
+
+        clientSends(placeBlock(against = BlockPos(1, -64, 0), face = 1, slot = 0, held = COW_EGG_ITEM))
+        clientSends(placeBlock(against = BlockPos(1, -64, 0), face = 1, slot = 0, held = COW_EGG_ITEM, repeated = true))
+        val cow = world.mobs.single()
+        assertEquals(MobKind.COW, cow.kind)
+        assertEquals(Vec3(1.5f, -63f, 0.5f), cow.position)
+        session.syncMobs()
+        assertTrue(receivedPackets().any { it.contentEquals(addMob(cow).encode()) })
     }
 
     @Test

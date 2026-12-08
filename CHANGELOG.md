@@ -4,6 +4,14 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Cows, pigs, sheep and chickens, without minds of their own yet: they stand where they are, but fall, are knocked back, hurt by
+  hits, arrows, tridents, long falls, lava and burning, and die, dropping their loot, cooked if they burned, and experience if a player
+  killed them. They come in their biome's climate, as the game's own do: warm and cold cows, pigs and chickens, and sheep mostly brown
+  where it's warm and black where it's cold. Buckets milk cows, shears shear sheep, dye colours them, and what each eats grows a
+  baby up or sets a grown one in love, two in love near each other having a baby. Chickens lay eggs of their climate, and thrown eggs
+  hatch chicks. They make their sounds now and then, are made with spawn eggs or `/summon`, appear in packs on grass near players,
+  save with the world, and `@e`, `/kill` and `/tp` reach them. `features.mobs` in kore.jsonc switches them off, and the
+  `doMobSpawning` and `doMobLoot` game rules work
 - Armour sounds as it's put on from the hand, of what it's made of, leather, chainmail, iron, gold, diamond, netherite, copper,
   an elytra's own, and anything else generic, a helmet at the eyes, boots at the feet, as Mojang's server plays it, for everyone
   around. Bottles filled from or poured into a cauldron sound, a map made from an empty one does, and so do items given by `/give`

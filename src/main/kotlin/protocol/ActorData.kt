@@ -9,6 +9,8 @@ private const val SET_ACTOR_DATA = 39
 enum class ActorDataId(val id: Int) {
     /** A bitmask of [ActorFlag]s, the first 64 of them. */
     FLAGS(0),
+    /** The colour of a sheep's wool, by its dye's number, as a byte. */
+    COLOR(3),
     /** Which kind of an actor it is, like the block a falling block is, by its network ID. */
     VARIANT(2),
     /** The name above an actor's head. */
@@ -53,6 +55,10 @@ enum class ActorFlag(val bit: Int) {
     ON_FIRE(0),
     SNEAKING(1),
     SPRINTING(3),
+    /** A mob in love, fed, which gives off hearts. */
+    IN_LOVE(7),
+    /** A young mob, drawn small with a big head. */
+    BABY(11),
     /** An arrow shot from a bow drawn all the way, which trails sparks. */
     CRITICAL(13),
     /** Using what it holds, like eating. */
@@ -61,6 +67,9 @@ enum class ActorFlag(val bit: Int) {
     SHOW_NAME(14),
     ALWAYS_SHOW_NAME(15),
     CAN_CLIMB(19),
+    CAN_WALK(22),
+    /** A sheep with its wool sheared off. */
+    SHEARED(31),
     /** Flying with an elytra. */
     GLIDING(32),
     /** Without this, the client counts the player's air down as though they were underwater. */
