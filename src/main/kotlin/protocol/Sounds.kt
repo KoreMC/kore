@@ -60,7 +60,9 @@ data class UpdateSoundData(val handle: Long) : ServerPacket {
 
     override fun encodeBody(out: ByteBuf) {
         out.writeLongLE(handle)
-        // The change, its kind first, as a byte; stopping has nothing more.
+        // The change: which of the kinds it is, then the kind's own fields, which for stopping are only its kind again, as a byte.
+        // Item stack actions are laid out the same way.
+        out.writeVarUInt(STOP)
         out.writeByte(STOP)
     }
 }

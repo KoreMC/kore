@@ -23,8 +23,8 @@ class SoundsTest {
     @Test
     fun `a record starting names its jukebox and the handle, and stopping names the handle alone`() {
         assertContentEquals(bytes(0xE0, 0x02, 0x02, 0x7D, 0x00) + handle, RecordStarted(BlockPos(1, -63, 0), 7).encode())
-        // The handle, then the one change: stopping it, as a byte.
-        assertContentEquals(bytes(0xDC, 0x02) + handle + bytes(0), UpdateSoundData(7).encode())
+        // The handle, then the one change: which kind it is, stopping, then that kind's own fields, only its kind again.
+        assertContentEquals(bytes(0xDC, 0x02) + handle + bytes(0, 0), UpdateSoundData(7).encode())
     }
 
     private fun bytes(vararg values: Int) = ByteArray(values.size) { values[it].toByte() }
