@@ -2,6 +2,8 @@ package org.koremc.entity
 
 import kotlin.math.abs
 import kotlin.math.atan2
+import kotlin.math.cos
+import kotlin.math.sin
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
@@ -181,6 +183,8 @@ fun Mover.moveControl() {
     when {
         traits.movement == "skip" && jump != null -> hopControl(jump)
         traits.movement == "jump" -> slimeControl()
+        // movement.sway is the swim control plus a sway every vanilla fish sets to nothing.
+        traits.movement == "swim" || traits.movement == "sway" -> swimControl()
         else -> basicControl()
     }
 }
@@ -333,6 +337,42 @@ private fun Mover.basicControl() {
     controls.walkSpeed = speed
     val step = if (inWater) WATER_STEP else traits.body.step
     if (dy > step && max(width, 1f) > dx * dx + dz * dz) jumping = true
+}
+
+/**
+ * `minecraft:movement.swim` and `.sway`, as Basalt's swim_control: it
+ * turns to where it's going, and swims along its pitch, the input lifting
+ * it as steeply as the way up or down asks, looking two blocks ahead.
+ */
+private fun Mover.swimControl() {
+    val wanted = controls.wanted ?: run {
+        input.fill(0f)
+        controls.moveSpeed = 0f
+        return
+    }
+    controls.wanted = null
+    val modifier = controls.wantedSpeed
+    val dx = wanted[0] - position[0]
+    val dy = wanted[1] - position[1]
+    val dz = wanted[2] - position[2]
+    val d = sqrt(dx * dx + dy * dy + dz * dz)
+    if (d < 0.0005f) return
+    if (dx * dx + dz * dz >= 0.05f) {
+        yaw = approach(yaw, atan2(dz, dx) * DEGREES - 90f, MAX_TURN)
+        bodyYaw = yaw
+    }
+    val s = speed() * modifier
+    controls.moveSpeed = s
+    val sine = sin(pitch / DEGREES)
+    val lift = max(abs(sine), min(abs(dy * 5f), 1.25f))
+    val sign = if (sine < 0f) 1f else if (sine > 0f) -1f else 0f
+    input[0] = 0f
+    input[1] = sign * lift * s
+    input[2] = cos(pitch / DEGREES) * s
+    // The lift cancels the sinking of liquid gravity, so a swimmer that floats instead gets none.
+    if (inWater && hasGravity() && traits.body.sinks && !noSink) velocity[1] += 0.02f
+    val eye = eye()
+    lookAt(floatArrayOf(dx / d * 2f + position[0], eye[1] + dy / d, dz / d * 2f + position[2]), 10f, 40f)
 }
 
 /** Its breathing point: up its box by a share of its height and forward by one of its width, turned with its body. */

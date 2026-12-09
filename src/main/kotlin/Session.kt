@@ -93,6 +93,7 @@ import org.koremc.protocol.LIGHTNING_BOLT
 import org.koremc.protocol.LecternUpdate
 import org.koremc.protocol.LevelChunk
 import org.koremc.protocol.LevelEvent
+import org.koremc.protocol.SpawnParticleEffect
 import org.koremc.protocol.LevelSoundEvent
 import org.koremc.protocol.LoadingScreen
 import org.koremc.protocol.Login
@@ -6222,7 +6223,9 @@ internal fun mobExtra(mob: Mob): List<DataItem> {
     // An enderman's block shows in its hands, and a slime squishes and splats as it hops and lands.
     val carried = mob.carriedBlock?.let { IntItem(ActorDataId.CARRY_BLOCK, it) }
     val slime = ByteItem(ActorDataId.SLIME_JUMP, mob.slimeJump.toByte()).takeIf { mob.traits.movement == "jump" }
-    return listOfNotNull(horse, target, effects, carried, slime) + container + strength
+    // A tropical fish's second colour, which its pattern's drawn in.
+    val colour2 = mob.traits.colour2?.let { ByteItem(ActorDataId.COLOR_2, it.toByte()) }
+    return listOfNotNull(horse, target, effects, carried, slime, colour2) + container + strength
 }
 
 /** What those around see and hear of [news]: each sound as the mob's kind makes it, from its eyes, and its flinch, fall or hearts. */
@@ -6234,6 +6237,9 @@ private fun gearOf(mob: Mob): List<ServerPacket> = if (mob.kind == MobKind.ENDER
     (mob.shownHand ?: mob.mainhand)?.let { ShowEquipment(mob.id, it, 0) } ?: ShowEquipment(mob.id, null, 0).takeIf { mob.gearChanged },
     ShowArmour(mob.id, mob.worn.toList(), mob.bodyArmour).takeIf { mob.worn.any { it != null } },
 )
+
+/** The actor event for a squid's ink cloud, which the client draws. */
+private const val SQUID_INK_EVENT = 15
 
 internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
     if (news.isEmpty()) return
@@ -6254,6 +6260,7 @@ internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
                         MobDoing.SWING -> ActorEvent.SWING
                         MobDoing.DRINK -> ActorEvent.DRINK_POTION
                         MobDoing.MERGE -> ActorEvent.SILVERFISH_MERGE
+                        MobDoing.SQUID_INK -> SQUID_INK_EVENT
                     }
                     at to ActorEvent(mob.id, event, 0)
                 },
@@ -6261,6 +6268,7 @@ internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
                 (at to UpdateAttributes(mob.id, listOf(Attribute(MOB_HEALTH, 0f, mob.maxHealth, 0f, mob.maxHealth)))).takeIf { told.doing == MobDoing.DIED },
                 // A block a silverfish broke out of goes up in dust.
                 told.broke?.let { (pos, state) -> pos to LevelEvent(LevelEvent.PARTICLES_DESTROY_BLOCK, pos.centre, state.networkId) },
+                told.particle?.let { at to SpawnParticleEffect(it, mob.position) },
             ) + told.teleportedFrom?.let { from ->
                 // An enderman's teleport is heard where it left and where it landed.
                 listOf(from.toBlockPos() to LevelEvent(ENDERMAN_TELEPORT_EVENT, from, 0), at to LevelEvent(ENDERMAN_TELEPORT_EVENT, mob.position, 0))

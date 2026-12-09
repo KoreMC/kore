@@ -102,6 +102,13 @@ Each release, newest first, with the client version it's for. What's done since 
   riding or hurt it, and unrolls once they're gone. Filters ask whether a mob is panicking, and whether the other last hurt it
 - A mob's health shows as it's hurt or heals, as BDS sends it, so an iron golem cracks as it's hurt
 - A snowball or egg that hits a mob flinches it, as if hurt, as well as shoving it, taking nothing, as on BDS
+- Swimmers and fliers find their way, as Basalt's pathfinder has them: the swim and fly searches, the generic navigation's
+  swim through water, which shows the swimming flag, and the swim move control
+- Cod, salmon, pufferfish and tropical fish, which wander, idle and swim about the water, flop about on land, and gather
+  into flocks that steer together. A tropical fish shows its second colour
+- Squid and glow squid, which swim about the water, dive and drift out of it, flee who hurt them and squirt ink
+- Tadpoles, which swim about, panic and follow slime balls; growing into frogs waits for the frog
+- Bats, which flutter about the air by `float_wander`
 - Endermen, witches, zombie villagers and slimes join the monsters that appear in the dark, and in swamps the bogged among the
   skeletons. Mobs' `hurt_on_condition` hurts them, as water does an enderman
 - Picking a mob gives its spawn egg, as picking a block gives the block: from the inventory, or in creative, a new one

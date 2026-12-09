@@ -12,8 +12,8 @@ import kotlin.math.sqrt
  * an A* search weighted 1.5 towards the target expands at most 140 nodes.
  * A search that runs out ends at the node that came closest.
  *
- * Kore has the walkers' search so far; swimmers and fliers come with the
- * mobs that need them.
+ * Walkers, swimmers and fliers each start their search their own way;
+ * swimmers and fliers spread to all 18 neighbours, walkers to the 8 flat.
  */
 
 private const val MAX_ITERATIONS = 140
@@ -39,6 +39,8 @@ private val DIAGONAL_PARTS = arrayOf(
     intArrayOf(1, 2), intArrayOf(1, 4), intArrayOf(1, 3), intArrayOf(1, 5),
     intArrayOf(0, 2), intArrayOf(0, 4), intArrayOf(0, 3), intArrayOf(0, 5),
 )
+/** The faces swimmers and fliers try, up and down first. */
+private val SPREAD_FACES = intArrayOf(1, 0, 2, 3, 4, 5)
 /** The faces walkers try, in order. */
 private val WALK_FACES = intArrayOf(2, 5, 3, 4)
 
@@ -93,6 +95,8 @@ data class PathSettings(
     /** Its follow range: nodes this far from the target aren't opened. */
     val range: Float,
     val preferred: PreferredPath? = null,
+    /** `can_path_from_air`: a swimmer out of the water searches as one in it. */
+    val fromAir: Boolean = false,
 )
 
 private class PathNode(val x: Int, val y: Int, val z: Int, var node: NodeType) {
@@ -186,7 +190,60 @@ class PathFinder(private val terrain: Terrain) {
     /** The blocks to walk through to a point, such as a mob's feet, or null where there's nowhere better to go than where it is. */
     fun find(settings: PathSettings, target: FloatArray): Path? {
         reset(settings)
-        return if (settings.walk && !settings.fly && !(settings.swim && settings.inWater)) findWalking(target) else null
+        return when {
+            settings.fly -> findFlying(target)
+            settings.swim && (settings.inWater || settings.fromAir) -> findSwimming(target)
+            settings.walk -> findWalking(target)
+            else -> null
+        }
+    }
+
+    /** The swimmer's search, as Basalt's find_swimming: from the block at its feet, or out of the water the water below them, to the target's block. */
+    private fun findSwimming(target: FloatArray): Path? {
+        var y = floorOf(s.low[1])
+        val (cx, cy, cz) = Triple(floorOf(s.position[0]), floorOf(s.position[1]), floorOf(s.position[2]))
+        if (liquid(cx, cy, cz) != Fluid.WATER) {
+            var m = liquid(cx, y, cz)
+            while (y > terrain.bottom && m == null && info(cx, y, cz).isAir) {
+                y--
+                m = liquid(cx, y, cz)
+            }
+            if (m != Fluid.WATER) y++
+        }
+        val start = intArrayOf(floorOf(s.low[0]), floorOf(y + 0.5f), floorOf(s.low[2]))
+        val half = s.width * 0.5f
+        val end = intArrayOf(floorOf(target[0] - half), floorOf(target[1] + 0.5f), floorOf(target[2] - half))
+        val st = classify(start[0], start[1], start[2], start[0], start[1], start[2], false)
+        val et = classify(end[0], end[1], end[2], end[0], end[1], end[2], false)
+        val from = nodeAt(start[0], start[1], start[2], st)
+        return search(from, nodeAt(end[0], end[1], end[2], et))
+    }
+
+    /**
+     * The flier's search, as Basalt's find_flying: from the block at its
+     * feet, raised out of the water or lava it paths over, then a block
+     * toward whichever of the blocks over and under it alone is solid, to
+     * the target's block, both as air.
+     */
+    private fun findFlying(target: FloatArray): Path? {
+        val x = floorOf(s.position[0])
+        val z = floorOf(s.position[2])
+        var y = floorOf(s.low[1])
+        if (s.inWater && flags and PathFlags.PATH_OVER_WATER != 0) {
+            while (y < terrain.top && liquid(x, y, z) == Fluid.WATER) y++
+        } else if (s.fromAir && flags and PathFlags.PATH_OVER_LAVA != 0) {
+            while (y < terrain.top && info(x, y, z).fluid == Fluid.LAVA) y++
+        } else {
+            y = floorOf(s.low[1] + 0.5f)
+        }
+        val under = info(x, y - 1, z).solid
+        val over = info(x, y + 1, z).solid
+        if (under && !over) y++ else if (!under && over) y--
+        val start = nearestPathable(x, y, z) ?: return null
+        val half = s.width * 0.5f
+        val end = intArrayOf(floorOf(target[0] - half), floorOf(target[1] + 0.5f), floorOf(target[2] - half))
+        val from = nodeAt(start[0], start[1], start[2], NodeType.AIR)
+        return search(from, nodeAt(end[0], end[1], end[2], NodeType.AIR))
     }
 
     /** What kind of node a block is to a mob there, seen from [from]: for tests and goals that ask. */
@@ -333,6 +390,13 @@ class PathFinder(private val terrain: Terrain) {
         val height = ceil(s.height)
         partial(x, y, z, fx, fy, fz)?.let { return it }
         if (info.isAir) {
+            if (s.fly) {
+                // A flier's air is air only over nothing reaching up into it.
+                val b = pathBox(x, y - 1, z)
+                if (hasVolume(b) && b[4] > y + 0.0001f) return NodeType.BLOCKED
+                if (flags and PathFlags.AVOID_DAMAGE != 0 && propertyNear(x, y, z, height, true) { it.hurts }) return NodeType.BLOCKED
+                return NodeType.AIR
+            }
             if (s.swim && flags and PathFlags.CAN_BREACH != 0 && liquid(x, y, z) == Fluid.WATER) return NodeType.AIR_OVER_WATER
             return NodeType.OPEN
         }
@@ -397,6 +461,7 @@ class PathFinder(private val terrain: Terrain) {
         node == NodeType.BLOCKED -> -1f
         node == NodeType.LAVA && flags and PathFlags.PATH_OVER_LAVA != 0 -> if (flags and PathFlags.WALK_IN_LAVA != 0) 0f else 1f
         node == NodeType.LAVA -> -1f
+        (node == NodeType.OPEN || node == NodeType.WALKABLE) && s.fly && !info(x, y, z).isAir -> 1f
         else -> s.preferred?.costOn(info(x, y - 1, z))
             ?: if (node == NodeType.CLIMBABLE || info(x, y, z).powderSnow) 1f else s.preferred?.defaultCost ?: 0f
     }
@@ -417,6 +482,14 @@ class PathFinder(private val terrain: Terrain) {
     /** The node a mob at one block reaches by moving to the next, stepping up at most [stepUp] or dropping down. */
     private fun getNode(fx: Int, fy: Int, fz: Int, x: Int, y: Int, z: Int, stepUp: Float): Int? {
         val node = isFree(fx, fy, fz, x, y, z, sizeX, sizeY, canJump = false)
+        if (s.fly) {
+            if (node != NodeType.OPEN && node != NodeType.WALKABLE && node != NodeType.AIR) return null
+            if (flags and PathFlags.AVOID_DAMAGE != 0 && propertyNear(x, y, z, ceil(s.height), true) { it.hurts }) return null
+            // BDS adds the node's cost here and again as it finishes it.
+            val i = nodeAt(x, y, z, node)
+            nodes[i].cost += malus(node, x, y, z)
+            return finish(i, fx, fy, fz)
+        }
         if (node == NodeType.BREAKABLE || node == NodeType.WALKABLE) return finish(nodeAt(x, y, z, node), fx, fy, fz)
         val i = if (node >= NodeType.OPEN) nodeAt(x, y, z, node) else {
             if (stepUp <= 0f) return null
@@ -522,6 +595,58 @@ class PathFinder(private val terrain: Terrain) {
         return buffer.size < BUFFER
     }
 
+    /** A node's neighbours: a swimmer's in water or lava, a flier's, then a walker's, while the buffer has room. */
+    private fun neighbours(current: Int, mask: Int) {
+        val c = nodes[current]
+        if (s.swim && (info(c.x, c.y, c.z).fluid == Fluid.LAVA || liquid(c.x, c.y, c.z) == Fluid.WATER) && !spread(current, mask, fly = false)) return
+        if (s.fly && buffer.size < BUFFER && !spread(current, mask, fly = true)) return
+        if (s.walk && buffer.size < BUFFER) walkNeighbours(current, mask)
+    }
+
+    /**
+     * A swimmer's or a flier's neighbours, as Basalt's spread: the faces, up
+     * and down first, then the diagonals whose two faces gave nodes no higher
+     * than it. False once the buffer is full.
+     */
+    private fun spread(current: Int, mask: Int, fly: Boolean): Boolean {
+        val c = nodes[current]
+        val parent = c.parent
+        val got = IntArray(6) { -1 }
+        for (face in SPREAD_FACES) {
+            if (mask and (1 shl face) == 0) continue
+            val o = OFFSETS[face]
+            val next = spreadNode(c.x, c.y, c.z, c.x + o[0], c.y + o[1], c.z + o[2], fly) ?: continue
+            if (next == parent) continue
+            got[face] = next
+            if (nodes[next].cost >= 0f && !candidate(next)) return false
+        }
+        for (diagonal in 6 until OFFSETS.size) {
+            if (mask and (1 shl diagonal) == 0) continue
+            val (a, b) = DIAGONAL_PARTS[diagonal].let { it[0] to it[1] }
+            fun lowEnough(side: Int) = side >= 0 && nodes[side].let { it.y <= c.y && (it.y != c.y || it.cost >= 0f) }
+            if (!lowEnough(got[a]) || !lowEnough(got[b])) continue
+            val o = OFFSETS[diagonal]
+            val next = spreadNode(c.x, c.y, c.z, c.x + o[0], c.y + o[1], c.z + o[2], fly) ?: continue
+            if (nodes[next].cost >= 0f && !candidate(next)) return false
+        }
+        return true
+    }
+
+    private fun spreadNode(fx: Int, fy: Int, fz: Int, x: Int, y: Int, z: Int, fly: Boolean): Int? =
+        if (fly) getNode(fx, fy, fz, x, y, z, 0f) else waterNode(fx, fy, fz, x, y, z)
+
+    /** The node a swimmer reaches, water over the whole of its box there, as the game's _getWaterNode; no cost is added. */
+    private fun waterNode(fx: Int, fy: Int, fz: Int, x: Int, y: Int, z: Int): Int? {
+        val breach = flags and PathFlags.CAN_BREACH != 0
+        if (breach && info(x, y, z).isAir && liquid(x, y - 1, z) == Fluid.WATER) return nodeAt(x, y, z, NodeType.AIR_OVER_WATER)
+        for (bx in x until x + sizeX) for (bz in z until z + sizeX) for (by in y until y + sizeY) {
+            if (partial(bx, by, bz, fx + bx - x, fy + by - y, fz + bz - z) != null) return null
+            if (breach && by > y && info(bx, by, bz).isAir) continue
+            if (liquid(bx, by, bz) != Fluid.WATER) return null
+        }
+        return nodeAt(x, y, z, if (info(x, y - 1, z).solid) NodeType.WALKABLE else NodeType.WATER)
+    }
+
     private fun walkNeighbours(current: Int, mask: Int) {
         val c = nodes[current]
         val parent = c.parent
@@ -598,9 +723,10 @@ class PathFinder(private val terrain: Terrain) {
             if (nodes[closest].h > c.h) closest = current
             c.closed = true
             var mask = 0
-            for (i in 2 until 10) if (mayOpen(current, OFFSETS[i])) mask = mask or (1 shl i)
+            val walkerOnly = s.walk && !s.swim && !s.fly
+            for (i in (if (walkerOnly) 2 until 10 else OFFSETS.indices)) if (mayOpen(current, OFFSETS[i])) mask = mask or (1 shl i)
             buffer.clear()
-            walkNeighbours(current, mask)
+            neighbours(current, mask)
             relax(current)
             if (heap.isEmpty() || iteration >= MAX_ITERATIONS - 1) break
             iteration++

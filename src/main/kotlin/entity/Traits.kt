@@ -370,6 +370,8 @@ data class Traits(
     val rideable: Rideable? = null,
     /** `minecraft:apply_knockback_rules`' first preset: its melee push along the ground and up, as an iron golem throws. */
     val knockback: Pair<Float, Float>? = null,
+    /** `minecraft:flocking`. */
+    val flocking: Flocking? = null,
     /** `minecraft:entity_sensor`: its subsensors, each firing its event when the count of those round it its filters pass is within bounds. */
     val entitySensor: EntitySensor? = null,
     /** `minecraft:trail`, unshaped: the block it leaves, the filter where, and the offset turned to its facing. */
@@ -401,6 +403,8 @@ data class Traits(
     val ambient: AmbientSound? = null,
     /** `minecraft:color`, `minecraft:variant` and `minecraft:mark_variant`, as the group bringing them sets them. */
     val colour: Int? = null,
+    /** `minecraft:color2`, a tropical fish's second colour. */
+    val colour2: Int? = null,
     val variant: Int? = null,
     val markVariant: Int? = null,
     /** `minecraft:is_dyeable`'s text, when a dye colours it. */
@@ -526,6 +530,7 @@ data class Traits(
                 addRiders = get("minecraft:addrider")?.obj?.let(::addRiders).orEmpty(),
                 trail = get("minecraft:trail")?.obj?.let(::trail),
                 entitySensor = get("minecraft:entity_sensor")?.obj?.let(::entitySensor),
+                flocking = get("minecraft:flocking")?.obj?.let(Flocking::parse),
                 knockback = get("minecraft:apply_knockback_rules")?.obj?.get("presets").objects().firstOrNull()?.let {
                     it["horizontal_power"].float(0f) to it["vertical_power"].float(0f)
                 },
@@ -548,6 +553,7 @@ data class Traits(
                 timer = get("minecraft:timer")?.obj?.let(::timer),
                 ambient = get("minecraft:ambient_sound_interval")?.obj?.let(::ambient),
                 colour = get("minecraft:color")?.unwrapped()?.int(0)?.coerceIn(0, 15),
+                colour2 = get("minecraft:color2")?.unwrapped()?.int(0)?.coerceIn(0, 15),
                 variant = get("minecraft:variant")?.unwrapped()?.int(0),
                 markVariant = get("minecraft:mark_variant")?.unwrapped()?.int(0),
                 dyeable = get("minecraft:is_dyeable")?.obj?.get("interact_text").text ?: if (has("minecraft:is_dyeable")) "" else null,

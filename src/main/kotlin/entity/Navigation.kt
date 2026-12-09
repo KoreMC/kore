@@ -1,6 +1,7 @@
 package org.koremc.entity
 
 import kotlin.math.max
+import kotlin.math.sqrt
 
 /*
  * A mob's navigation, as Basalt ports the game's walking and climbing
@@ -44,6 +45,9 @@ class Navigation(pathing: Pathing) {
     /** Where a swimmer with no path through the water heads straight for, while it's in the water. */
     internal var swimTo: FloatArray? = null
     internal val climbTarget = IntArray(3)
+    /** The generic navigation swimming a path through water, which raises the swimming flag. */
+    var swimming = false
+        internal set
 
     /** Takes up a navigation component, as adding one does; the path in hand is kept. */
     fun takeUp(pathing: Pathing) {
@@ -86,6 +90,7 @@ fun Mover.pathSettings(): PathSettings {
         flags = nav.flags,
         range = traits.followRange,
         preferred = traits.preferredPath,
+        fromAir = traits.pathing.fromAir,
     )
 }
 
@@ -156,12 +161,14 @@ fun Mover.stopNav() {
     nav.index = 0
     nav.climbing = false
     nav.swimTo = null
+    if (nav.kind == NavKind.GENERIC) nav.swimming = false
     wallClimbing = false
     clearWanted()
 }
 
 /** Where the walking navigation measures the mob from: its feet, or the surface above a mob floating in water. */
 private fun Mover.navPosition(terrain: Terrain): FloatArray {
+    if (nav.kind == NavKind.GENERIC && inWater) return position.copyOf()
     var y = floorOf(position[1])
     if (inWater && nav.flags and PathFlags.PATH_OVER_WATER != 0) {
         val (x, z) = floorOf(position[0]) to floorOf(position[2])
@@ -199,7 +206,66 @@ fun Mover.navTick(terrain: Terrain) {
     if (nav.done) return
     if (canUpdatePath()) updatePath(terrain)
     if (nav.done) return
-    setWanted(wanted(terrain), nav.speed)
+    setWanted(if (nav.kind == NavKind.GENERIC && inWater) waterWanted(terrain) else wanted(terrain), nav.speed)
+}
+
+/**
+ * The generic navigation's tick in water, as Basalt's water_wanted: it
+ * swims straight at a water node's centre, passing it once in the node's
+ * block off the ground, swimming there; air over water is passed at once;
+ * any other node is walked onto, at what it would stand on there.
+ */
+private fun Mover.waterWanted(terrain: Terrain): FloatArray {
+    val next = nodeCentre(nav.index)
+    val want = next.copyOf()
+    when (nav.path[nav.index].node) {
+        NodeType.AIR_OVER_WATER -> nav.index++
+        NodeType.WATER -> {
+            if (!onGround && (0..2).all { floorOf(position[it]) == floorOf(next[it]) }) nav.index++
+            nav.swimming = true
+        }
+        else -> {
+            nav.swimming = false
+            val corner = floatArrayOf(floorOf(next[0]).toFloat(), floorOf(next[1]).toFloat(), floorOf(next[2]).toFloat())
+            if (!footprintAir(terrain, corner)) corner[1] -= 1f
+            want[1] = surface(terrain, corner)
+        }
+    }
+    val (x, y, z) = Triple(floorOf(next[0]), floorOf(want[1]), floorOf(next[2]))
+    blockBox(terrain, x, y, z)?.let { b -> if (b[4] - b[1] < ALMOST_ONE && kotlin.math.abs(b[4] - y) <= ALMOST_ONE) want[1] += b[4] - kotlin.math.floor(b[4]) }
+    return want
+}
+
+/** A block of water, as the swimmer's straight line wants every block it crosses. */
+private fun inWater(terrain: Terrain, x: Int, y: Int, z: Int) = terrain.block(x, y, z)?.fluid == Fluid.WATER
+
+/** The blocks a line crosses, as Basalt's ray: whether [ok] holds for each after the first, up to the one [b] is in. A line shorter than 0.001 fails. */
+internal fun ray(a: FloatArray, b: FloatArray, ok: (Int, Int, Int) -> Boolean): Boolean {
+    val d = floatArrayOf(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    val l2 = d[2] * d[2] + (d[0] * d[0] + d[1] * d[1])
+    if (l2 < 1.0e-6f) return false
+    val inv = 1f / sqrt(l2)
+    val cell = intArrayOf(floorOf(a[0]), floorOf(a[1]), floorOf(a[2]))
+    val last = intArrayOf(floorOf(b[0]), floorOf(b[1]), floorOf(b[2]))
+    val step = IntArray(3)
+    val tMax = FloatArray(3)
+    val tDelta = FloatArray(3)
+    for (axis in 0..2) {
+        val dir = d[axis] * inv
+        var bound = cell[axis] - a[axis]
+        step[axis] = if (dir >= 0f) 1 else -1
+        if (!(dir < 0f)) bound += 1f
+        tMax[axis] = bound / dir
+        tDelta[axis] = 1f / kotlin.math.abs(dir)
+    }
+    while (true) {
+        if ((0..2).all { step[it] * (last[it] - cell[it]) <= 0 }) return true
+        // BDS steps x on a strict win over z, then y on a strict win over x.
+        val axis = if (!(tMax[2] <= tMax[0] || tMax[1] < tMax[0])) 0 else if (!(tMax[0] <= tMax[1] || tMax[2] < tMax[1])) 1 else 2
+        cell[axis] += step[axis]
+        tMax[axis] += tDelta[axis]
+        if (!ok(cell[0], cell[1], cell[2])) return false
+    }
 }
 
 /** A climber with no path heads straight for its target, until it's there. */
@@ -221,14 +287,32 @@ private fun Mover.updatePath(terrain: Terrain) {
     val at = navPosition(terrain)
     val count = nav.path.size
     val start = nav.index
-    val feet = floorOf(at[1])
-    val end = (start until count).firstOrNull { nav.path[it].y != feet } ?: count
-    val reach = max(width * 0.5f, 0.6f)
+    // The generic navigation in water runs on through nodes of the current one's kind while that's water, and reaches them within 0.6, 0.8 amphibious.
+    val water = nav.kind == NavKind.GENERIC && inWater
+    val current = nav.path[minOf(start, count - 1)].node
+    val swimming = water && (current == NodeType.WATER || current == NodeType.AIR_OVER_WATER)
+    val end = if (swimming) {
+        (start until count - 1).firstOrNull { nav.path[it + 1].node != current } ?: count
+    } else {
+        val feet = floorOf(at[1])
+        (start until count).firstOrNull { nav.path[it].y != feet } ?: count
+    }
+    val reach = if (!water) max(width * 0.5f, 0.6f) else if (nav.flags and PathFlags.AMPHIBIOUS != 0) 0.8f else 0.6f
     for (i in start until end) {
         val c = nodeCentre(i)
         val threshold = nav.lastReach2?.takeIf { i == count - 1 } ?: (reach * reach)
         val d2 = (c[2] - at[2]) * (c[2] - at[2]) + ((c[0] - at[0]) * (c[0] - at[0]) + (c[1] - at[1]) * (c[1] - at[1]))
         if (threshold > d2) nav.index = i + 1
+    }
+    // It swims straight to the furthest node a line of water leads to.
+    if (water && current == NodeType.WATER && traits.pathing.canSwim && inWater(terrain, floorOf(at[0]), floorOf(at[1]), floorOf(at[2]))) {
+        for (j in end - 1 downTo nav.index) {
+            val to = nodeCentre(j)
+            if (inWater(terrain, floorOf(to[0]), floorOf(to[1]), floorOf(to[2])) && ray(at, to) { x, y, z -> inWater(terrain, x, y, z) }) {
+                nav.index = j
+                break
+            }
+        }
     }
     if (nav.ticks - nav.lastCheck > STUCK_INTERVAL) {
         val moved2 = (0..2).fold(0f) { sum, axis -> sum + (nav.lastPosition[axis] - at[axis]) * (nav.lastPosition[axis] - at[axis]) }

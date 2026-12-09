@@ -81,6 +81,8 @@ data class Kin(
     /** Its target, which the mount it rides walks after. */
     val target: Long? = null,
     val health: Float = 1f,
+    /** Its flock, as one looking for a flock to join sees it. */
+    val flock: FlockPeer? = null,
 ) {
     fun seen() = Seen(id, feet, width, height, height * 0.85f, mob = true, families = families, health = if (alive) health else 0f)
 }
@@ -100,6 +102,10 @@ sealed interface GoalAct {
     data class Shoot(val at: FloatArray, val target: Long) : GoalAct
     /** A sound event, by name, at the mob. */
     data class Sound(val name: String) : GoalAct
+    /** A particle effect, by name, at the mob. */
+    data class Particle(val name: String) : GoalAct
+    /** The follow-flock goal joins a flock near it. */
+    data object JoinFlock : GoalAct
     /** An event of the mob's file, by name, as sitting down runs `minecraft:start_sitting`. */
     data class Event(val name: String) : GoalAct
     /** `behavior.take_block` picks up the block at a spot, as an enderman does. */
@@ -166,6 +172,16 @@ interface GoalMob {
 
     /** What it holds in its main hand, `minecraft:air` for nothing. */
     val heldItem: String get() = AIR
+    /** Levitation is on it, which no swim goal runs under. */
+    val levitating: Boolean get() = false
+    /** Resting, the actor flag a bat or a cat rests by, which `float_wander` waits out. */
+    val resting: Boolean get() = false
+    /** A squid's swim, which its goals set and its step follows. */
+    val squidSwim: SquidSwim? get() = null
+    /** Its flock, with `minecraft:flocking`. */
+    val flock: Flock? get() = null
+    /** Its variant, mark variant and colours, which `match_variants` compares. */
+    val looks: List<Int> get() = emptyList()
 
     /** Whether it sits, as a camel does, and its sitting down or getting up. */
     val sitting: Boolean get() = false
@@ -464,6 +480,8 @@ fun GoalMob.aiTick(cx: GoalContext): Float? {
     rideSteer()
     m.lookControl()
     val landed = m.physics(cx.terrain)
+    // A squid steers its own swim after it moves.
+    squidSwim?.let { m.squidStep(it, levitating) }
     m.bodyControl()
     return landed
 }

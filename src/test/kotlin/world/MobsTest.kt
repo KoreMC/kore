@@ -889,6 +889,99 @@ class MobsTest {
         assertTrue(farCalm in 490..510, "the other calmed at 25 seconds: $farCalm")
     }
 
+    /** A pool 24 across and 8 deep, walled with stone, its floor on the ground. */
+    private fun pool() {
+        val water = world.blocks.defaultOf("minecraft:water")!!
+        val stone = world.blocks.defaultOf("minecraft:stone")!!
+        val g = ground.toInt()
+        for (x in -1..24) for (z in -1..24) for (y in 0..9) {
+            val wall = x == -1 || x == 24 || z == -1 || z == 24
+            world[BlockPos(x, g + y, z)] = if (wall) stone else if (y < 8) water else world.blocks.defaultOf("minecraft:air")!!
+        }
+    }
+
+    @Test
+    fun `fish swim about a pool and stay in it`() {
+        pool()
+        for (kind in listOf(MobKind.COD, MobKind.SALMON, MobKind.TROPICAL_FISH, MobKind.PUFFERFISH)) {
+            val fish = world.spawnMob(kind, Vec3(12.5f, ground + 4f, 12.5f), random = Random(1))
+            val seen = HashSet<Triple<Int, Int, Int>>()
+            for (t in 0 until 600) {
+                world.tickMobs(items, Random(t))
+                val p = fish.position
+                seen += Triple(p.x.toInt() / 2, p.y.toInt() / 2, p.z.toInt() / 2)
+                assertTrue(p.y < ground + 8f && p.y >= ground && p.x in 0f..24f && p.z in 0f..24f, "$kind stays in the pool: $p at $t")
+            }
+            assertTrue(seen.size > 3, "$kind swims about: ${seen.size}")
+            world.removeMob(fish.id)
+        }
+    }
+
+    @Test
+    fun `cod gather into flocks`() {
+        pool()
+        val cods = (0 until 6).map { world.spawnMob(MobKind.COD, Vec3(10.5f + it % 3, ground + 4f, 10.5f + it / 3), random = Random(it)) }
+        for (t in 0 until 200) world.tickMobs(items, Random(t))
+        val leaders = cods.filter { it.flock?.leader == true }
+        val joinable = cods.count { it.flock?.joinable == true }
+        assertTrue(leaders.isNotEmpty() || joinable < 2, "a flock formed: ${cods.map { it.flock?.let { f -> "${f.leader}/${f.inFlock}/${f.members.size}/${f.joinable}" } }}")
+        assertTrue(leaders.all { it.flock!!.members.size >= 2 }, "each leader leads a flock")
+    }
+
+    @Test
+    fun `a squid swims about a pool, and squirts ink when hit`() {
+        pool()
+        val squid = world.spawnMob(MobKind.SQUID, Vec3(12.5f, ground + 4f, 12.5f), random = Random(1))
+        val seen = HashSet<Triple<Int, Int, Int>>()
+        for (t in 0 until 600) {
+            world.tickMobs(items, Random(t))
+            val p = squid.position
+            seen += Triple(p.x.toInt(), p.y.toInt(), p.z.toInt())
+            assertTrue(p.y < ground + 8f && p.x in 0f..24f && p.z in 0f..24f, "it stays in the pool: $p at $t")
+        }
+        assertTrue(seen.size > 3, "it swims about: ${seen.size}")
+        val news = mutableListOf<MobNews>()
+        squid.hurt(1f, news, byPlayer = true, attacker = 1001)
+        assertTrue(news.any { it.doing == MobDoing.SQUID_INK && it.sound == "squid.ink_squirt" }, "it squirts ink")
+    }
+
+    @Test
+    fun `a bat flutters about in the air`() {
+        val bat = world.spawnMob(MobKind.BAT, Vec3(8.5f, ground + 6f, 8.5f), random = Random(1))
+        val seen = HashSet<Triple<Int, Int, Int>>()
+        var airborne = 0
+        for (t in 0 until 400) {
+            world.tickMobs(items, Random(t))
+            val p = bat.position
+            seen += Triple(p.x.toInt(), p.y.toInt(), p.z.toInt())
+            if (p.y > ground + 0.5f) airborne++
+        }
+        assertTrue(seen.size > 5, "it flies about: ${seen.size}")
+        assertTrue(airborne > 200, "it stays up: $airborne of 400")
+    }
+
+    @Test
+    fun `a tadpole swims about a pool`() {
+        pool()
+        val tadpole = world.spawnMob(MobKind.TADPOLE, Vec3(12.5f, ground + 4f, 12.5f), random = Random(1))
+        val seen = HashSet<Triple<Int, Int, Int>>()
+        for (t in 0 until 600) {
+            world.tickMobs(items, Random(t))
+            val p = tadpole.position
+            seen += Triple(p.x.toInt() / 2, p.y.toInt() / 2, p.z.toInt() / 2)
+            assertTrue(p.y < ground + 8f, "it stays in the water: $p at $t")
+        }
+        assertTrue(seen.size > 2, "it swims about: ${seen.size}")
+    }
+
+    @Test
+    fun `a fish on land flops`() {
+        val cod = world.spawnMob(MobKind.COD, Vec3(8.5f, ground, 8.5f), random = Random(1))
+        var flops = 0
+        for (t in 0 until 40) flops += world.tickMobs(items, Random(t)).count { it.mob === cod && it.sound == "flop" }
+        assertTrue(flops > 3, "it flopped $flops times")
+    }
+
     @Test
     fun `an armadillo rolls up when a player sprints near, and unrolls once they're gone, showing its state`() {
         val armadillo = world.spawnMob(MobKind.ARMADILLO, Vec3(8.5f, ground, 8.5f), random = Random(1))

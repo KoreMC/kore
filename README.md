@@ -19,7 +19,7 @@
 ---
 
 > [!WARNING]
-> Kore is in early development. Players can join a flat world, build, mine, craft, wire up redstone and pistons, and play together, and the world is saved. Mobs are on their way: farm animals, mounts and the overworld's monsters (zombies and their kin, skeletons and their kin, spiders, creepers, witches, slimes, endermen and more), snow and iron golems, polar bears and more run from the game's own entity files. Animals and monsters spawn on their own, and leads and llama caravans work.
+> Kore is in early development. Players can join a flat world, build, mine, craft, wire up redstone and pistons, and play together, and the world is saved. Mobs are on their way: farm animals, mounts and the overworld's monsters (zombies and their kin, skeletons and their kin, spiders, creepers, witches, slimes, endermen and more), snow and iron golems, polar bears, fish, squid, tadpoles, bats and more run from the game's own entity files. Animals and monsters spawn on their own, and leads and llama caravans work.
 > Follow the [milestones](#-milestones) to see where things stand.
 
 ## 🧭 Philosophy
@@ -128,7 +128,7 @@ Packages leave out the common root, so `org.koremc.network` lives in `src/main/k
 - [x] Health, damage and respawning
 - [x] Hunger and eating
 - [x] Players fighting each other
-- [ ] Mobs: farm animals, mounts, leads, golems, and the overworld's first monsters so far
+- [ ] Mobs: farm animals, mounts, leads, golems, fish, squid, bats, and the overworld's first monsters so far
 - [ ] The rest of the game's commands
 
 ## 🤝 Contributing

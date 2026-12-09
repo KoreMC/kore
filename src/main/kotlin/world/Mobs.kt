@@ -38,6 +38,7 @@ import org.koremc.entity.Seen
 import org.koremc.entity.Trigger
 import org.koremc.entity.aiTick
 import org.koremc.entity.stopNav
+import org.koremc.entity.fishStep
 import org.koremc.registry.ItemStack
 import org.koremc.registry.ItemStacks
 import kotlin.math.ceil
@@ -85,6 +86,11 @@ private const val ANGRY_FLAG = 25
 private const val TEMPTED_FLAG = 6
 /** A polar bear reared up to stomp. */
 private const val STANDING_FLAG = 39
+private const val SWIMMING_FLAG = 57
+/** The share of its rise or fall a bat keeps a tick. */
+private const val BAT_LIFT_KEEP = 0.6f
+/** Levitation's effect ID, which keeps a fish from swimming. */
+private const val LEVITATION_ID = 24
 private const val WALL_CLIMBING_FLAG = 18
 private const val CAN_CLIMB_FLAG = 19
 private const val CAN_SWIM_FLAG = 20
@@ -446,6 +452,14 @@ enum class MobKind(
     ZOMBIE_HORSE("minecraft:zombie_horse", "Zombie Horse", 25f, 1.4f, 1.6f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     SKELETON_HORSE("minecraft:skeleton_horse", "Skeleton Horse", 15f, 1.4f, 1.6f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     TRADER_LLAMA("minecraft:trader_llama", "Trader Llama", 30f, 0.9f, 1.87f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    COD("minecraft:cod", "Cod", 3f, 0.6f, 0.3f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    SALMON("minecraft:salmon", "Salmon", 3f, 0.5f, 0.5f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    PUFFERFISH("minecraft:pufferfish", "Pufferfish", 3f, 0.8f, 0.8f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    TROPICAL_FISH("minecraft:tropicalfish", "Tropical Fish", 3f, 0.4f, 0.4f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList(), egg = "minecraft:tropical_fish_spawn_egg"),
+    SQUID("minecraft:squid", "Squid", 10f, 0.8f, 0.8f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    GLOW_SQUID("minecraft:glow_squid", "Glow Squid", 10f, 0.8f, 0.8f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    TADPOLE("minecraft:tadpole", "Tadpole", 6f, 0.8f, 0.6f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    BAT("minecraft:bat", "Bat", 6f, 0.5f, 0.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ;
 
     /** Whether Kore had it before mobs ran their files, so it starts as Kore's always did, grown or a baby, never by chance. */
@@ -453,6 +467,9 @@ enum class MobKind(
 
     /** The spawn egg that makes one. */
     val spawnEgg = egg ?: "${entity}_spawn_egg"
+
+    /** A fish, which flops about out of the water. */
+    val fish get() = this == COD || this == SALMON || this == PUFFERFISH || this == TROPICAL_FISH
 
     companion object {
         /** The kind the game's [entity] is, or null for one Kore doesn't have. */
@@ -464,7 +481,7 @@ enum class MobKind(
 }
 
 /** What happened to a mob that those around it see: hurt, dying, hearts, as one in love or born has, or a sheep bowing its head to eat grass. */
-enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS, TAME_FAILED, TAMED, SWING, DRINK, MERGE }
+enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS, TAME_FAILED, TAMED, SWING, DRINK, MERGE, SQUID_INK }
 
 /**
  * Something a mob did this tick, for those around: a [sound], by the name
@@ -480,6 +497,8 @@ class MobNews(
     val bolt: Vec3? = null,
     /** A block it broke, and what was there, for the dust of its breaking. */
     val broke: Pair<BlockPos, org.koremc.registry.BlockState>? = null,
+    /** A particle effect at it, by name, as a fleeing squid's. */
+    val particle: String? = null,
 )
 
 /** An explosion a mob set off, as a creeper's: where, how strong, whether it sets fires, and whether it breaks blocks. */
@@ -1488,6 +1507,7 @@ class Mob(
     internal fun kin() = Kin(
         id, identifier, mover.position.copyOf(), mover.width, mover.height, baby, inLove > 0, !dead, traits.families,
         alive = !dead, rideable = traits.rideable.takeIf { seats != null }, riders = seated.size, inWater = mover.inWater, target = brain.target, health = health,
+        flock = flock?.peer(looks),
     )
 
     override fun passesWith(filter: Filter, seen: Seen): Boolean {
@@ -1510,6 +1530,13 @@ class Mob(
     }
 
     override val lastHurtBy get() = brain.hurtBy?.first
+    override val levitating get() = effects.all.containsKey(LEVITATION_ID)
+
+    override val squidSwim = if (kind == MobKind.SQUID || kind == MobKind.GLOW_SQUID) org.koremc.entity.SquidSwim() else null
+
+    /** Its flock, with `minecraft:flocking`, made as the world first flocks it. */
+    override var flock: org.koremc.entity.Flock? = null
+    override val looks get() = listOf(variant, markVariant, colour, traits.colour2 ?: 0)
     override val panicking get() = brain.panicking
 
     /** When each `entity_sensor` subsensor may sense next, by world tick. */
@@ -1627,6 +1654,10 @@ class Mob(
         burnInDaylight(world, minds.random)
         burn(world, news)
         if (dead) return acts
+        // A bat that isn't resting keeps 0.6 of its rise or fall a tick, as Bat::normalTick.
+        if (kind == MobKind.BAT && !resting) mover.velocity[1] *= BAT_LIFT_KEEP
+        // A fish out of the water flops about on the ground, as Basalt's fish_step.
+        if (kind.fish && !riding && mover.fishStep(world.mobTerrain, minds.random)) news += MobNews(this, sound = "flop")
         if (inLove > 0 && --inLove == 0) reshaped = true
         if (breedCooldown > 0) breedCooldown--
         if (baby && --growingFor <= 0) growUp()
@@ -1728,6 +1759,7 @@ class Mob(
         if (mover.wallClimbing) add(WALL_CLIMBING_FLAG)
         if (brain.tempted) add(TEMPTED_FLAG)
         if (brain.standing) add(STANDING_FLAG)
+        if (mover.nav.swimming) add(SWIMMING_FLAG)
         if (traits.transformation != null) add(TRANSFORMING_FLAG)
     }
 
@@ -1847,6 +1879,10 @@ class Mob(
         brain.hurtCause = cause
         if (attacker != null) brain.hurtBy = attacker to now
         health = maxOf(0f, health - taken)
+        // Hurt by an entity, a squid squirts its ink, as BDS's.
+        if (attacker != null && squidSwim != null) {
+            news += MobNews(this, sound = if (kind == MobKind.GLOW_SQUID) "glow_squid.ink_squirt" else "squid.ink_squirt", doing = MobDoing.SQUID_INK)
+        }
         if (health <= 0f) {
             dying = 0
             news += MobNews(this, sound = DEATH, doing = MobDoing.DIED)
@@ -2138,6 +2174,7 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, playe
     val news = mutableListOf<MobNews>()
     tickLeads(players, Minds(mobTerrain, mobFinder, GoalWorld(players), random), items, random)
     val darkness = skyDarkening()
+    flockTick(random)
     val minds = Minds(mobTerrain, mobFinder, GoalWorld(players, mobs.map { it.kin() }, ++mobTicks, skyDarkness = darkness, mobGriefing = rules.mobGriefing), random)
     val day = (time % DAY_TICKS) !in NIGHT
     for (mob in mobs.toList()) {
@@ -2242,6 +2279,8 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
             mob.ateGrass()
         }
         is GoalAct.Sound -> news += MobNews(mob, sound = act.name)
+        is GoalAct.Particle -> news += MobNews(mob, particle = act.name)
+        GoalAct.JoinFlock -> joinFlock(mob)
         // It swings, sounds its attack and hits.
         is GoalAct.Hide -> if (rules.mobGriefing) {
             val at = BlockPos(act.x, act.y, act.z)
