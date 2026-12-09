@@ -36,6 +36,11 @@ data class Seen(
     /** Alive and not a spectator, so mobs look at and follow them. */
     val visible: Boolean = true,
     val health: Float = 20f,
+    /** A player's sprinting, sneaking, riding, and in spectator, as an armadillo's sensor asks. */
+    val sprinting: Boolean = false,
+    val sneaking: Boolean = false,
+    val riding: Boolean = false,
+    val spectator: Boolean = false,
     /** Its pitch and yaw, which a tempted mob that scares reads. */
     val pitch: Float = 0f,
     val yaw: Float = 0f,
@@ -45,6 +50,8 @@ data class Seen(
     val creative: Boolean = false,
     /** Who they are, across sessions, by their UUID, which a lead they hold is saved by. */
     val uuid: String = "",
+    /** The effects on them, by name, which a witch picks its potion by. */
+    val effects: Set<String> = emptySet(),
     /** Its families, as `is_family` tests them: a player's is `player`. */
     val families: List<String> = if (mob) emptyList() else listOf("player"),
 ) {
@@ -65,8 +72,17 @@ data class Kin(
     val ready: Boolean = true,
     /** Its families, as `is_family` tests them. */
     val families: List<String> = emptyList(),
+    /** Whether it's alive. */
+    val alive: Boolean = true,
+    /** Its `minecraft:rideable`, and how many ride it, for a mob looking for a mount. */
+    val rideable: Rideable? = null,
+    val riders: Int = 0,
+    val inWater: Boolean = false,
+    /** Its target, which the mount it rides walks after. */
+    val target: Long? = null,
+    val health: Float = 1f,
 ) {
-    fun seen() = Seen(id, feet, width, height, height * 0.85f, mob = true, families = families)
+    fun seen() = Seen(id, feet, width, height, height * 0.85f, mob = true, families = families, health = if (alive) health else 0f)
 }
 
 /** Something a goal has the world do. */
@@ -78,13 +94,28 @@ sealed interface GoalAct {
     /** `behavior.eat_block` eats a block, leaving [replace] in its place. */
     data class Eat(val x: Int, val y: Int, val z: Int, val replace: String) : GoalAct
     /** `behavior.melee_attack` hits [target]. */
-    data class Melee(val target: Long) : GoalAct
+    /** A hit at [target]; a box attack's starts its anger over, as BDS shows: an enderman stays angry while it keeps hitting. */
+    data class Melee(val target: Long, val boxed: Boolean = false) : GoalAct
     /** `behavior.ranged_attack` shoots at the point [at], the middle of its target, [target]. */
     data class Shoot(val at: FloatArray, val target: Long) : GoalAct
     /** A sound event, by name, at the mob. */
     data class Sound(val name: String) : GoalAct
     /** An event of the mob's file, by name, as sitting down runs `minecraft:start_sitting`. */
     data class Event(val name: String) : GoalAct
+    /** `behavior.take_block` picks up the block at a spot, as an enderman does. */
+    data class TakeBlock(val x: Int, val y: Int, val z: Int) : GoalAct
+    /** `behavior.place_block` puts what it carries down at a spot. */
+    data class PlaceBlock(val x: Int, val y: Int, val z: Int) : GoalAct
+    /** `behavior.silverfish_merge_with_stone` hides in the block at a spot, which turns [infested]. */
+    data class Hide(val x: Int, val y: Int, val z: Int, val infested: String) : GoalAct
+    /** `behavior.silverfish_wake_up_friends` calls out the silverfish hiding around a spot. */
+    data class WakeFriends(val x: Int, val y: Int, val z: Int) : GoalAct
+    /** `behavior.skeleton_horse_trap` springs for the player [player]. */
+    data class SpringTrap(val player: Long) : GoalAct
+    /** It's gone, as a trap horse whose time ran out. */
+    data object Vanish : GoalAct
+    /** `behavior.find_mount` gets on the mob [vehicle]. */
+    data class Ride(val vehicle: Long) : GoalAct
     /** `behavior.raid_garden` eats from the crop at a block: it grows back a stage. */
     data class Raid(val x: Int, val y: Int, val z: Int) : GoalAct
 }
@@ -133,6 +164,9 @@ interface GoalMob {
     /** Who rides it, first rider first. */
     val seated: List<Rider> get() = emptyList()
 
+    /** What it holds in its main hand, `minecraft:air` for nothing. */
+    val heldItem: String get() = AIR
+
     /** Whether it sits, as a camel does, and its sitting down or getting up. */
     val sitting: Boolean get() = false
     /** Its box's width and height. */
@@ -141,6 +175,13 @@ interface GoalMob {
     /** Whether its fuse burns, as a creeper's does. */
     val fuseLit: Boolean get() = false
     fun sit(on: Boolean) {}
+
+    /** The potion it's drinking, by its number, as a witch does, or null for none: it holds it up, and drinks it as [finishDrinking] says. */
+    var drinking: Int?
+        get() = null
+        set(_) {}
+    /** It's done drinking: the potion works on it. */
+    fun finishDrinking() {}
 
     /** Whether it aims at its target to shoot, which shows: a skeleton's bow raised. */
     fun aim(on: Boolean) {}
@@ -158,6 +199,8 @@ interface GoalMob {
 
     /** Whether [filter] passes with it as the subject and [seen] as the other. With nothing to test it by, it doesn't. */
     fun passesWith(filter: Filter, seen: Seen): Boolean = false
+    /** Whether [filter] passes with it as the subject and nobody as the other. */
+    fun passesAlone(filter: Filter): Boolean = false
 }
 
 /** What a mob's goals remember of it, and the goals themselves. */
@@ -171,6 +214,8 @@ class Brain {
     var panicking = false
     /** `behavior.tempt` is following a player. */
     var tempted = false
+    /** `behavior.stomp_attack` has it reared up, the Standing flag. */
+    var standing = false
     /** Who it means to attack, by entity ID, as its target goals chose. */
     var target: Long? = null
     internal var goals: List<GoalEntry> = emptyList()

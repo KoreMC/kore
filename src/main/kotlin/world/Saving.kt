@@ -361,6 +361,8 @@ private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, ve
     val worn = arrayOfNulls<org.koremc.registry.ItemStack>(4)
     for ((slot, stack) in data.getList("Armor", NbtType.COMPOUND, emptyList()).mapNotNull(items::fromNbt)) if (slot in worn.indices) worn[slot] = stack
     mob.restoreGear(held, worn.toList())
+    // An enderman carries its block again, shown in its hands, and drops it if it dies.
+    if (mob.kind == MobKind.ENDERMAN && held != null) blocks.defaultOf(held.item.name)?.let { mob.carry(held, it.networkId) }
     if (data.containsKey("Persistent") && !data.getBoolean("Persistent")) mob.despawns = true
     data.getString("LeasherUUID", "").takeIf { it.isNotEmpty() }?.let { mob.leashOwner = it }
     data.getList("LeashFence", NbtType.INT, emptyList()).takeIf { it.size == 3 }?.let { mob.pendingKnot = BlockPos(it[0], it[1], it[2]) }

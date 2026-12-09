@@ -42,16 +42,33 @@ object Goals {
             "hurt_by_target" -> HurtByTargetGoal(v)
             "melee_attack" -> MeleeAttackGoal(v, boxed = false)
             "melee_box_attack" -> MeleeAttackGoal(v, boxed = true)
+            "silverfish_merge_with_stone" -> SilverfishMergeGoal()
+            "find_mount" -> FindMountGoal(v)
+            "move_towards_target" -> MoveTowardsTargetGoal(v)
+            "stomp_attack" -> StompAttackGoal(v)
+            "skeleton_horse_trap" -> SkeletonHorseTrapGoal(v)
+            "move_through_village", "defend_village_target", "move_towards_dwelling_restriction", "offer_flower", "target_when_pushed" -> IdleGoal()
+            "mount_pathing" -> MountPathingGoal(v)
+            "silverfish_wake_up_friends" -> SilverfishWakeGoal()
             "ranged_attack" -> RangedAttackGoal(v)
             "flee_sun" -> FleeSunGoal(v)
             "leap_at_target" -> LeapAtTargetGoal(v)
             "swell" -> SwellGoal(v)
+            "drink_potion" -> DrinkPotionGoal(v)
+            "slime_keep_on_jumping" -> SlimeKeepOnJumpingGoal(v)
+            "slime_float" -> SlimeFloatGoal(v)
+            "slime_random_direction" -> SlimeRandomDirectionGoal(v)
+            "slime_attack" -> SlimeAttackGoal(v)
+            "take_block" -> TakeBlockGoal(v)
+            "place_block" -> PlaceBlockGoal(v)
+            "nearest_prioritized_attackable_target" -> NearestAttackableTargetGoal(v)
             else -> null
         }
     }
 
     /** Whether Kore runs a behaviour component. */
-    fun runs(name: String) = name in setOf("float", "panic", "breed", "tempt", "follow_parent", "random_stroll", "look_at_player", "random_look_around", "eat_block", "avoid_mob_type", "raid_garden", "controlled_by_player", "run_around_like_crazy", "player_ride_tamed", "random_look_around_and_sit", "nearest_attackable_target", "hurt_by_target", "melee_attack", "melee_box_attack", "ranged_attack", "flee_sun", "leap_at_target", "swell")
+    fun runs(name: String) = name in setOf("float", "panic", "breed", "tempt", "follow_parent", "random_stroll", "look_at_player", "random_look_around", "eat_block", "avoid_mob_type", "raid_garden", "controlled_by_player", "run_around_like_crazy", "player_ride_tamed", "random_look_around_and_sit", "nearest_attackable_target", "hurt_by_target", "melee_attack", "melee_box_attack", "ranged_attack", "flee_sun", "leap_at_target", "swell", "drink_potion", "nearest_prioritized_attackable_target", "slime_keep_on_jumping", "slime_float", "slime_random_direction", "slime_attack", "take_block", "place_block", "silverfish_merge_with_stone", "silverfish_wake_up_friends", "find_mount", "mount_pathing", "move_towards_target", "stomp_attack", "skeleton_horse_trap",
+    "move_through_village", "defend_village_target", "move_towards_dwelling_restriction", "offer_flower", "target_when_pushed")
 }
 
 internal fun JsonElement?.at(key: String) = this?.obj?.get(key)

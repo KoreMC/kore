@@ -23,6 +23,10 @@ enum class ActorDataId(val id: Int) {
     OWNER(5),
     /** Who an actor's after, by their entity ID, which a skeleton raises its bow at. */
     TARGET(6),
+    /** The block an enderman carries, by its network ID: air's when it carries none. */
+    CARRY_BLOCK(23),
+    /** A slime's jump state: 0 until it first leaves the ground, then 2 in the air and 1 landed, which its squish and splat show by. */
+    SLIME_JUMP(24),
     /** Who holds an actor's lead, by their entity ID, -1 for nobody. */
     LEASH_HOLDER(37),
     /** The colour of the particles an area effect cloud gives off, as ARGB, and whether they're as faint as a beacon's, as a byte. */
@@ -150,14 +154,23 @@ private fun bitsOf(flags: Set<ActorFlag>, from: Int) =
  * Changes an actor's synced data. [tick] ties the change to one of the
  * client's input ticks, so it can rewind to apply it; 0 applies it now.
  */
-data class SetActorData(val runtimeId: Long, val items: List<DataItem>, val tick: Long = 0) : ServerPacket {
+data class SetActorData(
+    val runtimeId: Long,
+    val items: List<DataItem>,
+    val tick: Long = 0,
+    /** Its entity's synced properties now, by their place among them, as an armadillo's rolled-up state. */
+    val properties: List<Pair<Int, Int>> = emptyList(),
+    val floatProperties: List<Pair<Int, Float>> = emptyList(),
+) : ServerPacket {
     override val id get() = SET_ACTOR_DATA
 
     override fun encodeBody(out: ByteBuf) {
         out.writeVarULong(runtimeId)
         out.writeActorData(items)
-        out.writeVarUInt(0) // Int properties, which only entities from behaviour packs have
-        out.writeVarUInt(0) // Float properties, likewise
+        out.writeVarUInt(properties.size)
+        for ((index, value) in properties) out.writeVarUInt(index).writeVarInt(value)
+        out.writeVarUInt(floatProperties.size)
+        for ((index, value) in floatProperties) out.writeVarUInt(index).writeFloatLE(value)
         out.writeVarULong(tick)
     }
 

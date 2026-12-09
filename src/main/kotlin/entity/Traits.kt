@@ -78,8 +78,38 @@ data class TargetSensor(val inside: Float, val outside: Float, val mustSee: Bool
 /** `minecraft:angry`: for how many seconds, give or take [delta], and what it does as it calms. */
 data class Angry(val duration: Int, val delta: Int, val calm: Trigger?)
 
+/** `minecraft:entity_sensor`: whether its ranges reach out from the mob's box, whether it counts only players, and its subsensors. */
+class EntitySensor(val relativeRange: Boolean, val playersOnly: Boolean, val subsensors: List<Subsensor>)
+
+/** One of `minecraft:entity_sensor`'s subsensors: its reach across and up, the bounds of its count, the ticks it waits after sensing, and its event. */
+class Subsensor(
+    val range: Pair<Float, Float>, val yOffset: Float, val minimum: Int, val maximum: Int?, val cooldown: Long, val requireAll: Boolean,
+    val event: Trigger?, val filters: Filter?,
+)
+
+/** `minecraft:trail`: the block a mob leaves in the air under it, as a snow golem its snow, where [filter] passes. */
+class Trail(val block: String, val filter: Filter?, val offset: FloatArray)
+
 /** `minecraft:shooter`: the projectile it shoots, the aux value it's shot with, and its power, if it sets one. */
-data class Shooter(val def: String, val aux: Int, val power: Float)
+data class Shooter(val def: String, val aux: Int, val power: Float, val projectiles: List<ShooterChoice> = emptyList())
+
+/** `minecraft:teleport`: its random teleports, their times in ticks and the cube they're in, and its chances to go towards a far target, out of the light, the dark, or an arrow. */
+data class Teleport(
+    val random: Boolean, val minTime: Int, val maxTime: Int, val cube: List<Float>, val targetDistance: Float,
+    val targetChance: Float, val lightChance: Float, val darkChance: Float, val onProjectileHit: Boolean,
+)
+
+/** `minecraft:looked_at`: how far it looks for lookers, how long a look must last in ticks, the seconds before it looks again, the field of view, whether a look makes the looker its target, who counts, and its events. */
+data class LookedAt(
+    val radius: Float, val minDuration: Int, val cooldown: Pair<Float, Float>, val fieldOfView: Float, val scaleByDistance: Boolean,
+    val setTarget: String, val filters: Filter?, val lookedAtEvent: Trigger?, val notLookedAtEvent: Trigger?,
+)
+
+/** `minecraft:area_attack`: how far past its box it reaches, the ticks before it hurts the same one again, and whom. */
+data class AreaAttack(val range: Float, val cooldown: Int, val filter: Filter?)
+
+/** One of `minecraft:shooter`'s `projectiles`: what it shoots when its [chance] comes up and its filters pass with the target as the other, and whether it forgets the target after, as a witch healing a raider does. */
+data class ShooterChoice(val def: String, val aux: Int, val chance: Float, val filters: Filter?, val loseTarget: Boolean)
 
 /** `minecraft:attack`: its damage, a number or a range, and the effect a hit gives for its seconds. */
 data class Attack(val damage: Pair<Float, Float>, val effect: String?, val effectSeconds: Float)
@@ -290,6 +320,14 @@ data class Traits(
     val jump: String? = null,
     /** `minecraft:jump.dynamic`'s hops, a rabbit's, if it hops. */
     val dynamicJump: DynamicJump? = null,
+    /** `minecraft:movement.jump`'s wait between hops, in seconds, least and most: a slime's. */
+    val jumpDelay: Pair<Float, Float> = 0f to 0f,
+    /** `minecraft:teleport`: when it goes somewhere else at once, as an enderman does. */
+    val teleport: Teleport? = null,
+    /** `minecraft:looked_at`: what being looked at does to it, an enderman's anger. */
+    val lookedAt: LookedAt? = null,
+    /** `minecraft:area_attack`: who it hurts by touching them, as a slime does. */
+    val areaAttack: AreaAttack? = null,
     val canClimb: Boolean = false,
     val canFly: Boolean = false,
     val followRange: Float = DEFAULT_FOLLOW_RANGE,
@@ -330,6 +368,14 @@ data class Traits(
     val onHurt: Trigger? = null,
     val onHurtByPlayer: Trigger? = null,
     val rideable: Rideable? = null,
+    /** `minecraft:apply_knockback_rules`' first preset: its melee push along the ground and up, as an iron golem throws. */
+    val knockback: Pair<Float, Float>? = null,
+    /** `minecraft:entity_sensor`: its subsensors, each firing its event when the count of those round it its filters pass is within bounds. */
+    val entitySensor: EntitySensor? = null,
+    /** `minecraft:trail`, unshaped: the block it leaves, the filter where, and the offset turned to its facing. */
+    val trail: Trail? = null,
+    /** `minecraft:addrider`'s riders: the entity each is, and the event it comes into the world by. */
+    val addRiders: List<Pair<String, String?>> = emptyList(),
     /** `minecraft:item_controllable`'s items, which steer it, and `minecraft:boostable`. */
     val controlItems: List<String> = emptyList(),
     val boostable: Boostable? = null,
@@ -414,6 +460,27 @@ data class Traits(
                 movement = movement?.first?.removePrefix("minecraft:movement.") ?: "basic",
                 jump = jump?.first?.removePrefix("minecraft:jump."),
                 dynamicJump = get("minecraft:jump.dynamic")?.let(DynamicJump::parse),
+                jumpDelay = get("minecraft:movement.jump")?.obj?.get("jump_delay").let { d ->
+                    (d as? kotlinx.serialization.json.JsonArray)?.let { it.getOrNull(0).float(0f) to it.getOrNull(1).float(0f) } ?: d.float(0f).let { it to it }
+                },
+                teleport = get("minecraft:teleport")?.obj?.let { t ->
+                    val cube = t["random_teleport_cube"].list?.takeIf { it.size == 3 }?.map { it.float(0f) } ?: listOf(32f, 16f, 32f)
+                    Teleport(
+                        t["random_teleports"].boolean(true), (t["min_random_teleport_time"].float(0f) * 20).toInt(), (t["max_random_teleport_time"].float(20f) * 20).toInt(),
+                        cube, t["target_distance"].float(16f), t["target_teleport_chance"].float(1f), t["light_teleport_chance"].float(0.01f),
+                        t["dark_teleport_chance"].float(0.01f), t["teleports_on_projectile_hit"].boolean(false),
+                    )
+                },
+                lookedAt = get("minecraft:looked_at")?.obj?.let { l ->
+                    LookedAt(
+                        l["search_radius"].float(10f), (l["min_looked_at_duration"].float(0f) * 20).toInt(), l["looked_at_cooldown"].range(0f to 0f),
+                        l["field_of_view"].float(26f), l["scale_fov_by_distance"].boolean(true), l["set_target"].text ?: "once_and_stop_scanning",
+                        Filter.of(l["filters"]), Trigger.parse(l["looked_at_event"]), Trigger.parse(l["not_looked_at_event"]),
+                    )
+                },
+                areaAttack = get("minecraft:area_attack")?.obj?.let { a ->
+                    AreaAttack(a["damage_range"].float(0.2f), (a["damage_cooldown"].float(0f) * 20).toInt(), Filter.of(a["entity_filter"]))
+                },
                 canClimb = has("minecraft:can_climb"),
                 canFly = has("minecraft:can_fly"),
                 followRange = get("minecraft:follow_range")?.valueOf(DEFAULT_FOLLOW_RANGE)?.first ?: DEFAULT_FOLLOW_RANGE,
@@ -429,7 +496,13 @@ data class Traits(
                 onTargetAcquired = get("minecraft:on_target_acquired")?.let { Trigger.parse(it) },
                 onTargetEscape = get("minecraft:on_target_escape")?.let { Trigger.parse(it) },
                 angry = get("minecraft:angry")?.obj?.let { a -> Angry(a["duration"].int(25), a["duration_delta"].int(0), Trigger.parse(a["calm_event"])) },
-                shooter = get("minecraft:shooter")?.obj?.let { s -> Shooter(s["def"].text?.let(::namespaced) ?: "minecraft:arrow", s["aux_val"].int(-1), s["power"].float(0f)) },
+                shooter = get("minecraft:shooter")?.obj?.let { s -> Shooter(
+                        s["def"].text?.let(::namespaced) ?: "minecraft:arrow", s["aux_val"].int(-1), s["power"].float(0f),
+                        s["projectiles"]?.objects().orEmpty().map { p ->
+                            ShooterChoice(p["def"].text?.let(::namespaced) ?: "minecraft:arrow", p["aux_val"].int(-1), p["chance"].float(1f), Filter.of(p["filters"]), p["lose_target"].boolean(false))
+                        },
+                    )
+                },
                 equipmentTable = get("minecraft:equipment")?.obj?.get("table").text,
                 attack = get("minecraft:attack")?.obj?.let { a ->
                     Attack(a["damage"].range(0f to 0f), a["effect_name"].text?.let(::namespaced), a["effect_duration"].float(0f))
@@ -450,6 +523,12 @@ data class Traits(
                 onHurt = get("minecraft:on_hurt").trigger(),
                 onHurtByPlayer = get("minecraft:on_hurt_by_player").trigger(),
                 rideable = get("minecraft:rideable")?.obj?.let(::rideable),
+                addRiders = get("minecraft:addrider")?.obj?.let(::addRiders).orEmpty(),
+                trail = get("minecraft:trail")?.obj?.let(::trail),
+                entitySensor = get("minecraft:entity_sensor")?.obj?.let(::entitySensor),
+                knockback = get("minecraft:apply_knockback_rules")?.obj?.get("presets").objects().firstOrNull()?.let {
+                    it["horizontal_power"].float(0f) to it["vertical_power"].float(0f)
+                },
                 controlItems = get("minecraft:item_controllable")?.obj?.get("control_items").items(),
                 boostable = get("minecraft:boostable")?.obj?.let(::boostable),
                 jumpStrength = get("minecraft:horse.jump_strength")?.valueOf(0.7f),
@@ -550,6 +629,41 @@ data class Traits(
         private fun hurtConditions(value: JsonElement): List<HurtCondition> = value.obj?.get("damage_conditions").list.orEmpty().mapNotNull { condition ->
             val cause = HURT_CAUSES[condition.obj?.get("cause").nonEmptyText() ?: "none"] ?: return@mapNotNull null
             HurtCondition(Filter.of(condition.obj?.get("filters")), cause, condition.obj?.get("damage_per_tick").float(1f))
+        }
+
+        /** `minecraft:entity_sensor`, as Basalt reads it. */
+        private fun entitySensor(value: JsonObject) = EntitySensor(
+            relativeRange = value["relative_range"].boolean(true),
+            playersOnly = value["find_players_only"].boolean(false),
+            subsensors = value["subsensors"].objects().map { entry ->
+                val (xz, y) = entry["range"].range(10f to 10f)
+                val most = entry["maximum_count"].int(-1)
+                Subsensor(
+                    range = xz to y,
+                    yOffset = entry["y_offset"].float(0f),
+                    minimum = entry["minimum_count"].int(1),
+                    maximum = most.takeIf { it >= 0 },
+                    cooldown = maxOf(0f, entry["cooldown"].float(-1f) * 20f).toLong(),
+                    requireAll = entry["require_all"].boolean(false),
+                    event = Trigger.parse(entry["event"]),
+                    filters = Filter.of(entry["event_filters"]),
+                )
+            },
+        )
+
+        /** `minecraft:trail`, as Basalt's: none for a shaped one, the cold sulfur cube's. */
+        private fun trail(value: JsonObject): Trail? {
+            if (listOf("shape", "extent", "placement_conditions", "placement_checks", "place_only_on_block_position_change").any { it in value }) return null
+            val block = value["block_type"].text ?: "minecraft:air"
+            val axes = (value["offset"] ?: value["spawn_offset"]).list.orEmpty()
+            val offset = FloatArray(3) { axis -> axes.getOrNull(axis).float(0f).toInt().coerceIn(-16, 16).toFloat() }
+            return Trail(if (':' in block) block else "minecraft:$block", Filter.of(value["placement_filter"] ?: value["spawn_filter"]), offset)
+        }
+
+        /** `minecraft:addrider`: its `riders` list, or the older single `entity_type` and `spawn_event`. */
+        private fun addRiders(value: JsonObject): List<Pair<String, String?>> {
+            val listed = value["riders"].objects().mapNotNull { rider -> rider["entity_type"].text?.let { it to rider["spawn_event"].text } }
+            return listed.ifEmpty { listOfNotNull(value["entity_type"].text?.let { it to value["spawn_event"].text }) }
         }
 
         private fun rideable(value: JsonObject): Rideable {

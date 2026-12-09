@@ -504,7 +504,8 @@ class Mover(traits: Traits, x: Float, y: Float, z: Float, val kind: String = "")
         if (onGround && noJumpDelay == 0) {
             noJumpDelay = JUMP_DELAY
             val factor = jumpMultiplier(terrain)
-            val variant = (traits.variant ?: 0).toFloat()
+            // A magma cube jumps higher the bigger it is; a slime, whatever its size, jumps as any mob does (as BDS shows).
+            val variant = if (kind.removePrefix("minecraft:") == "slime") 0f else (traits.variant ?: 0).toFloat()
             velocity[1] = factor * (VARIANT_JUMP * variant + GROUND_JUMP)
         }
     }

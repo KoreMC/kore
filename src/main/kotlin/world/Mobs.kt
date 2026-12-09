@@ -1,6 +1,7 @@
 package org.koremc.world
 
 import org.koremc.entity.BoostItem
+import org.koremc.entity.Angry
 import org.koremc.entity.Brain
 import org.koremc.entity.Vehicle
 import org.koremc.entity.RideInput
@@ -79,6 +80,28 @@ private const val GEAR_DROP_CHANCE = 0.085f
 private const val PICKUP_REACH = 1.0f
 private const val IGNITED_FLAG = 10
 private const val LEASHED_FLAG = 30
+private const val USING_ITEM_FLAG = 4
+private const val ANGRY_FLAG = 25
+private const val TEMPTED_FLAG = 6
+/** A polar bear reared up to stomp. */
+private const val STANDING_FLAG = 39
+private const val WALL_CLIMBING_FLAG = 18
+private const val CAN_CLIMB_FLAG = 19
+private const val CAN_SWIM_FLAG = 20
+private const val CAN_FLY_FLAG = 21
+private const val CAN_WALK_FLAG = 22
+private const val MOVING_FLAG = 34
+private const val BREATHING_FLAG = 35
+private const val HAS_COLLISION_FLAG = 48
+private const val HAS_GRAVITY_FLAG = 49
+private const val TRANSFORMING_FLAG = 55
+
+/** A potion, as an item, and how much an instant one heals or hurts a mob at its first level. */
+private const val POTION_ITEM = "minecraft:potion"
+private const val MOB_INSTANT = 4
+
+/** How fast a witch walks while it drinks: its drink_potion's speed_modifier, -0.25. */
+private const val DRINKING_SPEED = 0.75f
 
 /** A creeper's hiss as its fuse is lit. */
 private const val FUSE = "fuse"
@@ -172,11 +195,20 @@ private const val MOB_ARROW_PER_DIFFICULTY = 0.11f
  * eyes, pitched to land there, less true the easier the world, tipped as
  * its `minecraft:shooter` says, as a stray's with slowness.
  */
-private fun FlatWorld.mobShoot(mob: Mob, at: FloatArray, random: Random, news: MutableList<MobNews>) {
+private fun FlatWorld.mobShoot(mob: Mob, at: FloatArray, target: Long, items: ItemStacks, random: Random, players: List<Seen>, news: MutableList<MobNews>) {
     val shooter = mob.traits.shooter
-    val trident = shooter?.def == "minecraft:thrown_trident"
-    if (shooter != null && shooter.def != "minecraft:arrow" && !trident) return
-    val speed = shooter?.power?.takeIf { it > 0f } ?: MOB_ARROW_SPEED
+    // The first of its projectiles whose chance comes up and whose filters pass with its target, else its own, as a witch picks its potion.
+    val seen = players.firstOrNull { it.id == target }
+    val choice = shooter?.projectiles?.firstOrNull { random.nextFloat() < it.chance && (it.filters == null || seen != null && mob.passesWith(it.filters, seen)) }
+    val def = choice?.def ?: shooter?.def
+    val aux = choice?.aux ?: shooter?.aux ?: -1
+    if (choice?.loseTarget == true) mob.brain.target = null
+    val thrown = def == "minecraft:splash_potion" || def == "minecraft:lingering_potion"
+    val trident = def == "minecraft:thrown_trident"
+    // A snow golem's snowball, power 1.5 and no uncertainty, as Basalt's shot.
+    val snowball = def == "minecraft:snowball"
+    if (shooter != null && def != "minecraft:arrow" && !trident && !thrown && !snowball) return
+    val speed = shooter?.power?.takeIf { it > 0f } ?: if (snowball) MOB_SNOWBALL_SPEED else if (thrown) MOB_POTION_SPEED else MOB_ARROW_SPEED
     val eye = mob.mover.eye().let { Vec3(it[0], it[1], it[2]) }
     val dx = at[0] - eye.x
     val dz = at[2] - eye.z
@@ -184,8 +216,9 @@ private fun FlatWorld.mobShoot(mob: Mob, at: FloatArray, random: Random, news: M
     if (flat < 1e-6f) return
     val dy = (at[1] - eye.y).toDouble()
     val v2 = (speed * speed).toDouble()
-    val gh = MOB_ARROW_GRAVITY * flat
-    val disc = v2 * v2 - MOB_ARROW_GRAVITY * (2 * dy * v2 + gh * flat)
+    val gravity = if (snowball) ProjectileKind.SNOWBALL.gravity else MOB_ARROW_GRAVITY
+    val gh = gravity * flat
+    val disc = v2 * v2 - gravity * (2 * dy * v2 + gh * flat)
     val pitch = if (disc >= 0) {
         val root = kotlin.math.sqrt(disc)
         -Math.toDegrees(minOf(kotlin.math.atan2(v2 - root, gh), kotlin.math.atan2(v2 + root, gh))).toFloat()
@@ -194,12 +227,25 @@ private fun FlatWorld.mobShoot(mob: Mob, at: FloatArray, random: Random, news: M
     }
     val yaw = Math.toDegrees(kotlin.math.atan2(-dx, dz).toDouble()).toFloat()
     val aim = lookVector(yaw, pitch)
-    val spread = maxOf(0f, AIM_UNCERTAINTY - AIM_PER_DIFFICULTY * difficulty.ordinal) * 0.0075f
+    val spread = if (thrown || snowball) 0f else maxOf(0f, AIM_UNCERTAINTY - AIM_PER_DIFFICULTY * difficulty.ordinal) * 0.0075f
     fun off() = (java.util.Random(random.nextLong()).nextGaussian() * spread).toFloat()
     val velocity = Vec3((aim.x + off()) * speed, (aim.y + off()) * speed, (aim.z + off()) * speed)
     val start = Vec3(eye.x + dx / flat, eye.y, eye.z + dz / flat)
     val damage = MOB_ARROW_DAMAGE + MOB_ARROW_PER_DIFFICULTY * difficulty.ordinal
-    val potion = shooter?.aux?.takeIf { it > 0 }?.let { it - 1 }
+    if (thrown) {
+        // A potion's thrown as it is, its number the aux value.
+        val kind = if (def == "minecraft:lingering_potion") ProjectileKind.LINGERING_POTION else ProjectileKind.SPLASH_POTION
+        val bottle = items.of(def, 1, maxOf(0, aux)) ?: return
+        spawnProjectile(kind, mob.id, start, velocity, item = bottle, fromCreative = true)
+        news += MobNews(mob, sound = THROW)
+        return
+    }
+    if (snowball) {
+        spawnProjectile(ProjectileKind.SNOWBALL, mob.id, start, velocity, fromCreative = true)
+        news += MobNews(mob, sound = THROW)
+        return
+    }
+    val potion = aux.takeIf { it > 0 }?.let { it - 1 }
     if (trident) {
         // A drowned's trident flies, but gives nobody anything back; it swings as it throws.
         spawnProjectile(ProjectileKind.TRIDENT, mob.id, start, velocity, item = mob.mainhand ?: return, fromCreative = true)
@@ -212,6 +258,13 @@ private fun FlatWorld.mobShoot(mob: Mob, at: FloatArray, random: Random, news: M
 
 /** A mob's sound as it shoots its bow, and throws its trident. */
 private const val BOW = "bow"
+private const val THROW = "throw"
+
+/** How fast a mob's snowball leaves it. */
+private const val MOB_SNOWBALL_SPEED = 1.5f
+
+/** How fast a mob's thrown potion leaves its hand. */
+private const val MOB_POTION_SPEED = 0.5f
 private const val TRIDENT_THROW = "item.trident.throw"
 
 /** What a chested mount drops of its chest. */
@@ -327,6 +380,8 @@ enum class MobKind(
     val loot: List<Loot>,
     /** Whether a fall does it no harm, as a chicken flaps down. */
     val fallsSafely: Boolean = false,
+    /** Its spawn egg, when the egg isn't named for its entity, as a zombie villager's isn't. */
+    egg: String? = null,
 ) {
     COW(
         "minecraft:cow", "Cow", 10f, 0.9f, 1.3f, climate = true, voices = listOf("default", "moody"), food = setOf("minecraft:wheat"),
@@ -372,13 +427,32 @@ enum class MobKind(
     STRAY("minecraft:stray", "Stray", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ZOMBIE("minecraft:zombie", "Zombie", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     HUSK("minecraft:husk", "Husk", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    BOGGED("minecraft:bogged", "Bogged", 16f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    PARCHED("minecraft:parched", "Parched", 16f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    ZOMBIE_VILLAGER(
+        "minecraft:zombie_villager_v2", "Zombie Villager", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList(),
+        egg = "minecraft:zombie_villager_spawn_egg",
+    ),
+    WITCH("minecraft:witch", "Witch", 26f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    SILVERFISH("minecraft:silverfish", "Silverfish", 8f, 0.4f, 0.3f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    ENDERMITE("minecraft:endermite", "Endermite", 8f, 0.4f, 0.3f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    SLIME("minecraft:slime", "Slime", 16f, 2.08f, 2.08f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    ENDERMAN("minecraft:enderman", "Enderman", 40f, 0.6f, 2.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    SNOW_GOLEM("minecraft:snow_golem", "Snow Golem", 4f, 0.7f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    IRON_GOLEM("minecraft:iron_golem", "Iron Golem", 100f, 1.4f, 2.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    POLAR_BEAR("minecraft:polar_bear", "Polar Bear", 30f, 1.4f, 1.4f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    ARMADILLO("minecraft:armadillo", "Armadillo", 12f, 0.7f, 0.65f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    CAMEL_HUSK("minecraft:camel_husk", "Camel Husk", 32f, 1.7f, 2.375f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    ZOMBIE_HORSE("minecraft:zombie_horse", "Zombie Horse", 25f, 1.4f, 1.6f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    SKELETON_HORSE("minecraft:skeleton_horse", "Skeleton Horse", 15f, 1.4f, 1.6f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    TRADER_LLAMA("minecraft:trader_llama", "Trader Llama", 30f, 0.9f, 1.87f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ;
 
     /** Whether Kore had it before mobs ran their files, so it starts as Kore's always did, grown or a baby, never by chance. */
     internal val original get() = ordinal <= CHICKEN.ordinal
 
     /** The spawn egg that makes one. */
-    val spawnEgg = "${entity}_spawn_egg"
+    val spawnEgg = egg ?: "${entity}_spawn_egg"
 
     companion object {
         /** The kind the game's [entity] is, or null for one Kore doesn't have. */
@@ -390,14 +464,23 @@ enum class MobKind(
 }
 
 /** What happened to a mob that those around it see: hurt, dying, hearts, as one in love or born has, or a sheep bowing its head to eat grass. */
-enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS, TAME_FAILED, TAMED, SWING }
+enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS, TAME_FAILED, TAMED, SWING, DRINK, MERGE }
 
 /**
  * Something a mob did this tick, for those around: a [sound], by the name
  * the game gives it for the mob's kind, something to see, a block it
  * [changed], as a sheep eats grass.
  */
-class MobNews(val mob: Mob, val sound: String? = null, val doing: MobDoing? = null, val changed: BlockPos? = null, val hit: Long? = null, val blast: Blast? = null, val took: Long? = null)
+class MobNews(
+    val mob: Mob, val sound: String? = null, val doing: MobDoing? = null, val changed: BlockPos? = null, val hit: Long? = null, val blast: Blast? = null,
+    val took: Long? = null,
+    /** Where it was before it teleported, as an enderman does. */
+    val teleportedFrom: Vec3? = null,
+    /** Where it called lightning down, as a skeleton trap springs. */
+    val bolt: Vec3? = null,
+    /** A block it broke, and what was there, for the dust of its breaking. */
+    val broke: Pair<BlockPos, org.koremc.registry.BlockState>? = null,
+)
 
 /** An explosion a mob set off, as a creeper's: where, how strong, whether it sets fires, and whether it breaks blocks. */
 class Blast(val at: Vec3, val power: Float, val fire: Boolean, val breaks: Boolean)
@@ -418,6 +501,9 @@ private class MobProbeWorld(override val random: Random, private val tags: Map<S
     /** The world's difficulty, by its number, and whether it's day, as the world last told it. */
     override var difficulty = 2
     override var daytime = true
+    /** The world's one climate's temperature. */
+    var heat: Float? = null
+    override fun temperature(entity: EntityView) = heat
 }
 
 /**
@@ -446,6 +532,8 @@ class Mob(
     random: Random = Random.Default,
     /** The items in each item tag, which its filters ask of, as horse armour. */
     itemTags: Map<String, Set<String>> = emptyMap(),
+    /** The event it comes into the world by, when not its file's own spawn event: a rider's `minecraft:addrider` names one. */
+    spawnEvent: String? = null,
 ) : GoalMob, EntityView {
     private val probeWorld = MobProbeWorld(random, itemTags)
     private val run = DefinedEntity(definition)
@@ -464,7 +552,7 @@ class Mob(
         // Kore's first four start by the groups for a grown one or a baby, as the game's spawn and birth events add them;
         // the others by their file's own spawn event, which may make one a baby.
         val grown = if (!kind.original) EntityDefinition.SPAWNED else if (kind == MobKind.SHEEP) "spawn_adult" else "minecraft:spawn_adult"
-        run.init(if (baby) EntityDefinition.BORN else grown, probe())
+        run.init(spawnEvent ?: if (baby) EntityDefinition.BORN else grown, probe())
         mover.traits = run.traits
         if (!kind.original) this.baby = run.traits.baby
     }
@@ -606,6 +694,11 @@ class Mob(
     var owner: Long? = null
         internal set
 
+    /** Tamed to [player], as a sprung trap's horses are. */
+    internal fun tameTo(player: Long) {
+        owner = player
+    }
+
     /** The chance taming draws by. */
     private val rideRandom = random
 
@@ -728,7 +821,7 @@ class Mob(
     }
 
     /** The marker flags it shows: its file's, and its sitting and its dash cooling down. */
-    val shownMarkers get() = traits.flags + listOfNotNull(SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming }, IGNITED_FLAG.takeIf { fuse > 0 }, LEASHED_FLAG.takeIf { shownHolder != null })
+    val shownMarkers get() = traits.flags + bodyFlags + listOfNotNull(USING_ITEM_FLAG.takeIf { drinking != null }, ANGRY_FLAG.takeIf { angryShown }, SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming }, IGNITED_FLAG.takeIf { fuse > 0 }, LEASHED_FLAG.takeIf { shownHolder != null })
 
     /** How bright it is where it stands, 0 to 1, as its file's `is_brightness` tests. */
     private var light = 1f
@@ -792,6 +885,15 @@ class Mob(
     /** Ticks left of `minecraft:angry`, null while it isn't. */
     private var angryLeft: Int? = null
 
+    /** Its anger's time starts again, if it's angry. */
+    internal fun restartAngry(random: Random) {
+        val angry = traits.angry ?: return
+        if (angryLeft == null) return
+        angryLeft = angryTime(angry, random)
+    }
+
+    private fun angryTime(angry: Angry, random: Random) = (angry.duration + if (angry.delta > 0) random.nextInt(-angry.delta, angry.delta + 1) else 0) * 20
+
     /** Who it was after last tick, and what its target sensor last found: seen, inside and outside. */
     private var hadTarget: Long? = null
     private var sensed = Triple(false, false, false)
@@ -806,6 +908,8 @@ class Mob(
      * and `explode`'s fuse, lit as it's added and burning to the blast.
      */
     private fun sense(world: FlatWorld, cx: GoalContext, news: MutableList<MobNews>) {
+        // What its events set last tick lands now, as the game's set_property does.
+        run.state.settle()
         val eye = mover.eye()
         eyesUnder = world.mobTerrain.fluid(kotlin.math.floor(eye[0]).toInt(), kotlin.math.floor(eye[1]).toInt(), kotlin.math.floor(eye[2]).toInt())?.fluid == org.koremc.entity.Fluid.WATER
         light = world.internalLightAt(BlockPos(kotlin.math.floor(position.x).toInt(), kotlin.math.floor(position.y + 0.5f).toInt(), kotlin.math.floor(position.z).toInt())) / FULL_SKY_LIGHT.toFloat()
@@ -817,6 +921,7 @@ class Mob(
             run.tickTimer(now, probe())
             takeUpTraits()
         }
+        entitySensorTick(cx)
         // A transformation waits out its delay, shaking, as a zombie that's drowning does.
         transformingFor = if (traits.transformation != null) transformingFor + 1 else 0
         val target = brain.target
@@ -845,7 +950,7 @@ class Mob(
         val angry = traits.angry
         when {
             angry == null -> angryLeft = null
-            angryLeft == null -> angryLeft = (angry.duration + if (angry.delta > 0) cx.random.nextInt(-angry.delta, angry.delta + 1) else 0) * 20
+            angryLeft == null -> angryLeft = angryTime(angry, cx.random)
             angry.duration >= 0 -> {
                 val left = angryLeft!! - 1
                 angryLeft = left
@@ -896,7 +1001,78 @@ class Mob(
     /** Whether what it holds or wears changed, which those who see it are shown. */
     internal var gearChanged = false
 
-    override val heldItem get() = mainhand?.item?.name ?: AIR_ITEM
+    override val heldItem get() = shownHand?.item?.name ?: mainhand?.item?.name ?: AIR_ITEM
+
+    /** What it holds up for a while over what's in its hand, as a witch its potion. */
+    internal var shownHand: ItemStack? = null
+
+    /** The effects on it, from potions it drank or was splashed with. */
+    val effects = Effects()
+
+    /** Whether those who see it were shown effects on it, to clear when they end. */
+    internal var effectsShown = false
+
+    override val effectNames get() = effects.all.keys.mapNotNullTo(HashSet()) { id -> EFFECT_KINDS.find { it.id == id }?.name }
+    override val hasTarget get() = brain.target != null
+    override val missingHealth get() = health < maxHealth
+
+    /** Where its target stood this tick, which `target_distance` reads. */
+    private var targetFeet: FloatArray? = null
+    override val targetDistance get() = targetFeet?.let { kotlin.math.sqrt(dist2(mover.position, it)) }
+
+    override var drinking: Int? = null
+        set(value) {
+            field = value
+            drinkShown = false
+        }
+
+    /** Whether its hand's been shown holding what it drinks. */
+    private var drinkShown = true
+
+    override fun finishDrinking() {
+        val potion = drinking ?: return
+        drank = potion
+    }
+
+    /** A potion it finished, to take, and show taken, this tick. */
+    private var drank: Int? = null
+
+    /**
+     * [potion], the number of one, working on it, at [share] of its
+     * strength, as one drunk or splashed: healing heals, harming hurts, the
+     * other way about for the undead, and the rest last a while.
+     */
+    internal fun takePotion(potion: Int, share: Double, news: MutableList<MobNews>) {
+        val undead = "undead" in traits.families
+        for (effect in potionEffects(potion)) {
+            val level = effect.level
+            when (level.effect) {
+                Effect.INSTANT_HEALTH, Effect.INSTANT_DAMAGE -> {
+                    val amount = (MOB_INSTANT shl level.amplifier) * share.toFloat()
+                    if ((level.effect == Effect.INSTANT_HEALTH) != undead) {
+                        health = minOf(maxHealth, health + amount)
+                    } else {
+                        hurt(amount * 1.5f, news, cause = "magic")
+                    }
+                }
+                else -> (effect.ticks * share).toInt().takeIf { it > 20 }?.let { effects.give(level, it) }
+            }
+        }
+        reshaped = true
+    }
+
+    /** What its effects do over a tick: regeneration heals, poison hurts, down to a point, and they wear off. */
+    private fun tickEffects(news: MutableList<MobNews>) {
+        if (effects.all.isEmpty()) return
+        effects[Effect.REGENERATION]?.let { if (age % maxOf(1, 50 shr it.amplifier) == 0L && health < maxHealth) health = minOf(maxHealth, health + 1f) }
+        effects[Effect.POISON]?.let { if ("undead" !in traits.families && age % maxOf(1, 25 shr it.amplifier) == 0L && health > 1f) hurt(1f, news, cause = "magic") }
+        if (effects.tick().isNotEmpty()) reshaped = true
+        effectsShown = effects.all.isNotEmpty()
+    }
+
+    /** What its speed and slowness make its movement: a fifth more a level, or 15 percent less. */
+    private val effectSpeed get() = maxOf(0f, (1f + 0.2f * effects.level(Effect.SPEED)) * (1f - 0.15f * effects.level(Effect.SLOWNESS))) *
+        if (drinking != null) DRINKING_SPEED else 1f
     override val armour get() = worn.map { it?.item?.name ?: AIR_ITEM }
 
     /** Which of its gear it picked up, hand first then head to feet, which it always drops. */
@@ -950,9 +1126,10 @@ class Mob(
     }
 
     /** Tells it the world's difficulty and whether it's day, which its file's filters test. */
-    internal fun sense(difficulty: Int, daytime: Boolean) {
+    internal fun sense(difficulty: Int, daytime: Boolean, temperature: Float? = null) {
         probeWorld.difficulty = difficulty
         probeWorld.daytime = daytime
+        probeWorld.heat = temperature
     }
 
     /** Whether its rider's client moved it this tick, so it doesn't move itself. */
@@ -1026,13 +1203,16 @@ class Mob(
             sprinting = running
             reshaped = true
         }
-        mover.speedScale = boost?.let { (1f + it.multiplier) * if (sprinting) SPRINT_BOOST else 1f } ?: 1f
+        mover.speedScale = (boost?.let { (1f + it.multiplier) * if (sprinting) SPRINT_BOOST else 1f } ?: 1f) * effectSpeed
     }
 
     override val identifier get() = kind.entity
     override val state get() = run.state
     override val traits get() = run.traits
-    override val riding get() = false
+    override val riding get() = vehicleId != null
+
+    /** The mob it rides, by its entity ID: a baby zombie its chicken. */
+    internal var vehicleId: Long? = null
     override val onGround get() = mover.onGround
     override val inWater get() = mover.inWater
     override val inLava get() = mover.inLava
@@ -1186,7 +1366,7 @@ class Mob(
         }
 
     /** Whether a fall does it no harm, as a chicken flaps down. */
-    val fallsSafely get() = kind.fallsSafely || traits.damageSensor.any { it.cause == "fall" && it.deals == Deals.NO }
+    val fallsSafely get() = kind.fallsSafely || kind == MobKind.SLIME || traits.damageSensor.any { it.cause == "fall" && it.deals == Deals.NO }
 
     /** What its file turns it into, once a group with `minecraft:transformation` is added: a sheared mooshroom's cow. */
     val transformation get() = traits.transformation
@@ -1268,30 +1448,120 @@ class Mob(
         get() = if (kind.original) {
             if (kind.climate) listOf(0 to climate, 1 to voice) else emptyList()
         } else {
-            run.state.properties.mapIndexedNotNull { i, value ->
+            synced().mapIndexedNotNull { place, (property, value) ->
                 when (value) {
-                    is PropValue.Enum -> i to value.index
-                    is PropValue.Number -> if (definition.properties[i].kind == PropertyKind.FLOAT) null else i to value.value.toInt()
+                    is PropValue.Enum -> place to value.index
+                    is PropValue.Number -> if (property.kind == PropertyKind.FLOAT) null else place to value.value.toInt()
                 }
             }
         }
+
+    /** Its float properties as those who see it are sent them, likewise. */
+    val shownFloatProperties: List<Pair<Int, Float>>
+        get() = if (kind.original) emptyList() else synced().mapIndexedNotNull { place, (property, value) ->
+            (value as? PropValue.Number)?.takeIf { property.kind == PropertyKind.FLOAT }?.let { place to it.value }
+        }
+
+    /**
+     * Its `client_sync` properties and their values, in name order, as
+     * Basalt's synced: each is sent by its place among these, as the
+     * client's SyncActorProperty lists them.
+     */
+    private fun synced() = definition.properties.zip(run.state.properties).filter { it.first.clientSync }
+
+    /** The synced property values last shown, so a change shows. */
+    private var propertiesShown: List<PropValue>? = null
+
+    /** Whether its synced properties changed since last shown, as an armadillo rolls up. */
+    internal fun propertiesChanged(): Boolean {
+        val now = synced().map { it.second }
+        if (now == propertiesShown) return false
+        val first = propertiesShown == null
+        propertiesShown = now
+        return !first
+    }
 
     /** What a roll of its loot asks of it. */
     internal fun death(byPlayer: Boolean = killedByPlayer) = Death(byPlayer = byPlayer, onFire = fireTicks > 0, baby = baby, colour = colour, variant = variant, markVariant = markVariant)
 
     /** It as the goals of those about it see it. */
-    internal fun kin() = Kin(id, identifier, mover.position.copyOf(), mover.width, mover.height, baby, inLove > 0, !dead, traits.families)
+    internal fun kin() = Kin(
+        id, identifier, mover.position.copyOf(), mover.width, mover.height, baby, inLove > 0, !dead, traits.families,
+        alive = !dead, rideable = traits.rideable.takeIf { seats != null }, riders = seated.size, inWater = mover.inWater, target = brain.target, health = health,
+    )
 
     override fun passesWith(filter: Filter, seen: Seen): Boolean {
-        val other = if (seen.mob) {
-            Other.Families(seen.families)
-        } else {
-            Other.Player(object : PlayerView {
-                override val heldItem get() = seen.held
-            })
-        }
-        return filter.eval(Probe(this, probeWorld, other))
+        return filter.eval(Probe(this, probeWorld, otherOf(seen)))
     }
+
+    /** [seen] as a filter's other. */
+    private fun otherOf(seen: Seen): Other = if (seen.mob) {
+        Other.Families(seen.families, seen.id)
+    } else {
+        Other.Player(object : PlayerView {
+            override val heldItem get() = seen.held
+            override val health get() = seen.health
+            override val effectNames get() = seen.effects
+            override val sprinting get() = seen.sprinting
+            override val sneaking get() = seen.sneaking
+            override val riding get() = seen.riding
+            override val id get() = seen.id
+        })
+    }
+
+    override val lastHurtBy get() = brain.hurtBy?.first
+    override val panicking get() = brain.panicking
+
+    /** When each `entity_sensor` subsensor may sense next, by world tick. */
+    private var senses = LongArray(0)
+
+    /**
+     * `minecraft:entity_sensor`, as Basalt's entity_sensor_tick: each
+     * subsensor past its cooldown counts the players not spectating, and
+     * unless `find_players_only` the mobs, whose boxes meet its range round
+     * the mob, its box with `relative_range`, and pass its filters; within
+     * its bounds, its event goes off, a count of none too. An armadillo
+     * rolls up and unrolls by it.
+     */
+    private fun entitySensorTick(cx: GoalContext) {
+        val sensor = traits.entitySensor ?: return
+        if (senses.size != sensor.subsensors.size) senses = LongArray(sensor.subsensors.size)
+        val b = mover.bounds()
+        val (centre, half) = if (sensor.relativeRange) {
+            val h = floatArrayOf((b[3] - b[0]) / 2, (b[4] - b[1]) / 2, (b[5] - b[2]) / 2)
+            floatArrayOf(b[0] + h[0], b[1] + h[1], b[2] + h[2]) to h
+        } else {
+            mover.position.copyOf() to FloatArray(3)
+        }
+        val tick = cx.world.tick
+        for ((i, sub) in sensor.subsensors.withIndex()) {
+            if (senses[i] > tick) continue
+            senses[i] = tick + sub.cooldown + 1
+            val (xz, y) = sub.range
+            val low = floatArrayOf(centre[0] - xz - half[0], centre[1] + minOf(sub.yOffset - y, sub.yOffset + y) - half[1], centre[2] - xz - half[2])
+            val high = floatArrayOf(centre[0] + xz + half[0], centre[1] + maxOf(sub.yOffset - y, sub.yOffset + y) + half[1], centre[2] + xz + half[2])
+            fun meets(s: Seen): Boolean {
+                val w = s.width / 2
+                val o = floatArrayOf(s.feet[0] - w, s.feet[1], s.feet[2] - w, s.feet[0] + w, s.feet[1] + s.height, s.feet[2] + w)
+                return (0 until 3).all { low[it] < o[it + 3] && o[it] < high[it] }
+            }
+            var count = 0
+            var failed = false
+            val near = cx.world.players.filter { !it.spectator } +
+                if (sensor.playersOnly) emptyList() else cx.world.kin.filter { it.id != id && it.alive }.map { it.seen() }
+            for (seen in near) {
+                if (!meets(seen)) continue
+                if (sub.filters == null || sub.filters.eval(Probe(this, probeWorld, otherOf(seen)))) count++ else if (sub.requireAll) failed = true
+            }
+            val within = count >= sub.minimum && (sub.maximum == null || count <= sub.maximum)
+            if (!failed && within && sub.event != null) {
+                runTrigger(sub.event, Other.Nobody)
+                takeUpTraits()
+            }
+        }
+    }
+
+    override fun passesAlone(filter: Filter) = filter.eval(Probe(this, probeWorld, Other.Nobody))
 
     /**
      * Moves it along a tick, and all it does over time, a chicken's eggs
@@ -1300,6 +1570,7 @@ class Mob(
      * there, and what its goals did, for the world to carry out.
      */
     internal fun tick(world: FlatWorld, items: ItemStacks, minds: Minds, news: MutableList<MobNews>): List<GoalAct>? {
+        val start = position
         age++
         now = minds.world.tick
         news += queued
@@ -1324,6 +1595,34 @@ class Mob(
             news += MobNews(this, blast = it)
             return null
         }
+        if (dead) return acts
+        targetFeet = brain.target?.let { id -> minds.world.players.find { it.id == id }?.feet }
+        areaAttack(minds.world.players, news)
+        hurtOnCondition(world, news)
+        lookedAtTick(minds.world.players, world, minds.random, news)
+        teleportTick(world, minds.world.players, minds.random, news)
+        // A hurt an enderman lives through sends it away at random, as the game's actuallyHurt does.
+        if (kind == MobKind.ENDERMAN && !dead && brain.hurtAt == now) traits.teleport?.let { randomTeleport(world, minds.random, it, news) }
+        if (angryShown != angryWasShown) {
+            angryWasShown = angryShown
+            reshaped = true
+        }
+        hopped = hopped || !mover.onGround
+        if (traits.movement == "jump" && slimeJump != jumpShown) {
+            jumpShown = slimeJump
+            reshaped = true
+        }
+        val end = position
+        moving = (end.x - start.x).let { it * it } + (end.y - start.y).let { it * it } + (end.z - start.z).let { it * it } > 0.001f
+        // Any flag it shows changed: those who see it are shown it again.
+        val markers = shownMarkers.toSet()
+        if (markers != markersShown) {
+            markersShown = markers
+            reshaped = true
+        }
+        if (propertiesChanged()) reshaped = true
+        drinkTick(items, news)
+        tickEffects(news)
         if (dead) return acts
         burnInDaylight(world, minds.random)
         burn(world, news)
@@ -1386,19 +1685,138 @@ class Mob(
         fireTicks = maxOf(fireTicks, DAYLIGHT_BURN_TICKS)
     }
 
+    /** What its teleport and looked-at components keep. */
+    internal val ender = Ender()
+
+    /** Puts [stack] in its hand, or empties it, as an enderman carries a block, which it always drops. */
+    internal fun carry(stack: ItemStack?, block: Int?) {
+        mainhand = stack
+        pickedUp[0] = stack != null
+        carriedBlock = block
+        gearChanged = true
+        reshaped = true
+    }
+
+    /** The network ID of the block it carries, as those who see it are shown it: air's once it's put one down. */
+    var carriedBlock: Int? = null
+        private set
+
+    /**
+     * The flags its body and doings raise, as Basalt's `flags()` has them: walking, swimming and
+     * flying by its navigation, gravity, collision, climbing and breathing by its components,
+     * moving while a tick takes it anywhere, climbing a wall, tempted, and transforming.
+     */
+    private val bodyFlags: Set<Int> get() = buildSet {
+        val path = traits.pathing
+        var walks = false
+        var swims = false
+        var flies = false
+        if (path.present) when (path.kind) {
+            org.koremc.entity.NavKind.GENERIC -> { walks = path.canWalk; swims = path.canSwim }
+            org.koremc.entity.NavKind.SWIM -> swims = true
+            org.koremc.entity.NavKind.FLY, org.koremc.entity.NavKind.HOVER -> flies = true
+            else -> walks = true
+        }
+        if (walks) add(CAN_WALK_FLAG)
+        if (swims) add(CAN_SWIM_FLAG)
+        if (flies || traits.canFly) add(CAN_FLY_FLAG)
+        if (traits.gravity) add(HAS_GRAVITY_FLAG)
+        if (traits.collision) add(HAS_COLLISION_FLAG)
+        if (traits.canClimb) add(CAN_CLIMB_FLAG)
+        if (traits.breathable.present) add(BREATHING_FLAG)
+        if (moving) add(MOVING_FLAG)
+        if (mover.wallClimbing) add(WALL_CLIMBING_FLAG)
+        if (brain.tempted) add(TEMPTED_FLAG)
+        if (brain.standing) add(STANDING_FLAG)
+        if (traits.transformation != null) add(TRANSFORMING_FLAG)
+    }
+
+    /** It hid in a block, as a silverfish does, and is gone. */
+    internal var hidden = false
+
+    /** Whether its last tick took it anywhere, more than 0.001 squared, as BDS's moving flag has it. */
+    private var moving = false
+    private var markersShown: Set<Int> = emptySet()
+
+    /** Whether it shows angry, as `minecraft:angry` has it at a target: an enderman's open mouth. */
+    val angryShown get() = traits.angry != null && brain.target != null
+    private var angryWasShown = false
+
+    /** Whether it's left the ground since it was made, for a slime's jump state. */
+    private var hopped = false
+    private var jumpShown = 0
+    /** A slime's jump state, as those who see it are shown it. */
+    val slimeJump get() = if (!hopped) 0 else if (mover.onGround) 1 else 2
+
+    /** Whether it touches water, standing in it or out in the rain under the open sky. */
+    private var wet = false
+    override val inContactWithWater get() = wet
+
+    /** Its file's `minecraft:hurt_on_condition`: what hurts it each tick while it's so, as water does an enderman. Lava's its own. */
+    private fun hurtOnCondition(world: FlatWorld, news: MutableList<MobNews>) {
+        if (traits.hurtConditions.isEmpty()) return
+        wet = mover.inWater || world.weather.raining &&
+            world.mobTerrain.seesSky(kotlin.math.floor(position.x).toInt(), kotlin.math.floor(position.y + height).toInt(), kotlin.math.floor(position.z).toInt())
+        for (condition in run.hurtConditions(probe())) {
+            if (condition.cause == "lava") continue
+            hurt(condition.damage, news, cause = condition.cause)
+        }
+    }
+
+    /** Who its area attack last hurt, and the tick they may be hurt again. */
+    private val areaHits = HashMap<Long, Long>()
+
+    /**
+     * `minecraft:area_attack`, after Basalt's port of the game's: each
+     * player its filter takes, touching its box grown by the attack's reach,
+     * is hurt, then not again until its cooldown is over, as by a slime.
+     */
+    private fun areaAttack(players: List<Seen>, news: MutableList<MobNews>) {
+        val attack = traits.areaAttack ?: return
+        areaHits.values.removeIf { it <= age }
+        val half = width / 2 + attack.range
+        for (seen in players) {
+            if (!org.koremc.entity.targetable(seen) || seen.id in areaHits) continue
+            val sh = seen.width / 2
+            val touches = seen.feet[0] - sh < position.x + half && seen.feet[0] + sh > position.x - half &&
+                seen.feet[2] - sh < position.z + half && seen.feet[2] + sh > position.z - half &&
+                seen.feet[1] < position.y + height + attack.range && seen.feet[1] + seen.height > position.y - attack.range
+            if (!touches || attack.filter?.let { passesWith(it, seen) } == false) continue
+            if (attack.cooldown > 0) areaHits[seen.id] = age + attack.cooldown
+            news += MobNews(this, hit = seen.id)
+        }
+    }
+
+    /** Its potion held up as it starts drinking, and drunk, its hand emptied, as it's done. */
+    private fun drinkTick(items: ItemStacks, news: MutableList<MobNews>) {
+        drank?.let { potion ->
+            drank = null
+            drinking = null
+            takePotion(potion, 1.0, news)
+            news += MobNews(this, doing = MobDoing.DRINK)
+        }
+        if (!drinkShown) {
+            drinkShown = true
+            shownHand = drinking?.let { items.of(POTION_ITEM, 1, it) }
+            gearChanged = true
+            reshaped = true
+        }
+    }
+
     /** Lava hurts it and sets it burning, and fire sets it burning, which hurts it a point a second, unless it's in water. */
     private fun burn(world: FlatWorld, news: MutableList<MobNews>) {
         val around = world.surroundings(position, height, Vec3(position.x, position.y + height * EYES, position.z))
         val wasBurning = fireTicks > 0
+        val resists = effects[Effect.FIRE_RESISTANCE] != null
         if (around.lava) {
-            if (world.rules.fireDamage) hurt(LAVA_DAMAGE, news, cause = "lava")
+            if (world.rules.fireDamage && !resists) hurt(LAVA_DAMAGE, news, cause = "lava")
             fireTicks = maxOf(fireTicks, LAVA_BURN_TICKS)
         } else if (around.fire > 0) {
             fireTicks = maxOf(fireTicks, FIRE_BURN_TICKS)
         }
         if (around.water) fireTicks = 0
         if (fireTicks > 0) {
-            if (fireTicks % BURN_EVERY == 0 && world.rules.fireDamage) hurt(1f, news, cause = "fire_tick")
+            if (fireTicks % BURN_EVERY == 0 && world.rules.fireDamage && !resists) hurt(1f, news, cause = "fire_tick")
             fireTicks--
         }
         if ((fireTicks > 0) != wasBurning) reshaped = true
@@ -1531,6 +1949,15 @@ class Mob(
     }
 
     /** Puts it [at] a point, stopped, as a command does. */
+    /** It sits in its seat at [at], still, as its mount's ground holds it. */
+    internal fun sitAt(at: FloatArray, ground: Boolean) {
+        if (at.indices.any { mover.position[it] != at[it] }) moved = true
+        at.copyInto(mover.position)
+        mover.velocity.fill(0f)
+        mover.onGround = ground
+        fallDistance = 0f
+    }
+
     fun teleport(at: Vec3) {
         mover.teleport(at.x, at.y, at.z)
         mover.stopNav()
@@ -1618,7 +2045,14 @@ class Mob(
     /** Who it's after, as those who see it were last shown. */
     internal var shownTarget: Long? = null
 
+    /** Its health as those who see it were last shown, so a hurt or a heal shows, as an iron golem's cracks. */
+    private var shownHealth = Float.NaN
+
+    /** Whether its health changed since it was last shown. */
+    internal val healthChanged get() = health != shownHealth
+
     internal fun shown() {
+        shownHealth = health
         moved = false
         snapped = false
         reshaped = false
@@ -1671,10 +2105,15 @@ private val CLIMATE_EGGS = listOf("minecraft:egg", "minecraft:brown_egg", "minec
  * [CLIMATE_VARIANTS], if its kind comes in one, speaking in one of its
  * voices, and a sheep in its climate's colours, a [baby] or grown.
  */
-fun FlatWorld.spawnMob(kind: MobKind, position: Vec3, yaw: Float = 0f, baby: Boolean = false, random: Random = Random.Default, variant: Int = climate.farmAnimals): Mob {
+fun FlatWorld.spawnMob(
+    kind: MobKind, position: Vec3, yaw: Float = 0f, baby: Boolean = false, random: Random = Random.Default, variant: Int = climate.farmAnimals,
+    spawnEvent: String? = null,
+): Mob {
     val colour = if (kind == MobKind.SHEEP && !baby) weighted(SHEEP_COLOURS[variant], random) else WHITE
     val voice = if (kind.voices.isEmpty()) 0 else random.nextInt(kind.voices.size)
-    return addMob(Mob(newEntityId(), kind, position, yaw, if (kind.climate) variant else 0, voice, baby, colour, mobDefinition(kind), random, itemTags))
+    val mob = addMob(Mob(newEntityId(), kind, position, yaw, if (kind.climate) variant else 0, voice, baby, colour, mobDefinition(kind), random, itemTags, spawnEvent))
+    addRiders(mob, random)
+    return mob
 }
 
 private fun weighted(choices: List<Pair<Int, Int>>, random: Random): Int {
@@ -1702,7 +2141,7 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, playe
     val minds = Minds(mobTerrain, mobFinder, GoalWorld(players, mobs.map { it.kin() }, ++mobTicks, skyDarkness = darkness, mobGriefing = rules.mobGriefing), random)
     val day = (time % DAY_TICKS) !in NIGHT
     for (mob in mobs.toList()) {
-        mob.sense(difficulty.ordinal, day)
+        mob.sense(difficulty.ordinal, day, climate.temperature)
         if (!mob.geared) gear(mob, items, random)
         if (despawned(mob, players, random)) {
             removeMob(mob.id)
@@ -1713,17 +2152,51 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, playe
             // A lead on one that dies drops where it was held: at the knot, if it was tied.
             if (mob.dead && mob.leashHolder != null) dropLead(mob.leashHolder?.let { knots[it] }?.let(::knotAt) ?: mob.position, items, random)
             if (mob.dead) dropLoot(mob, items, random)
+            if (mob.dead) splitSlime(mob, random)
             removeMob(mob.id)
             continue
         }
-        for (act in acts) carryOut(mob, act, news, random)
+        for (act in acts) carryOut(mob, act, news, random, items, players)
+        seatMobRiders(mob)
+        leaveTrail(mob, news)
+        // A silverfish that hid in a block is gone into it.
+        if (mob.hidden) {
+            removeMob(mob.id)
+            continue
+        }
         if (rules.mobGriefing && mob.traits.behaviors.any { it.name == "pickup_items" } && !mob.baby) pickUp(mob, news)
         val into = mob.transformation
         if (into != null && !mob.dead && mob.transformingFor >= into.delay) transform(mob)?.let { made ->
             into.sounds.forEach { news += MobNews(made, sound = it) }
         }
     }
+    keepMobRiders()
     return news
+}
+
+/** The size groups a slime's file gives it by its size. */
+private fun slimeSize(size: Int) = when {
+    size <= 1 -> "spawn_small"
+    size == 2 -> "spawn_medium"
+    else -> "spawn_large"
+}
+
+/**
+ * A slime of size 2 or more that died leaving two to four of half its
+ * size, as the game's does, after Basalt's port: at the middle of the
+ * block it died at, facing its way, whole, and as persistent as it was.
+ */
+private fun FlatWorld.splitSlime(mob: Mob, random: Random) {
+    if (mob.kind != MobKind.SLIME) return
+    val size = mob.traits.variant ?: return
+    if (size < 2) return
+    val at = Vec3(kotlin.math.floor(mob.position.x) + 0.5f, kotlin.math.floor(mob.position.y), kotlin.math.floor(mob.position.z) + 0.5f)
+    repeat(2 + random.nextInt(3)) {
+        val child = spawnMob(mob.kind, at, mob.yaw, random = random)
+        child.runEvent(slimeSize(size / 2))
+        child.health = child.maxHealth
+        child.despawns = mob.despawns
+    }
 }
 
 /** [mob] eating from the crop at [at], with mobGriefing on: it grows back a stage, as a rabbit eats carrots. */
@@ -1755,7 +2228,7 @@ fun FlatWorld.transform(mob: Mob): Mob? {
 }
 
 /** What [mob]'s goals did: breeding with a mate, eating the block under it, or a sound. */
-private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews>, random: Random) {
+private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews>, random: Random, items: ItemStacks, players: List<Seen>) {
     when (act) {
         is GoalAct.Breed -> mobWith(act.partner)?.let { breed(mob, it, news, random) }
         GoalAct.EatGrass -> news += MobNews(mob, doing = MobDoing.EAT_GRASS)
@@ -1770,10 +2243,28 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
         }
         is GoalAct.Sound -> news += MobNews(mob, sound = act.name)
         // It swings, sounds its attack and hits.
-        is GoalAct.Melee -> news += MobNews(mob, sound = ATTACK, doing = MobDoing.SWING, hit = act.target)
-        is GoalAct.Shoot -> mobShoot(mob, act.at, random, news)
+        is GoalAct.Hide -> if (rules.mobGriefing) {
+            val at = BlockPos(act.x, act.y, act.z)
+            val infested = blocks.defaultOf(act.infested)
+            if (infested != null) {
+                this[at] = infested
+                mob.hidden = true
+                news += MobNews(mob, doing = MobDoing.MERGE, changed = at)
+            }
+        }
+        is GoalAct.WakeFriends -> wakeSilverfish(mob, BlockPos(act.x, act.y, act.z), random, news)
+        is GoalAct.Ride -> mobWith(act.vehicle)?.let { rideMob(it, mob, news) }
+        is GoalAct.SpringTrap -> if (!mob.hidden) springTrap(mob, act.player, items, random, news)
+        GoalAct.Vanish -> mob.hidden = true
+        is GoalAct.Melee -> {
+            if (act.boxed) mob.restartAngry(random)
+            news += MobNews(mob, sound = ATTACK, doing = MobDoing.SWING, hit = act.target)
+        }
+        is GoalAct.Shoot -> mobShoot(mob, act.at, act.target, items, random, players, news)
         is GoalAct.Event -> mob.runEvent(act.name)
         is GoalAct.Raid -> raid(mob, BlockPos(act.x, act.y, act.z), news)
+        is GoalAct.TakeBlock -> takeBlock(mob, BlockPos(act.x, act.y, act.z), items, news)
+        is GoalAct.PlaceBlock -> placeBlock(mob, BlockPos(act.x, act.y, act.z), news)
     }
 }
 
@@ -1938,8 +2429,40 @@ private const val MONSTER_FURTHEST = 44
 private const val MONSTER_LIGHT = 7
 
 /** The monsters that appear in the dark, how often each, and how many come together. */
-private val MONSTER_WEIGHTS = listOf(MobKind.ZOMBIE to 100, MobKind.SKELETON to 100, MobKind.SPIDER to 100, MobKind.CREEPER to 100)
-private val PACKS = mapOf(MobKind.ZOMBIE to 2..4, MobKind.SKELETON to 1..3, MobKind.SPIDER to 1..2, MobKind.CREEPER to 1..1)
+private val MONSTER_WEIGHTS = listOf(
+    MobKind.ZOMBIE to 95, MobKind.ZOMBIE_VILLAGER to 5, MobKind.SKELETON to 100, MobKind.SPIDER to 100, MobKind.CREEPER to 100,
+    MobKind.SLIME to 100, MobKind.ENDERMAN to 10, MobKind.WITCH to 5,
+)
+private val PACKS = mapOf(
+    MobKind.ZOMBIE to 2..4, MobKind.ZOMBIE_VILLAGER to 1..1, MobKind.SKELETON to 1..3, MobKind.SPIDER to 1..2, MobKind.CREEPER to 1..1,
+    MobKind.SLIME to 4..4, MobKind.ENDERMAN to 1..4, MobKind.WITCH to 1..1,
+)
+
+/** The swamps, by the numbers the game gives biomes, where the bogged come among the skeletons. */
+private val SWAMPS = setOf(6, 134, 191)
+
+/** How high a slime chunk's slimes appear, and how much rarer they are in a flat world, as the game has it. */
+private const val SLIME_TOP = 38
+private const val FLAT_SLIME_ODDS = 4
+
+/**
+ * A slime chunk, where slimes appear deep down in any light, as the game
+ * picks them, after Basalt's port: the first draw of a Mersenne Twister
+ * seeded by the chunk's place is a multiple of ten.
+ */
+fun slimeChunk(cx: Int, cz: Int): Boolean {
+    val mt = IntArray(398)
+    mt[0] = cz xor (cx * 522133279)
+    for (i in 1 until mt.size) mt[i] = 1812433253 * (mt[i - 1] xor (mt[i - 1] ushr 30)) + i
+    val y = (mt[0] and 0x80000000.toInt()) or (mt[1] and 0x7fffffff)
+    var v = mt[397] xor (y ushr 1)
+    if (y and 1 != 0) v = v xor 0x9908b0df.toInt()
+    v = v xor (v ushr 11)
+    v = v xor ((v shl 7) and 0x9d2c5680.toInt())
+    v = v xor ((v shl 15) and 0xefc60000.toInt())
+    v = v xor (v ushr 18)
+    return Integer.toUnsignedLong(v) % 10 == 0L
+}
 
 /**
  * Monsters appearing in the dark near the players standing at [players],
@@ -1959,15 +2482,20 @@ fun FlatWorld.spawnMonsters(players: List<Vec3>, random: Random = Random.Default
         var kind = MobKind.entries[weighted(MONSTER_WEIGHTS.map { it.first.ordinal to it.second }, random)]
         if (kind == MobKind.ZOMBIE && !climate.wet && climate.temperature >= 1.5f && random.nextInt(5) != 0) kind = MobKind.HUSK
         if (kind == MobKind.SKELETON && (climate.snowCover > 0 || climate.temperature < 0.15f) && random.nextInt(5) != 0) kind = MobKind.STRAY
+        if (kind == MobKind.SKELETON && biome in SWAMPS && random.nextBoolean()) kind = MobKind.BOGGED
+        // Slimes come deep in slime chunks, in any light, and in a flat world a quarter as often.
+        val slime = kind == MobKind.SLIME
+        if (slime && random.nextInt(FLAT_SLIME_ODDS) != 0) continue
         val angle = random.nextDouble(0.0, 2 * Math.PI)
         val distance = random.nextInt(MONSTER_NEAREST, MONSTER_FURTHEST + 1)
         val centreX = player.x + kotlin.math.cos(angle) * distance
         val centreZ = player.z + kotlin.math.sin(angle) * distance
-        val pack = PACKS.getValue(MobKind.entries.first { it == kind || it == MobKind.ZOMBIE && kind == MobKind.HUSK || it == MobKind.SKELETON && kind == MobKind.STRAY })
+        val pack = PACKS.getValue(MobKind.entries.first { it == kind || it == MobKind.ZOMBIE && kind == MobKind.HUSK || it == MobKind.SKELETON && (kind == MobKind.STRAY || kind == MobKind.BOGGED) })
         repeat(random.nextInt(pack.first, pack.last + 1)) {
             val x = kotlin.math.floor(centreX).toInt() + random.nextInt(-PACK_SPREAD, PACK_SPREAD + 1)
             val z = kotlin.math.floor(centreZ).toInt() + random.nextInt(-PACK_SPREAD, PACK_SPREAD + 1)
-            val (ground, wet) = darkGround(x, kotlin.math.floor(player.y).toInt(), z) ?: return@repeat
+            val (ground, wet) = darkGround(x, kotlin.math.floor(player.y).toInt(), z, dark = !slime) ?: return@repeat
+            if (slime && (wet || ground + 1 > SLIME_TOP || !slimeChunk(x shr 4, z shr 4))) return@repeat
             // Under water, the drowned come instead.
             val made = if (wet) MobKind.DROWNED else kind
             val at = Vec3(x + 0.5f, ground + 1f, z + 0.5f)
@@ -1985,7 +2513,7 @@ fun FlatWorld.spawnMonsters(players: List<Vec3>, random: Random = Random.Default
  * for a monster above it, and whether it's under water at least two deep,
  * where the drowned appear, or null if there's none.
  */
-private fun FlatWorld.darkGround(x: Int, y: Int, z: Int): Pair<Int, Boolean>? {
+private fun FlatWorld.darkGround(x: Int, y: Int, z: Int, dark: Boolean = true): Pair<Int, Boolean>? {
     var water = 0
     for (height in minOf(MAX_Y, y + GROUND_SEARCH) downTo maxOf(MIN_Y, y - GROUND_SEARCH)) {
         val pos = BlockPos(x, height, z)
@@ -2002,7 +2530,7 @@ private fun FlatWorld.darkGround(x: Int, y: Int, z: Int): Pair<Int, Boolean>? {
         if (collisionAt(pos).none { it.max[1] >= height + 1.0 }) return null
         if (water in 1 until 2) return null
         val above = BlockPos(x, height + 1, z)
-        return (height to (water >= 2)).takeIf { blockLightAt(above) == 0 && internalLightAt(above) <= MONSTER_LIGHT }
+        return (height to (water >= 2)).takeIf { !dark || blockLightAt(above) == 0 && internalLightAt(above) <= MONSTER_LIGHT }
     }
     return null
 }

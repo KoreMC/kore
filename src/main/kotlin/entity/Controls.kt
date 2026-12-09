@@ -48,6 +48,9 @@ class Controls {
     internal val lastPosition = FloatArray(3)
     /** `minecraft:movement.skip`'s hops, a rabbit's. */
     internal val hopper = Hopper()
+    /** `minecraft:movement.jump`'s ticks to its next hop, a slime's, drawn on its first tick, and the yaw a slime goal turns it to. */
+    internal var slimeDelay: Int? = null
+    var lookYaw: Float? = null
 }
 
 /**
@@ -175,7 +178,46 @@ private fun Mover.turnYaw(dx: Float, dz: Float, newSpeed: Float): Float {
 /** The move control its `minecraft:movement.*` component gives it. Kore has the basic one so far, which every walker uses. */
 fun Mover.moveControl() {
     val jump = traits.dynamicJump
-    if (traits.movement == "skip" && jump != null) hopControl(jump) else basicControl()
+    when {
+        traits.movement == "skip" && jump != null -> hopControl(jump)
+        traits.movement == "jump" -> slimeControl()
+        else -> basicControl()
+    }
+}
+
+/**
+ * `minecraft:movement.jump`, the slime move control, after Basalt's port of
+ * the game's: it turns to what a goal turns it to, or looks at, and on the
+ * ground waits out a random delay standing still, then hops forward.
+ */
+private fun Mover.slimeControl() {
+    val (low, high) = traits.jumpDelay
+    fun draw() = (((high - low) * kotlin.random.Random.nextFloat() + low) * 20).toInt()
+    if (controls.slimeDelay == null) controls.slimeDelay = draw()
+    val turnTo = controls.lookYaw ?: controls.look?.let { atan2(it[2] - position[2], it[0] - position[0]) * DEGREES - 90f }
+        ?: controls.wanted?.takeIf { (it[0] - position[0]) * (it[0] - position[0]) + (it[2] - position[2]) * (it[2] - position[2]) > 0.01f }
+            ?.let { atan2(it[2] - position[2], it[0] - position[0]) * DEGREES - 90f }
+    controls.lookYaw = null
+    if (turnTo != null) yaw = approach(yaw, turnTo, MAX_TURN)
+    headYaw = yaw
+    bodyYaw = yaw
+    controls.walkSpeed = null
+    if (controls.wanted == null) {
+        input[2] = 0f
+        return
+    }
+    val modifier = controls.wantedSpeed
+    controls.wanted = null
+    input[2] = modifier * speed()
+    if (!onGround) return
+    val left = controls.slimeDelay ?: 0
+    controls.slimeDelay = left - 1
+    if (left > 1) {
+        input[2] = 0f
+        return
+    }
+    controls.slimeDelay = draw()
+    jumping = true
 }
 
 /** A hop: the speed set to 1.5 times its kind's reach, and its animation. */

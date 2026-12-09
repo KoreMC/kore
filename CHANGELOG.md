@@ -64,6 +64,46 @@ Each release, newest first, with the client version it's for. What's done since 
   10, or when its holder dies. One whose holder leaves waits for them, across restarts too. Clicking a fence ties the player's led mobs to it, with a knot, which is saved: hitting the
   knot or breaking the fence lets them go, and using the knot takes them back. A lead drops when its mob dies
 - Llama caravans: a llama joins a led llama, or the last of a caravan, within 9 blocks, following it, up to ten
+- Bogged, parched, zombie villagers, silverfish and endermites, from their files: the bogged's arrows poison, and the
+  parched's weaken
+- Witches. They throw splash potions at players, picking one for them: slowness at a distance, poison while they're healthy, harming
+  otherwise, and weakness now and then up close. They drink potions themselves, held up as they do: water breathing under water,
+  fire resistance when burning, healing when hurt, and swiftness to close in. Mobs take potion effects now, drunk or splashed, a
+  player's too: healing heals and harming hurts, the other way about for the undead, and speed, slowness, regeneration, poison and
+  fire resistance work on them
+- Slimes. They hop, waiting between hops, faster when after a player, turn about on their own, and hurt players they touch, as
+  big as they are. They squish as they hop and splat as they land, every size hops a block and a quarter high as on BDS, and
+  their hops never hurt them. A big one that dies splits into two to four of half its size. They appear deep in slime chunks, in any light,
+  a quarter as often in a flat world
+- Endermen. Looked in the eyes, they come for whoever looked, unless they wear a carved pumpkin. They teleport about at random, out
+  of bright sunlight, towards a player far off, away from a hurt, as water and rain hurt them, and away from arrows, which miss
+  them. Angry, they open their mouths, and stay angry while they keep hitting, calming 25 seconds after their last
+  hit, as BDS does. A block they carry shows in their hands. Now
+  and then they pick up a block near them, dirt, sand, flowers and the like, carry it, and put it down somewhere, unless
+  mobGriefing is off; one that dies drops what it carried
+- Silverfish hide in stone, cobblestone and bricks nearby, turning them infested, unless mobGriefing is off. One that's hurt
+  calls those hiding within ten blocks out of their blocks, and mining an infested block without Silk Touch lets one out
+- Mobs show what they're doing as BDS does: walking, swimming, climbing walls, breathing, being tempted, with their air shown
+- Mobs ride mobs: a baby zombie jockey looks for a chicken and gets on, and the mount walks after its rider's target. A mob that
+  comes with riders, as a camel husk with its husk and parched, has them on it from the start
+- Snow golems, from their files: they leave snow where they walk in a cool enough biome, and throw snowballs at monsters, which
+  hurt blazes. A carved pumpkin or jack o'lantern set on two snow blocks makes one
+- Iron golems: they go for monsters near them, closing in, and their blows throw what they hit up in the air. A pumpkin set on a T
+  of four iron blocks, with nothing in the corners, makes one. Mobs fight mobs now: monsters go for golems too
+- Polar bears: one that's hurt rears up and comes down on whoever hurt it
+- Armadillos, camel husks, zombie horses, skeleton horses and trader llamas, from their files. A skeleton trap horse springs when a
+  player comes within ten blocks, with lightning, into four skeleton horses tamed to them, each ridden by a skeleton in an iron
+  helmet off peaceful
+- Mobs whose files give their attack damage as a range, as an iron golem's, hit by it, where before they did no harm
+- Mobs' properties reach players as BDS sends them: every entity whose file keeps properties in step with the client is
+  named to it as players join, and a mob's values go out as they change, so an armadillo shows rolled up or not, where before
+  the client couldn't read them. Properties an event sets now land the tick after, as the game's do, where before they never did
+- Mobs' `entity_sensor` runs, as Basalt's: an armadillo rolls up when an undead mob comes near, or a player who's sprinting,
+  riding or hurt it, and unrolls once they're gone. Filters ask whether a mob is panicking, and whether the other last hurt it
+- A mob's health shows as it's hurt or heals, as BDS sends it, so an iron golem cracks as it's hurt
+- A snowball or egg that hits a mob flinches it, as if hurt, as well as shoving it, taking nothing, as on BDS
+- Endermen, witches, zombie villagers and slimes join the monsters that appear in the dark, and in swamps the bogged among the
+  skeletons. Mobs' `hurt_on_condition` hurts them, as water does an enderman
 - Picking a mob gives its spawn egg, as picking a block gives the block: from the inventory, or in creative, a new one
 - Mobs' entity files now sense what's around them: how bright it is, their target coming near or getting away, and anger running out
 - Rabbits no longer hop back and forth while fleeing: a hop carried them past the point they aimed for, and they turned back for it

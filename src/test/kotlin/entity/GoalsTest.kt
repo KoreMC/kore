@@ -33,6 +33,7 @@ private class TestMob(definition: EntityDefinition, override val id: Long, x: Fl
     override var health = 10f
     override val mover: Mover
     override val sitting = false
+    override val heldItem get() = org.koremc.entity.AIR
 
     init {
         run.init(event, Probe(this, world))
@@ -90,7 +91,7 @@ class GoalsTest {
         run(world, listOf(cow), 1)
         // In component order, as the game's selector keeps them; by priority they're the file's.
         val goals = cow.brain.goals.sortedBy { it.priority }.map { it.goal::class.simpleName }
-        assertEquals(listOf("FloatGoal", "PanicGoal", "BreedGoal", "TemptGoal", "FollowParentGoal", "StrollGoal", "LookAtPlayerGoal", "RandomLookGoal"), goals)
+        assertEquals(listOf("FloatGoal", "PanicGoal", "MountPathingGoal", "BreedGoal", "TemptGoal", "FollowParentGoal", "StrollGoal", "LookAtPlayerGoal", "RandomLookGoal"), goals)
         assertEquals(1, goals.count { it == "BreedGoal" }, "a group's breed takes the base one's place")
     }
 

@@ -739,6 +739,349 @@ class MobsTest {
     }
 
     @Test
+    fun `bogged, parched, zombie villagers, silverfish and endermites run from their files`() {
+        world.time = 18000
+        val player = Seen(1001, floatArrayOf(6.5f, ground, 0.5f))
+        for (kind in listOf(MobKind.BOGGED, MobKind.PARCHED, MobKind.ZOMBIE_VILLAGER, MobKind.SILVERFISH, MobKind.ENDERMITE)) {
+            val mob = world.spawnMob(kind, Vec3(0.5f, ground, 40.5f), random = Random(1))
+            val near = player.copy(feet = floatArrayOf(6.5f, ground, 40.5f))
+            var acted = false
+            for (t in 0 until 300) {
+                val news = world.tickMobs(items, Random(t), listOf(near))
+                if (news.any { it.mob === mob && it.hit != null } || world.projectiles.any { it.thrower == mob.id }) acted = true
+            }
+            assertTrue(acted, "$kind went for them")
+            world.removeMob(mob.id)
+            world.projectiles.toList().forEach { world.removeProjectile(it.id) }
+        }
+        assertEquals("minecraft:zombie_villager_spawn_egg", MobKind.ZOMBIE_VILLAGER.spawnEgg)
+    }
+
+    @Test
+    fun `a witch throws a potion picked for its target`() {
+        val witch = world.spawnMob(MobKind.WITCH, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        val player = Seen(1001, floatArrayOf(6.5f, ground, 0.5f))
+        world.time = 18000
+        var thrown: Projectile? = null
+        for (t in 0 until 400) {
+            world.tickMobs(items, Random(t), listOf(player))
+            thrown = world.projectiles.firstOrNull { it.thrower == witch.id }
+            if (thrown != null) break
+        }
+        assertNotNull(thrown, "it threw")
+        assertEquals(ProjectileKind.SPLASH_POTION, thrown.kind)
+        // Healthy and unpoisoned, and nearer than eight blocks: poison.
+        assertEquals(25, thrown.potion)
+    }
+
+    @Test
+    fun `a burning witch drinks fire resistance`() {
+        val witch = world.spawnMob(MobKind.WITCH, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        var held = false
+        for (t in 0 until 600) {
+            witch.setOnFire(100)
+            world.tickMobs(items, Random(t))
+            if (witch.heldItem == "minecraft:potion") held = true
+            if (witch.effects[Effect.FIRE_RESISTANCE] != null) break
+        }
+        assertTrue(held, "it held the potion up")
+        assertNotNull(witch.effects[Effect.FIRE_RESISTANCE])
+        assertTrue("fire_resistance" in witch.effectNames)
+    }
+
+    @Test
+    fun `a splash of healing heals a mob, and harms the undead`() {
+        val cow = world.spawnMob(MobKind.COW, Vec3(0.5f, ground, 0.5f))
+        val zombie = world.spawnMob(MobKind.ZOMBIE, Vec3(4.5f, ground, 0.5f))
+        cow.health = 2f
+        val news = mutableListOf<MobNews>()
+        cow.takePotion(21, 1.0, news)
+        zombie.takePotion(21, 1.0, news)
+        assertEquals(6f, cow.health)
+        assertTrue(zombie.health < zombie.maxHealth)
+    }
+
+    @Test
+    fun `a slime hops after a player, hurts them by touch, and a big one splits when it dies`() {
+        val slime = world.spawnMob(MobKind.SLIME, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        slime.runEvent("spawn_large")
+        slime.health = slime.maxHealth
+        assertEquals(4, slime.traits.variant)
+        val player = Seen(1001, floatArrayOf(6.5f, ground, 0.5f))
+        var hit = false
+        var airborne = false
+        var top = ground
+        for (t in 0 until 300) {
+            val news = world.tickMobs(items, Random(t), listOf(player))
+            if (!slime.mover.onGround) airborne = true
+            top = maxOf(top, slime.position.y)
+            if (news.any { it.mob === slime && it.hit == 1001L }) hit = true
+        }
+        assertTrue(airborne, "it hopped")
+        // A big slime hops as high as a small one, a block and a quarter: BDS jumps them all at 0.42.
+        assertTrue(top - ground in 1.2f..1.3f, "it hopped ${top - ground} high")
+        assertEquals(slime.maxHealth, slime.health, "its hops' landings didn't hurt it")
+        assertTrue(org.koremc.mobExtra(slime).any { it is org.koremc.protocol.ByteItem && it.id == ActorDataId.SLIME_JUMP && it.value > 0 }, "its jump state shown")
+        assertTrue(hit, "it hurt them by touch: ${slime.position}")
+        slime.hurt(100f, mutableListOf())
+        repeat(40) { world.tickMobs(items, Random(900 + it)) }
+        val children = world.mobs.filter { it.kind == MobKind.SLIME }
+        assertTrue(children.size in 2..4, "it split: ${children.size}")
+        assertTrue(children.all { it.traits.variant == 2 && it.health == it.maxHealth })
+    }
+
+    @Test
+    fun `slime chunks are a tenth of them, as the game picks them`() {
+        assertTrue(slimeChunk(-1, 0))
+        assertTrue(slimeChunk(0, 4))
+        assertFalse(slimeChunk(0, 0))
+        var count = 0
+        for (x in -50 until 50) for (z in -50 until 50) if (slimeChunk(x, z)) count++
+        assertEquals(1050, count)
+    }
+
+    @Test
+    fun `an enderman stared at makes the player its target and gets angry`() {
+        val enderman = world.spawnMob(MobKind.ENDERMAN, Vec3(5.5f, ground, 0.5f), random = Random(1))
+        enderman.ender.timer = 100000
+        var targeted = false
+        for (t in 0 until 60) {
+            // The player keeps looking at its eyes, wherever it went.
+            val eye = enderman.mover.eye()
+            val dx = eye[0] - 0.5f
+            val dy = eye[1] - (ground + 1.62f)
+            val dz = eye[2] - 0.5f
+            val yaw = Math.toDegrees(kotlin.math.atan2(-dx, dz).toDouble()).toFloat()
+            val pitch = -Math.toDegrees(kotlin.math.atan2(dy, kotlin.math.hypot(dx, dz)).toDouble()).toFloat()
+            world.tickMobs(items, Random(t), listOf(Seen(1001, floatArrayOf(0.5f, ground, 0.5f), pitch = pitch, yaw = yaw)))
+            if (enderman.brain.target == 1001L) {
+                targeted = true
+                break
+            }
+        }
+        assertTrue(targeted, "it noticed")
+        // Its target taken, it turns angry, and opens its mouth.
+        repeat(3) { world.tickMobs(items, Random(100 + it), listOf(Seen(1001, floatArrayOf(0.5f, ground, 0.5f)))) }
+        assertNotNull(enderman.traits.angry, "angry")
+        assertTrue(25 in enderman.shownMarkers, "its mouth open")
+    }
+
+    @Test
+    fun `an angry enderman stays angry while it keeps hitting, and calms 25 seconds on when it can't`() {
+        // One stands by the player it's angry at, the other has no way to reach them: as BDS does it.
+        val near = world.spawnMob(MobKind.ENDERMAN, Vec3(1.5f, ground, 0.5f), random = Random(1))
+        val far = world.spawnMob(MobKind.ENDERMAN, Vec3(40.5f, ground, 0.5f), random = Random(2))
+        for (e in listOf(near, far)) {
+            e.ender.timer = 100000
+            e.brain.target = 1001
+        }
+        far.brain.target = 1002
+        var nearCalm = -1
+        var farCalm = -1
+        for (t in 0 until 800) {
+            near.teleport(Vec3(1.5f, ground, 0.5f))
+            far.teleport(Vec3(40.5f, ground, 0.5f))
+            world.tickMobs(items, Random(t), listOf(Seen(1001, floatArrayOf(0.5f, ground, 0.5f)), Seen(1002, floatArrayOf(40.5f, ground + 40, 0.5f))))
+            if (nearCalm < 0 && near.brain.target == null) nearCalm = t
+            if (farCalm < 0 && far.brain.target == null) farCalm = t
+        }
+        assertEquals(-1, nearCalm, "the one hitting stayed angry")
+        assertTrue(farCalm in 490..510, "the other calmed at 25 seconds: $farCalm")
+    }
+
+    @Test
+    fun `an armadillo rolls up when a player sprints near, and unrolls once they're gone, showing its state`() {
+        val armadillo = world.spawnMob(MobKind.ARMADILLO, Vec3(8.5f, ground, 8.5f), random = Random(1))
+        // Its rolled-up state is its one synced property, by its place among them, unrolled first.
+        assertEquals(listOf(0 to 0), armadillo.shownProperties)
+        val runner = Seen(1001, floatArrayOf(11.5f, ground, 8.5f), sprinting = true)
+        var rolled = false
+        for (t in 0 until 40) {
+            world.tickMobs(items, Random(t), listOf(runner))
+            if (armadillo.shownProperties.single().second != 0) rolled = true
+            if (rolled) break
+        }
+        assertTrue(rolled, "it rolled up")
+        assertTrue(armadillo.reshaped || armadillo.propertiesChanged().not(), "the change goes out")
+        var unrolled = false
+        for (t in 0 until 2400) {
+            world.tickMobs(items, Random(100 + t))
+            if (armadillo.shownProperties.single().second == 0) unrolled = true
+            if (unrolled) break
+        }
+        assertTrue(unrolled, "it unrolled with nobody about")
+    }
+
+    @Test
+    fun `a mob's health shows again once it changes`() {
+        val golem = world.spawnMob(MobKind.IRON_GOLEM, Vec3(8.5f, ground, 8.5f), random = Random(1))
+        golem.shown()
+        assertFalse(golem.healthChanged)
+        golem.hurt(30f, mutableListOf(), byPlayer = true, attacker = 1001)
+        assertTrue(golem.healthChanged, "its cracks show")
+        golem.shown()
+        assertFalse(golem.healthChanged)
+    }
+
+    @Test
+    fun `a camel husk spawned with its riders carries a husk and a parched`() {
+        val husk = world.spawnMob(MobKind.CAMEL_HUSK, Vec3(8.5f, ground, 8.5f), random = Random(1), spawnEvent = "minecraft:spawn_with_rider")
+        val riders = husk.seats?.riders?.map { rider -> world.mobs.first { it.id == rider.id }.kind }
+        assertEquals(listOf(MobKind.HUSK, MobKind.PARCHED), riders)
+        repeat(3) { world.tickMobs(items, Random(it)) }
+        assertTrue(world.mobs.filter { it.kind != MobKind.CAMEL_HUSK }.all { it.vehicleId == husk.id && it.position.y > husk.position.y }, "both sit up on it")
+    }
+
+    @Test
+    fun `a snow golem leaves snow where it walks, in a cool enough biome`() {
+        world.spawnMob(MobKind.SNOW_GOLEM, Vec3(8.5f, ground, 8.5f), random = Random(1))
+        repeat(200) { world.tickMobs(items, Random(it)) }
+        val g = ground.toInt()
+        val snow = (-8..24).sumOf { x -> (-8..24).count { z -> world.stateAt(BlockPos(x, g, z))?.name == "minecraft:snow_layer" } }
+        assertTrue(snow > 0, "it left snow")
+    }
+
+    @Test
+    fun `a snow golem throws snowballs at a monster`() {
+        val golem = world.spawnMob(MobKind.SNOW_GOLEM, Vec3(8.5f, ground, 8.5f), random = Random(1))
+        val zombie = world.spawnMob(MobKind.ZOMBIE, Vec3(14.5f, ground, 8.5f), random = Random(2))
+        zombie.mover.ownSpeed = 0f
+        var thrown = false
+        for (t in 0 until 200) {
+            world.tickMobs(items, Random(t))
+            if (world.projectiles.any { it.kind == ProjectileKind.SNOWBALL && it.thrower == golem.id }) thrown = true
+            if (thrown) break
+        }
+        assertTrue(thrown, "it threw a snowball")
+    }
+
+    @Test
+    fun `a pumpkin on two snow blocks is a snow golem, and on a T of iron an iron golem`() {
+        val g = ground.toInt()
+        world[BlockPos(2, g, 2)] = block("minecraft:snow")
+        world[BlockPos(2, g + 1, 2)] = block("minecraft:snow")
+        world[BlockPos(2, g + 2, 2)] = block("minecraft:carved_pumpkin")
+        val (broken, golem) = world.golemBuilt(BlockPos(2, g + 2, 2)) ?: error("no golem")
+        assertEquals(MobKind.SNOW_GOLEM, golem.kind)
+        assertEquals(3, broken.size)
+        assertEquals("minecraft:air", world.stateAt(BlockPos(2, g + 1, 2))?.name)
+        for (at in listOf(BlockPos(8, g, 8), BlockPos(8, g + 1, 8), BlockPos(7, g + 1, 8), BlockPos(9, g + 1, 8))) world[at] = block("minecraft:iron_block")
+        world[BlockPos(8, g + 2, 8)] = block("minecraft:lit_pumpkin")
+        val (_, iron) = world.golemBuilt(BlockPos(8, g + 2, 8)) ?: error("no iron golem")
+        assertEquals(MobKind.IRON_GOLEM, iron.kind)
+        assertEquals(g.toFloat(), iron.position.y, 0.01f)
+        // A block in a corner spoils it.
+        for (at in listOf(BlockPos(20, g, 20), BlockPos(20, g + 1, 20), BlockPos(19, g + 1, 20), BlockPos(21, g + 1, 20), BlockPos(19, g, 20))) world[at] = block("minecraft:iron_block")
+        world[BlockPos(20, g + 2, 20)] = block("minecraft:carved_pumpkin")
+        assertEquals(null, world.golemBuilt(BlockPos(20, g + 2, 20)))
+    }
+
+    @Test
+    fun `an iron golem fights a zombie and throws it up`() {
+        // At night, so the zombie isn't burning.
+        world.time = 18000
+        val golem = world.spawnMob(MobKind.IRON_GOLEM, Vec3(8.5f, ground, 8.5f), random = Random(1))
+        val zombie = world.spawnMob(MobKind.ZOMBIE, Vec3(11.5f, ground, 8.5f), random = Random(2))
+        var thrown = false
+        for (t in 0 until 300) {
+            val news = world.tickMobs(items, Random(t))
+            for (hit in news.filter { it.hit == zombie.id && it.mob === golem }) world.mobHitsMob(golem, zombie, Random(t), mutableListOf())
+            if (zombie.mover.velocity[1] > 0.3f) thrown = true
+            if (zombie.dead || thrown) break
+        }
+        assertTrue(thrown || zombie.dead, "the golem hit it hard")
+        assertEquals(golem.id, zombie.brain.hurtBy?.first)
+    }
+
+    @Test
+    fun `a hurt polar bear rears up and stomps`() {
+        val bear = world.spawnMob(MobKind.POLAR_BEAR, Vec3(8.5f, ground, 8.5f), random = Random(1))
+        bear.brain.hurtBy = 1001L to world.mobTicks
+        var reared = false
+        var hit = false
+        for (t in 0 until 200) {
+            val news = world.tickMobs(items, Random(t), listOf(Seen(1001, floatArrayOf(10.5f, ground, 8.5f))))
+            if (bear.brain.standing) reared = true
+            if (news.any { it.hit == 1001L }) hit = true
+            if (hit) break
+        }
+        assertTrue(reared, "it stood up")
+        assertTrue(hit, "and came down on them")
+    }
+
+    @Test
+    fun `a skeleton trap springs into four ridden horses when a player comes near`() {
+        val trap = world.spawnMob(MobKind.SKELETON_HORSE, Vec3(8.5f, ground, 8.5f), random = Random(1), spawnEvent = "minecraft:set_trap")
+        var news = emptyList<MobNews>()
+        for (t in 0 until 20) {
+            news = world.tickMobs(items, Random(t), listOf(Seen(1001, floatArrayOf(12.5f, ground, 8.5f))))
+            if (news.any { it.bolt != null }) break
+        }
+        assertTrue(news.any { it.bolt != null }, "lightning came down")
+        assertTrue(world.mobs.none { it === trap }, "the trap is gone")
+        val horses = world.mobs.filter { it.kind == MobKind.SKELETON_HORSE }
+        assertEquals(4, horses.size)
+        assertTrue(horses.all { it.owner == 1001L && it.seats?.riders?.size == 1 }, "tamed to them, each ridden")
+    }
+
+    @Test
+    fun `a silverfish hides in stone, and a hit one wakes those hiding around it`() {
+        val g = ground.toInt()
+        // Stone on every side of it, below too: wherever it looks, it can hide.
+        for (x in -1..1) for (z in -1..1) for (y in g - 1..g + 1) if (x != 0 || z != 0 || y == g - 1) world[BlockPos(x, y, z)] = block("minecraft:stone")
+        val hider = world.spawnMob(MobKind.SILVERFISH, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        var hid = false
+        for (t in 0 until 600) {
+            world.tickMobs(items, Random(t))
+            if (world.mobs.none { it === hider }) {
+                hid = true
+                break
+            }
+        }
+        assertTrue(hid, "it hid")
+        assertTrue((-1..1).any { x -> (-1..1).any { z -> (g - 1..g + 1).any { y -> world.stateAt(BlockPos(x, y, z))?.name == "minecraft:infested_stone" } } }, "in an infested block")
+        // One hit nearby calls out the hidden one.
+        val caller = world.spawnMob(MobKind.SILVERFISH, Vec3(4.5f, ground, 4.5f), random = Random(2))
+        caller.brain.hurtBy = 1001L to world.mobTicks
+        repeat(30) { world.tickMobs(items, Random(100 + it), listOf(Seen(1001, floatArrayOf(8.5f, ground, 8.5f)))) }
+        assertEquals(2, world.mobs.count { it.kind == MobKind.SILVERFISH }, "the hidden one came out")
+    }
+
+    @Test
+    fun `a baby zombie jockey finds a chicken and rides it`() {
+        val zombie = world.spawnMob(MobKind.ZOMBIE, Vec3(8.5f, ground, 8.5f), random = Random(1))
+        zombie.runEvent("minecraft:as_baby_jockey")
+        val chicken = world.spawnMob(MobKind.CHICKEN, Vec3(12.5f, ground, 8.5f), random = Random(2))
+        for (t in 0 until 200) {
+            world.tickMobs(items, Random(t))
+            if (zombie.vehicleId != null) break
+        }
+        assertEquals(chicken.id, zombie.vehicleId, "it got on")
+        assertEquals(listOf(zombie.id), chicken.seats?.riders?.map { it.id })
+        repeat(5) { world.tickMobs(items, Random(500 + it)) }
+        assertEquals(chicken.position.x, zombie.position.x, 0.01f, "it sits on the chicken")
+        assertTrue(zombie.position.y > chicken.position.y, "on top of it")
+    }
+
+    @Test
+    fun `rain hurts an enderman, and it carries blocks it takes and puts down`() {
+        val enderman = world.spawnMob(MobKind.ENDERMAN, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        world.weather.raining = true
+        repeat(20) { world.tickMobs(items, Random(it)) }
+        assertTrue(enderman.health < enderman.maxHealth, "the rain hurt it")
+        world.weather.raining = false
+        val at = BlockPos(3, ground.toInt(), 3)
+        world[at] = block("minecraft:dirt")
+        world.takeBlock(enderman, at, items, mutableListOf())
+        assertEquals("minecraft:dirt", enderman.mainhand?.item?.name)
+        assertEquals(block("minecraft:dirt").networkId, enderman.carriedBlock)
+        assertEquals("minecraft:air", world.stateAt(at)?.name)
+        world.placeBlock(enderman, BlockPos(-3, ground.toInt(), -3), mutableListOf())
+        assertNull(enderman.mainhand)
+        assertEquals("minecraft:dirt", world.stateAt(BlockPos(-3, ground.toInt(), -3))?.name)
+    }
+
+    @Test
     fun `a led cow follows its holder, and the lead breaks and drops when they get too far`() {
         val cow = world.spawnMob(MobKind.COW, Vec3(0.5f, ground, 0.5f), random = Random(1))
         cow.leashHolder = 1001

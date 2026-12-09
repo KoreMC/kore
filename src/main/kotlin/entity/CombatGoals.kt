@@ -15,7 +15,7 @@ private fun targetTypes(v: JsonElement?) = v.at("entity_types").objects().map { 
 internal fun targetable(seen: Seen) = seen.visible && seen.health > 0 && !seen.creative
 
 /** Who a mob's target is now, as the world sees them, if they're still there to target. */
-internal fun GoalMob.targetSeen(cx: GoalContext) = brain.target?.let { id -> cx.world.players.find { it.id == id } }?.takeIf(::targetable)
+internal fun GoalMob.targetSeen(cx: GoalContext) = brain.target?.let(cx.world::find)?.takeIf(::targetable)
 
 /**
  * `behavior.nearest_attackable_target`, after Basalt and the game's: now
@@ -38,7 +38,9 @@ class NearestAttackableTargetGoal(v: JsonElement?) : Goal(0) {
 
     private fun pick(mob: GoalMob, cx: GoalContext): Seen? {
         val at = mob.mover.position
-        return cx.world.players.filter(::targetable).mapNotNull { seen ->
+        // Players and the other mobs alike, as Basalt's candidates: a golem's monsters, a zombie's golems.
+        val mobs = cx.world.kin.asSequence().filter { it.alive && it.id != mob.id }.map { it.seen() }
+        return (cx.world.players.asSequence().filter(::targetable) + mobs).mapNotNull { seen ->
             val type = types.firstOrNull { type -> type.filters?.let { mob.passesWith(it, seen) } != false } ?: return@mapNotNull null
             val r = reach(type)
             if (dist2(at, seen.feet) > r * r) return@mapNotNull null
@@ -93,7 +95,7 @@ class HurtByTargetGoal(v: JsonElement?) : Goal(0) {
     override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
         val (by, at) = mob.brain.hurtBy ?: return false
         if (at == answered) return false
-        val seen = cx.world.players.find { it.id == by }?.takeIf(::targetable) ?: return false
+        val seen = (cx.world.players.find { it.id == by }?.takeIf(::targetable) ?: cx.world.kin(by)?.takeIf { it.alive }?.seen()) ?: return false
         if (types.isNotEmpty() && types.none { type -> type.filters?.let { mob.passesWith(it, seen) } != false }) return false
         answered = at
         mob.brain.target = seen.id
@@ -121,11 +123,11 @@ class HurtByTargetGoal(v: JsonElement?) : Goal(0) {
  * reach: by distance, or for the box attack when its box, grown sideways,
  * meets theirs. Its first hit waits a second.
  */
-class MeleeAttackGoal(v: JsonElement?, private val boxed: Boolean) : Goal(MOVE or LOOK) {
+open class MeleeAttackGoal(v: JsonElement?, private val boxed: Boolean) : Goal(MOVE or LOOK) {
     private val speed = v.at("speed_multiplier").float(1f)
     private val track = v.at("track_target").boolean(false)
     private val reach = v.at("reach_multiplier").float(REACH)
-    private val cooldownTime = v.at("cooldown_time").seconds(1f)
+    protected val cooldownTime = v.at("cooldown_time").seconds(1f)
     private val attackOnce = v.at("attack_once").boolean(false)
     private val fov = v.at("melee_fov").float(90f)
     private val pathTime = v.at("path_time").range(4f to 11f).let { it.first.toInt() to it.second.toInt() }
@@ -138,7 +140,7 @@ class MeleeAttackGoal(v: JsonElement?, private val boxed: Boolean) : Goal(MOVE o
     private val pitchTurn = v.at("x_max_rotation").float(30f)
     private val horizontalReach = v.at("horizontal_reach").float(BOX_REACH)
     private var target: Long? = null
-    private var cooldown = FIRST_COOLDOWN
+    protected var cooldown = FIRST_COOLDOWN
     private var repath = 0
     private var done = false
 
@@ -170,7 +172,7 @@ class MeleeAttackGoal(v: JsonElement?, private val boxed: Boolean) : Goal(MOVE o
         mob.mover.stopNav()
     }
 
-    private fun reach2(mob: GoalMob, seen: Seen): Float {
+    protected fun reach2(mob: GoalMob, seen: Seen): Float {
         val w = maxOf(mob.mover.width, MIN_WIDTH)
         val r = reach * w
         return r * r + seen.width
@@ -208,12 +210,16 @@ class MeleeAttackGoal(v: JsonElement?, private val boxed: Boolean) : Goal(MOVE o
             inReach = cooldown <= 0 && d2 <= reach2(mob, seen)
         }
         if ((track || visible) && repath <= 0) chase(mob, cx, seen, d2)
+        if (strikes(mob, cx, seen)) return
         // Right at their feet, which way they lie hardly matters.
         if (!inReach || !visible || !ahead(mob, seen) && d2 > NEAR * NEAR) return
         cooldown = cooldownTime
-        cx.acts += GoalAct.Melee(seen.id)
+        cx.acts += GoalAct.Melee(seen.id, boxed)
         if (attackOnce) done = true
     }
+
+    /** Its own way of striking in place of the plain hit, as a polar bear stomps; whether it took the tick. */
+    protected open fun strikes(mob: GoalMob, cx: GoalContext, seen: Seen) = false
 
     private fun chase(mob: GoalMob, cx: GoalContext, seen: Seen, d2: Float) {
         repath = cx.random.between(pathTime)
@@ -442,4 +448,85 @@ class SwellGoal(v: JsonElement?) : Goal(MOVE) {
     override fun start(mob: GoalMob, cx: GoalContext) = mob.mover.stopNav()
 
     override fun tick(mob: GoalMob, cx: GoalContext) = mob.mover.stopNav()
+}
+
+/**
+ * `behavior.drink_potion`, the witch's, after Basalt's port of the game's:
+ * every sixth try, the first of its potions whose chance comes up and whose
+ * filters pass, with its target as the other, goes up to its mouth, and it
+ * drinks it over a potion's 32 ticks, slowed meanwhile, then it works.
+ */
+class DrinkPotionGoal(v: JsonElement?) : Goal(0) {
+    private class Potion(val id: Int, val chance: Float, val filters: Filter?)
+
+    private val potions = v.at("potions").objects().map { Potion(it["id"].int(0), it["chance"].float(0f), Filter.of(it["filters"])) }
+    private var calls = 0
+    private var left = 0
+
+    override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
+        if (calls++ < DRINK_EVERY) return false
+        calls = 0
+        val target = mob.brain.target?.let(cx.world::find)
+        val potion = potions.firstOrNull { p ->
+            cx.random.nextFloat() < p.chance && (p.filters == null || if (target != null) mob.passesWith(p.filters, target) else mob.passesAlone(p.filters))
+        } ?: return false
+        mob.drinking = potion.id
+        left = DRINK_TICKS
+        return true
+    }
+
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = mob.drinking != null && left > 0
+
+    override fun tick(mob: GoalMob, cx: GoalContext) {
+        if (--left <= 0) mob.finishDrinking()
+    }
+
+    override fun stop(mob: GoalMob, cx: GoalContext) {
+        // Stopped before it was done, it puts the potion away undrunk.
+        if (left > 0) mob.drinking = null
+    }
+
+    private companion object {
+        const val DRINK_EVERY = 5
+        const val DRINK_TICKS = 32
+    }
+}
+
+/**
+ * `behavior.stomp_attack`, after Basalt's StompAttack: melee_attack's
+ * chase, but within the stomp range, twice the mob's width, it rears up
+ * (the Standing flag) and comes down on its target once its cooldown is
+ * over; nearer than [noDamage] times that it only rears.
+ */
+class StompAttackGoal(v: JsonElement?) : MeleeAttackGoal(v, boxed = false) {
+    private val stomp = v.at("stomp_range_multiplier").float(2f)
+    private val noDamage = v.at("no_damage_range_multiplier").float(2f)
+
+    override fun stop(mob: GoalMob, cx: GoalContext) {
+        mob.brain.standing = false
+        super.stop(mob, cx)
+    }
+
+    override fun strikes(mob: GoalMob, cx: GoalContext, seen: Seen): Boolean {
+        // The plain hit's cooldown already went down this tick.
+        val d = dist2(mob.mover.position, seen.feet)
+        val reach = mob.mover.width * stomp
+        val s = reach * reach + seen.width
+        val standing = mob.brain.standing
+        if (s >= d && cooldown <= 0 && standing) {
+            cooldown = cooldownTime
+            mob.brain.standing = false
+            cx.acts += GoalAct.Melee(seen.id)
+        } else if (s * noDamage >= d) {
+            if (cooldown <= 0) {
+                cooldown = cooldownTime
+                mob.brain.standing = false
+            }
+            if (cooldown <= cooldownTime shr 1) mob.brain.standing = true
+        } else if (standing) {
+            cooldown = cooldownTime
+            mob.brain.standing = false
+        }
+        return true
+    }
 }

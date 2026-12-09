@@ -209,7 +209,9 @@ import org.koremc.world.ARROW_DAMAGE
 import org.koremc.world.ATTACK_EXHAUSTION
 import org.koremc.world.ArrowShot
 import org.koremc.world.Blast
+import org.koremc.world.ENDERMAN_TELEPORT_EVENT
 import org.koremc.world.LEAD
+import org.koremc.world.randomTeleport
 import org.koremc.world.breakKnot
 import org.koremc.world.dropLead
 import org.koremc.world.knotAt
@@ -510,6 +512,9 @@ import org.koremc.world.tickBlocks
 import org.koremc.world.tickEffectClouds
 import org.koremc.world.tickItems
 import org.koremc.world.tickMobs
+import org.koremc.world.releaseSilverfish
+import org.koremc.world.golemBuilt
+import org.koremc.world.mobHitsMob
 import org.koremc.world.tickOrbs
 import org.koremc.world.tickProjectiles
 import org.koremc.world.tickRandomly
@@ -579,6 +584,9 @@ private const val FALLING_BLOCK_NETWORK_OFFSET = 0.49f
 
 /** What snow that falls where it can't land drops. */
 private const val SNOWBALL = "minecraft:snowball"
+
+/** What a snowball does to a blaze. */
+private const val SNOWBALL_BLAZE_DAMAGE = 3f
 
 /** How far under a player's feet the block they land on is looked for: a little, so that farmland, a little short of a block, counts. */
 private const val LANDING_DEPTH = 0.2f
@@ -1522,6 +1530,8 @@ class Session(
             *MobKind.entries.filter { it.climate }.map {
                 SyncActorProperty(it.entity, listOf(EnumProperty(CLIMATE_VARIANT, CLIMATE_VARIANTS), EnumProperty(SOUND_VARIANT, it.voices)))
             }.toTypedArray(),
+            // And every other entity whose file has `client_sync` properties, as BDS sends them: an armadillo's rolled-up state.
+            *syncedPropertyPackets(world.entities, MobKind.entries.filter { it.climate }.map { it.entity }.toSet() + EGG_ENTITY).toTypedArray(),
             *game.definitions.toTypedArray(),
         )
         state = State.LOADING_WORLD
@@ -3349,6 +3359,11 @@ class Session(
             val changes = world.settle(placed)
             showAround(placed.flatMap(world::withData) + sound + world.packetsFor(changes))
             if (world.stateAt(first)?.storage == Storage.SHULKER_BOX) fillShulkerBox(first, stack)
+            // A pumpkin set on two snow blocks, or a T of iron, comes to life as a golem.
+            if (world.features.mobs) world.golemBuilt(first)?.let { (broken, golem) ->
+                showAround(broken.flatMap { (pos, was) -> world.withData(pos) + (pos to LevelEvent(LevelEvent.PARTICLES_DESTROY_BLOCK, pos.centre, was.networkId)) })
+                log.debug("{} built a {} at {}", player?.displayName, golem.kind.title, golem.position)
+            }
             // A sign just put up opens to write on, on its front, which faces the player, unless it came written.
             if (world.stateAt(first)?.isSign == true && !restored) send(OpenSign(first, front = true))
             if (!creative) inventory.remove(heldSlot)
@@ -3890,7 +3905,7 @@ class Session(
             if (mob.id !in shownMobs) continue
             val seats = mob.seats ?: continue
             for (rider in seats.riders) {
-                if (rider.id != entityId && rider.id !in shownPlayers) continue
+                if (rider.id != entityId && rider.id !in shownPlayers && rider.id !in shownMobs) continue
                 val o = seats.seatOffset(rider.id)
                 wanted[rider.id] = ShownLink(mob.id, seats.passenger(rider.id), Vec3(o[0], o[1], o[2]))
             }
@@ -3898,7 +3913,7 @@ class Session(
         val packets = mutableListOf<ServerPacket>()
         for ((rider, was) in shownLinks) {
             val now = wanted[rider]
-            val seen = rider == entityId || rider in shownPlayers
+            val seen = rider == entityId || rider in shownPlayers || rider in shownMobs
             if (now?.vehicle != was.vehicle && was.vehicle in shownMobs && seen) packets += actorLink(was.vehicle, rider, on = false)
         }
         for ((rider, now) in wanted) {
@@ -3943,7 +3958,12 @@ class Session(
             // A horse this player's client drives is where their client put it.
             val drives = riding == mob.id && mob.clientDriven(entityId)
             if (mob.moved && !drives) packets += MoveActorAbsolute(mob.id, mob.position, mob.onGround, teleport = mob.snapped, pitch = mob.pitch, yaw = mob.yaw, headYaw = mob.headYaw)
-            if (mob.reshaped) packets += SetActorData(mob.id, mobData(flagsOf(mob), mob.scale, mob.width, mob.height, mob.shownColour, mob.variant, mob.markVariant, mob.jumpDuration, mob.shownMarkers) + mobExtra(mob))
+            if (mob.reshaped) {
+                val data = mobData(flagsOf(mob), mob.scale, mob.width, mob.height, mob.shownColour, mob.variant, mob.markVariant, mob.jumpDuration, mob.shownMarkers, mob.traits.breathable.total)
+                packets += SetActorData(mob.id, data + mobExtra(mob), properties = mob.shownProperties, floatProperties = mob.shownFloatProperties)
+            }
+            // Its health as it's hurt or heals, as BDS sends it with each, which an iron golem's cracks show.
+            if (mob.healthChanged && !mob.dead) packets += UpdateAttributes(mob.id, listOf(Attribute(MOB_HEALTH, 0f, mob.maxHealth, mob.health, mob.maxHealth)))
             if (mob.armourChanged) packets += ShowArmour(mob.id, emptyList(), mob.bodyArmour)
             if (mob.gearChanged) packets += gearOf(mob)
         }
@@ -4247,7 +4267,7 @@ class Session(
         if (damage <= 0f) return
         val fresh = !vitals.inGrace
         if (!hurt(damage, DamageCause.MOB, killer = "%entity.${mob.kind.entity.removePrefix("minecraft:")}.name")) return
-        if (fresh) knockBack(mob.position)
+        if (fresh) knockBack(mob.position, mob.traits.knockback?.let { (force, lift) -> HitPush(force, lift) } ?: HitPush.PLAIN)
         val effect = attack.effect?.removePrefix("minecraft:")?.let { name -> EFFECT_KINDS.find { it.name == name } } ?: return
         if (attack.effectSeconds > 0f) giveEffect(EffectLevel(effect.id), (attack.effectSeconds * TICKS_PER_SECOND).toInt(), ambient = false)
     }
@@ -4257,6 +4277,8 @@ class Session(
         entityId, floatArrayOf(feet.x, feet.y, feet.z), held = heldStack?.item?.name ?: AIR, offhand = inventory.offhand[0]?.stack?.item?.name ?: AIR,
         visible = gameMode != GameMode.SPECTATOR && effects[Effect.INVISIBILITY] == null, health = vitals.health, pitch = pitch, yaw = yaw,
         creative = gameMode == GameMode.CREATIVE, uuid = player?.uuid?.toString().orEmpty(),
+        effects = effects.all.keys.mapNotNullTo(HashSet()) { id -> EFFECT_KINDS.find { it.id == id }?.name },
+        sprinting = sprinting, sneaking = sneaking, riding = riding != null, spectator = gameMode == GameMode.SPECTATOR,
     )
 
     private fun look() = Look(
@@ -6035,6 +6057,11 @@ private fun Collection<Session>.hitMob(hit: ProjectileHit, mob: Mob, thrower: Se
     val news = mutableListOf<MobNews>()
     val byPlayer = thrower != null
     when {
+        // An enderman goes elsewhere rather than be shot, and the arrow flies on.
+        (projectile.kind == ProjectileKind.ARROW || projectile.kind == ProjectileKind.TRIDENT) && mob.traits.teleport?.onProjectileHit == true -> {
+            val teleport = mob.traits.teleport ?: return
+            for (attempt in 0 until 64) if (mob.randomTeleport(game.world, game.random, teleport, news)) break
+        }
         projectile.kind == ProjectileKind.ARROW -> {
             val shot = projectile.arrow ?: return
             val damage = arrowDamage(shot.damage, sqrt(flew.x * flew.x + flew.y * flew.y + flew.z * flew.z), shot.critical)
@@ -6062,7 +6089,16 @@ private fun Collection<Session>.hitMob(hit: ProjectileHit, mob: Mob, thrower: Se
         projectile.kind == ProjectileKind.FIREWORK -> burstFirework(projectile, hit.at, thrower, game)
         projectile.kind == ProjectileKind.WIND_CHARGE -> windBurst(hit.at, game)
         else -> {
-            if (!mob.inGrace) mob.knockBack(from)
+            // A snowball hurts the blaze family, 3, as its on_hit's impact_damage. Any other it hits, as an egg does,
+            // only flinches, flashing as if hurt, and is shoved, as Basalt and BDS have it: it takes nothing, nor turns on whoever threw it.
+            val fresh = !mob.inGrace
+            val hurts = projectile.kind == ProjectileKind.SNOWBALL && "blaze" in mob.traits.families
+            if (hurts) {
+                mob.hurt(SNOWBALL_BLAZE_DAMAGE, news, byPlayer, thrower?.entityId ?: projectile.thrower, "projectile")
+            } else if (projectile.kind == ProjectileKind.SNOWBALL || projectile.kind.entity == EGG_ENTITY) {
+                news += MobNews(mob, doing = MobDoing.HURT)
+            }
+            if (fresh) mob.knockBack(from)
             showAround(burst(projectile.kind, hit.at, game).map { hit.at.toBlockPos() to it })
             if (projectile.kind == ProjectileKind.ENDER_PEARL) thrower?.arriveByPearl(hit.at)
             hatch(projectile, hit.at, game)
@@ -6097,6 +6133,16 @@ private fun Collection<Session>.splashPotion(hit: ProjectileHit, target: Session
         if (off >= SPLASH_REACH || !player.hitbox.overlaps(reach)) continue
         player.splashedBy(potion, if (player === target) 1.0 else 1.0 - off / SPLASH_REACH, thrower)
     }
+    // Mobs near take it too, all of it if it hit them.
+    if (isPlainPotion(potion)) return
+    val news = mutableListOf<org.koremc.world.MobNews>()
+    for (mob in game.world.mobs.filter { !it.dead }) {
+        val off = mob.position.distanceTo(at)
+        val hitIt = hit is ProjectileHit.Entity && hit.entityId == mob.id
+        if (!hitIt && off >= SPLASH_REACH) continue
+        mob.takePotion(potion, if (hitIt) 1.0 else 1.0 - off / SPLASH_REACH, news)
+    }
+    showMobNews(news)
 }
 
 /**
@@ -6153,8 +6199,8 @@ internal fun flagsOf(mob: Mob) = setOfNotNull(
 /** [mob] appearing to a client: with its climate variant and voice, for a kind that has them, as their place among its properties. */
 internal fun addMob(mob: Mob) = AddMob(
     mob.id, mob.kind.entity, mob.position, mob.velocity, mob.yaw, mob.health, mob.maxHealth, flagsOf(mob), mob.scale, mob.width, mob.height,
-    mob.shownColour, mob.shownProperties, mob.variant, mob.markVariant, mob.jumpDuration, mob.shownMarkers,
-    movement = mob.movement.takeIf { mob.jumpStrength != null }, jump = mob.jumpStrength, extra = mobExtra(mob),
+    mob.shownColour, mob.shownProperties, mob.shownFloatProperties, mob.variant, mob.markVariant, mob.jumpDuration, mob.shownMarkers,
+    movement = mob.movement.takeIf { mob.jumpStrength != null }, jump = mob.jumpStrength, extra = mobExtra(mob), air = mob.traits.breathable.total,
 )
 
 /** What's seen of [mob] beyond every mob's: a horse's flags. */
@@ -6172,15 +6218,20 @@ internal fun mobExtra(mob: Mob): List<DataItem> {
     val strength = mob.strength?.let { (value, most) -> listOf(IntItem(ActorDataId.STRENGTH, value), IntItem(ActorDataId.STRENGTH_MAX, most)) }.orEmpty() +
         listOfNotNull(LongItem(ActorDataId.LEASH_HOLDER, mob.shownHolder ?: -1L).takeIf { mob.traits.leashable != null || mob.shownHolder != null })
     val target = LongItem(ActorDataId.TARGET, mob.brain.target ?: 0L).takeIf { mob.traits.attack != null || mob.traits.shooter != null }
-    return listOfNotNull(horse, target) + container + strength
+    val effects = LongItem(ActorDataId.VISIBLE_MOB_EFFECTS, mob.effects.visible()).takeIf { mob.effects.all.isNotEmpty() || mob.effectsShown }
+    // An enderman's block shows in its hands, and a slime squishes and splats as it hops and lands.
+    val carried = mob.carriedBlock?.let { IntItem(ActorDataId.CARRY_BLOCK, it) }
+    val slime = ByteItem(ActorDataId.SLIME_JUMP, mob.slimeJump.toByte()).takeIf { mob.traits.movement == "jump" }
+    return listOfNotNull(horse, target, effects, carried, slime) + container + strength
 }
 
 /** What those around see and hear of [news]: each sound as the mob's kind makes it, from its eyes, and its flinch, fall or hearts. */
 private const val MOB_HEALTH = "minecraft:health"
 
 /** What [mob] holds and wears, for those who see it, if anything. */
-private fun gearOf(mob: Mob): List<ServerPacket> = listOfNotNull(
-    mob.mainhand?.let { ShowEquipment(mob.id, it, 0) },
+private fun gearOf(mob: Mob): List<ServerPacket> = if (mob.kind == MobKind.ENDERMAN) emptyList() else listOfNotNull(
+    // A witch's potion shows in its hand as it drinks, and the hand empties after.
+    (mob.shownHand ?: mob.mainhand)?.let { ShowEquipment(mob.id, it, 0) } ?: ShowEquipment(mob.id, null, 0).takeIf { mob.gearChanged },
     ShowArmour(mob.id, mob.worn.toList(), mob.bodyArmour).takeIf { mob.worn.any { it != null } },
 )
 
@@ -6201,12 +6252,19 @@ internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
                         MobDoing.TAME_FAILED -> ActorEvent.TAME_FAIL
                         MobDoing.TAMED -> ActorEvent.TAME_SUCCESS
                         MobDoing.SWING -> ActorEvent.SWING
+                        MobDoing.DRINK -> ActorEvent.DRINK_POTION
+                        MobDoing.MERGE -> ActorEvent.SILVERFISH_MERGE
                     }
                     at to ActorEvent(mob.id, event, 0)
                 },
                 // Its health shown at none, the client sees it dead, and once it's gone it goes up in a puff of smoke.
                 (at to UpdateAttributes(mob.id, listOf(Attribute(MOB_HEALTH, 0f, mob.maxHealth, 0f, mob.maxHealth)))).takeIf { told.doing == MobDoing.DIED },
-            )
+                // A block a silverfish broke out of goes up in dust.
+                told.broke?.let { (pos, state) -> pos to LevelEvent(LevelEvent.PARTICLES_DESTROY_BLOCK, pos.centre, state.networkId) },
+            ) + told.teleportedFrom?.let { from ->
+                // An enderman's teleport is heard where it left and where it landed.
+                listOf(from.toBlockPos() to LevelEvent(ENDERMAN_TELEPORT_EVENT, from, 0), at to LevelEvent(ENDERMAN_TELEPORT_EVENT, mob.position, 0))
+            }.orEmpty()
         },
     )
 }
@@ -6222,13 +6280,26 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
     val news = world.tickMobs(game.items, game.random, filter { it.isInGame && !it.dead }.map { it.seenByMobs() })
     showMobNews(news)
     for (blown in news) blown.blast?.let { explode(it, blown.mob, game) }
+    // A sprung skeleton trap calls lightning down where it stood.
+    for (called in news) called.bolt?.let { at ->
+        val changed = mutableListOf<BlockPos>()
+        val events = mutableListOf<WorldEvent>()
+        val bolt = world.strike(at.toBlockPos(), changed, events, game.random)
+        showAround(world.packetsFor(Changes(emptyMap(), changed.distinct(), events = events)))
+        forEach { it.struckNear(bolt.position) }
+        showMobNews(world.strikeMobs(bolt.position))
+    }
     // An item a mob took goes to it, for everyone who sees it.
     val taken = news.mapNotNull { told -> told.took?.let { told.mob.position.toBlockPos() to TakeItemActor(it, told.mob.id) } }
     if (taken.isNotEmpty()) showAround(taken)
+    val struck = mutableListOf<MobNews>()
     for (hit in news) {
         val target = hit.hit ?: continue
-        if (!hit.mob.dead) find { it.entityId == target }?.hitByMob(hit.mob, game.random)
+        if (hit.mob.dead) continue
+        val player = find { it.entityId == target }
+        if (player != null) player.hitByMob(hit.mob, game.random) else world.mobWith(target)?.let { world.mobHitsMob(hit.mob, it, game.random, struck) }
     }
+    showMobNews(struck)
     val eaten = news.mapNotNull { it.changed }
     if (eaten.isNotEmpty()) showAround(world.packetsFor(Changes(emptyMap(), eaten.distinct())))
     if (world.rules.doMobSpawning) {
@@ -6444,6 +6515,8 @@ private fun GameData.dropFallen(at: Vec3, state: BlockState) {
 internal fun GameData.dropBroken(pos: BlockPos, broken: BrokenBlock, harvested: Boolean, tool: ItemStack? = null) {
     val keepsItems = broken.state.storage == Storage.SHULKER_BOX
     val dropping = harvested && world.rules.doTileDrops
+    // An infested block broken lets its silverfish out, unless silk touch took it whole.
+    if (dropping && org.koremc.entity.hostOf(broken.state.name) != null && (tool == null || tool.levelOf(org.koremc.world.SILK_TOUCH) == 0)) world.releaseSilverfish(pos)
     if (dropping || (keepsItems && broken.contents.any { it != null })) world.dropFromBlock(pos, drops.of(broken.state, broken.blockEntity, broken.contents, tool))
     if (!keepsItems) world.dropFromBlock(pos, broken.contents.filterNotNull())
     wholeExperience(broken.experience).takeIf { it > 0 }?.let { world.dropExperience(pos.centre, it) }
@@ -6764,3 +6837,22 @@ class Sessions(
         }.onFailure { log.error("Couldn't save the world", it) }
     }
 }
+
+/**
+ * A SyncActorProperty for each entity file with any `client_sync` property
+ * but those in [skip], its synced properties by name, as BDS sends them
+ * after StartGame: the client can't run an entity's Molang without them.
+ */
+internal fun syncedPropertyPackets(entities: org.koremc.entity.EntityDefinitions, skip: Set<String>): List<SyncActorProperty> =
+    entities.all.filter { it.identifier !in skip }.mapNotNull { definition ->
+        val synced = definition.properties.filter { it.clientSync }.sortedBy { it.name }
+        if (synced.isEmpty()) return@mapNotNull null
+        SyncActorProperty(definition.identifier, synced.map { property ->
+            when (property.kind) {
+                org.koremc.entity.PropertyKind.ENUM -> EnumProperty(property.name, property.values)
+                org.koremc.entity.PropertyKind.INT -> org.koremc.protocol.IntProperty(property.name, property.range.start.toInt(), property.range.endInclusive.toInt())
+                org.koremc.entity.PropertyKind.FLOAT -> org.koremc.protocol.FloatProperty(property.name, property.range.start, property.range.endInclusive)
+                org.koremc.entity.PropertyKind.BOOL -> org.koremc.protocol.BoolProperty(property.name)
+            }
+        })
+    }

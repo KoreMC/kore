@@ -54,6 +54,11 @@ internal fun JsonElement?.strings(): List<String> = when (this) {
 
 /** A number, `{"min", "max"}` or `[min, max]`, as loot tables and attacks write ranges. */
 internal fun JsonElement?.range(fallback: Pair<Float, Float>): Pair<Float, Float> = when {
+    // The iron golem's attack writes its range as `range_min` and `range_max`.
+    this is JsonObject && "range_min" in this -> {
+        val min = this["range_min"].float(fallback.first)
+        min to this["range_max"].float(min)
+    }
     this is JsonObject -> {
         val min = this["min"].float(fallback.first)
         min to this["max"].float(min)

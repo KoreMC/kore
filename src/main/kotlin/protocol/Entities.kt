@@ -212,6 +212,8 @@ data class AddMob(
     val height: Float,
     val colour: Int?,
     val properties: List<Pair<Int, Int>>,
+    /** Its float properties, by their place among those synced, as [properties]. */
+    val floatProperties: List<Pair<Int, Float>> = emptyList(),
     /** Its variant and mark variant, a brown mooshroom's or a rabbit's coat, and how long its last hop's animation lasts. */
     val variant: Int = 0,
     val markVariant: Int = 0,
@@ -223,6 +225,8 @@ data class AddMob(
     val jump: Pair<Float, Float>? = null,
     /** More of what's seen of it, as a horse's flags. */
     val extra: List<DataItem> = emptyList(),
+    /** Its air, full: its `minecraft:breathable`'s total. */
+    val air: Int = MOB_AIR.toInt(),
 ) : ServerPacket {
     override val id get() = ADD_ACTOR
 
@@ -240,10 +244,11 @@ data class AddMob(
         out.writeString(HEALTH_ATTRIBUTE).writeFloatLE(0f).writeFloatLE(health).writeFloatLE(maxHealth)
         movement?.let { out.writeString(MOVEMENT_ATTRIBUTE).writeFloatLE(0f).writeFloatLE(it).writeFloatLE(Float.MAX_VALUE) }
         jump?.let { (strength, most) -> out.writeString(JUMP_ATTRIBUTE).writeFloatLE(0f).writeFloatLE(strength).writeFloatLE(most) }
-        out.writeActorData(mobData(flags, scale, width, height, colour, variant, markVariant, jumpDuration, markers) + extra)
+        out.writeActorData(mobData(flags, scale, width, height, colour, variant, markVariant, jumpDuration, markers, air) + extra)
         out.writeVarUInt(properties.size)
         for ((index, value) in properties) out.writeVarUInt(index).writeVarInt(value)
-        out.writeVarUInt(0) // Float properties
+        out.writeVarUInt(floatProperties.size)
+        for ((index, value) in floatProperties) out.writeVarUInt(index).writeFloatLE(value)
         out.writeRidesNothing()
     }
 
@@ -255,7 +260,6 @@ data class AddMob(
 }
 
 /** The flags every mob has: it falls, bumps into things, walks, climbs and breathes. */
-val MOB_FLAGS = setOf(ActorFlag.HAS_GRAVITY, ActorFlag.HAS_COLLISION, ActorFlag.CAN_WALK, ActorFlag.CAN_CLIMB, ActorFlag.BREATHING)
 
 /** A mob's air, full, as BDS sends every mob's, so the client never takes it for drowning. */
 private const val MOB_AIR: Short = 300
@@ -271,12 +275,13 @@ fun mobData(
     markVariant: Int = 0,
     jumpDuration: Int = 0,
     markers: Set<Int> = emptySet(),
+    air: Int = MOB_AIR.toInt(),
 ): List<DataItem> = listOfNotNull(
     // Its file's marker components, as saddled or tamed, are flags by number.
-    LongItem(ActorDataId.FLAGS, flagsItem(MOB_FLAGS + flags).value or bits(markers, from = 0)),
+    LongItem(ActorDataId.FLAGS, flagsItem(flags).value or bits(markers, from = 0)),
     bits(markers, from = Long.SIZE_BITS).takeIf { it != 0L }?.let { LongItem(ActorDataId.FLAGS_2, it) },
-    ShortItem(ActorDataId.AIR_SUPPLY, MOB_AIR),
-    ShortItem(ActorDataId.AIR_SUPPLY_MAX, MOB_AIR),
+    ShortItem(ActorDataId.AIR_SUPPLY, air.toShort()),
+    ShortItem(ActorDataId.AIR_SUPPLY_MAX, air.toShort()),
     FloatItem(ActorDataId.SCALE, scale),
     FloatItem(ActorDataId.WIDTH, width),
     FloatItem(ActorDataId.HEIGHT, height),
@@ -383,22 +388,42 @@ data class AddProjectile(
  * enum, by its [EnumProperty.name], with the values it takes. The client
  * names them by their place in [properties].
  */
-data class SyncActorProperty(val type: String, val properties: List<EnumProperty>) : ServerPacket {
+data class SyncActorProperty(val type: String, val properties: List<SyncedProperty>) : ServerPacket {
     override val id get() = SYNC_ACTOR_PROPERTY
 
     override fun encodeBody(out: ByteBuf) {
-        val listed = properties.map { NbtMap.builder().putString("name", it.name).putInt("type", ENUM_PROPERTY).putList("enum", NbtType.STRING, it.values).build() }
+        val listed = properties.map { property ->
+            val nbt = NbtMap.builder().putString("name", property.name)
+            when (property) {
+                is EnumProperty -> nbt.putInt("type", ENUM_PROPERTY).putList("enum", NbtType.STRING, property.values)
+                is IntProperty -> nbt.putInt("type", INT_PROPERTY).putInt("min", property.min).putInt("max", property.max)
+                is FloatProperty -> nbt.putInt("type", FLOAT_PROPERTY).putFloat("min", property.min).putFloat("max", property.max)
+                is BoolProperty -> nbt.putInt("type", BOOL_PROPERTY)
+            }
+            nbt.build()
+        }
         out.writeNbt(NbtMap.builder().putList("properties", NbtType.COMPOUND, listed).putString("type", type).build())
     }
 
     private companion object {
-        /** How the game numbers a property that's one of a list of values. */
+        /** How the game numbers each type of property. */
+        const val INT_PROPERTY = 0
+        const val FLOAT_PROPERTY = 1
+        const val BOOL_PROPERTY = 2
         const val ENUM_PROPERTY = 3
     }
 }
 
+/** An entity's property, called [name], as the client is told of it. */
+sealed interface SyncedProperty {
+    val name: String
+}
+
 /** An entity's property that's one of [values], called [name]. */
-data class EnumProperty(val name: String, val values: List<String>)
+data class EnumProperty(override val name: String, val values: List<String>) : SyncedProperty
+data class IntProperty(override val name: String, val min: Int, val max: Int) : SyncedProperty
+data class FloatProperty(override val name: String, val min: Float, val max: Float) : SyncedProperty
+data class BoolProperty(override val name: String) : SyncedProperty
 
 /** The last of the potions with no effect of their own, like an awkward potion, which a tipped arrow shows nothing of. */
 private const val LAST_PLAIN_POTION = 4
@@ -522,6 +547,10 @@ data class ActorEvent(val entityId: Long, val event: Int, val data: Int) : Serve
 
         /** A mob's attack: it swings its arms. */
         const val SWING = 4
+        /** A mob drinking a potion, as a witch does. */
+        const val DRINK_POTION = 29
+        /** A silverfish hiding in a block: its merge puff. */
+        const val SILVERFISH_MERGE = 27
 
         /** An entity that died coming back to life, as a player respawning does: it stands up again, whole. */
         const val SPAWN_ALIVE = 18

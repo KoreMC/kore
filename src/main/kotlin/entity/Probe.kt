@@ -15,15 +15,27 @@ interface EntityView {
     val inWater: Boolean get() = false
     val underwater: Boolean get() = false
     val inLava: Boolean get() = false
+    /** Whether it touches water: in it, or out in the rain. */
+    val inContactWithWater: Boolean get() = inWater
     val onFire: Boolean get() = false
     val onGround: Boolean get() = true
     val riding: Boolean get() = false
     val riders: Int get() = 0
+    /** Who last hurt it, by entity ID. */
+    val lastHurtBy: Long? get() = null
+    /** `behavior.panic` is running. */
+    val panicking: Boolean get() = false
 
     /** Whether a player rides it in its controlling seat. */
     val controlledByPlayer: Boolean get() = false
     val hasTarget: Boolean get() = false
+    /** Whether it's hurt, below its most health. */
+    val missingHealth: Boolean get() = health < traits.maxHealth
+    /** How far its target is, if it has one. */
+    val targetDistance: Float? get() = null
     val leashed: Boolean get() = false
+    /** The effects on it, by name, as `speed`. */
+    val effectNames: Set<String> get() = emptySet()
 
     /** What it holds in its main hand, `minecraft:air` for nothing. */
     val heldItem: String get() = AIR
@@ -47,12 +59,17 @@ interface EntityView {
 /** What filter tests can ask of a player, as an entity's `other`. */
 interface PlayerView {
     val heldItem: String get() = AIR
+    val health: Float get() = 20f
+    /** The effects on them, by name, as `slowness`. */
+    val effectNames: Set<String> get() = emptySet()
     val armour: List<String> get() = emptyList()
     val inWater: Boolean get() = false
     val underwater: Boolean get() = false
     val riding: Boolean get() = false
     val sneaking: Boolean get() = false
     val sprinting: Boolean get() = false
+    /** Their entity ID, which `was_last_hurt_by` asks of. */
+    val id: Long? get() = null
 }
 
 /** Who a test's `other` is, if anyone: a player, another entity, or only a family, like lightning's. */
@@ -62,7 +79,7 @@ sealed interface Other {
     data class Entity(val entity: EntityView) : Other
     data class Family(val family: String) : Other
     /** A mob a goal sees, known only by its families. */
-    data class Families(val families: List<String>) : Other
+    data class Families(val families: List<String>, val id: Long? = null) : Other
 }
 
 /** What filter tests can ask of the world around an entity. */
@@ -88,6 +105,9 @@ interface ProbeWorld {
 
     /** How far the nearest player who isn't a spectator is from [entity], or null for none. */
     fun nearestPlayer(entity: EntityView): Float? = null
+
+    /** The temperature of the biome [entity] is in, or null if it isn't known. */
+    fun temperature(entity: EntityView): Float? = null
 }
 
 const val AIR = "minecraft:air"
@@ -167,6 +187,12 @@ class Probe(
         else -> null
     }
 
+    private fun otherId(): Long? = when (other) {
+        is Other.Player -> other.player.id
+        is Other.Families -> other.id
+        else -> null
+    }
+
     private fun families(subject: Subject): List<String>? = when (subject) {
         Subject.SELF -> entity.traits.families
         Subject.OTHER, Subject.DAMAGER -> when (other) {
@@ -187,13 +213,17 @@ class Probe(
         val player = playerOf(test.subject)
         return when (test.name) {
             "is_family" -> families(test.subject)?.let { has(test.textValue in it) }
+            // Whether the other was the last to hurt this one, as Basalt's.
+            "was_last_hurt_by" -> otherId()?.let { has(entity.lastHurtBy == it) }
             "has_component" -> subject?.let { has(it.traits.hasComponent(test.textValue)) }
             "has_property" -> subject?.let { has(it.definition.property(test.textValue) != null) }
             "is_baby" -> subject?.let { flag(it.traits.baby) } ?: player?.let { flag(false) }
             "in_water" -> subject?.let { flag(it.inWater) } ?: player?.let { flag(it.inWater) }
             "is_underwater" -> subject?.let { flag(it.underwater) } ?: player?.let { flag(it.underwater) }
             "is_riding" -> subject?.let { flag(it.riding) } ?: player?.let { flag(it.riding) }
+            "is_panicking" -> subject?.let { flag(it.panicking) } ?: player?.let { flag(false) }
             "in_lava" -> subject?.let { flag(it.inLava) }
+            "in_contact_with_water" -> subject?.let { flag(it.inContactWithWater) }
             "on_fire" -> subject?.let { flag(it.onFire) }
             "on_ground" -> subject?.let { flag(it.onGround) }
             "has_target" -> subject?.let { flag(it.hasTarget) }
@@ -203,7 +233,13 @@ class Probe(
             "rider_count" -> subject?.let { op.compare(it.riders.toFloat(), test.numberValue(0f)) }
             // The first rider steers, and only a player's family is known of a rider.
             "is_controlling_passenger_family" -> subject?.let { has(it.controlledByPlayer && test.textValue == "player") }
-            "actor_health" -> subject?.let { op.compare(it.health, test.numberValue(0f)) }
+            "actor_health" -> subject?.let { op.compare(it.health, test.numberValue(0f)) } ?: player?.let { op.compare(it.health, test.numberValue(0f)) }
+            "has_mob_effect" -> subject?.let { has(test.textValue in it.effectNames) } ?: player?.let { has(test.textValue in it.effectNames) }
+            "is_missing_health" -> subject?.let { flag(it.missingHealth) }
+            "target_distance" -> subject?.let { it.targetDistance?.let { d -> op.compare(d, test.numberValue(0f)) } ?: false }
+            // Raids are to come.
+            "is_raider" -> subject?.let { flag(false) } ?: player?.let { flag(false) }
+            "on_hot_block" -> subject?.let { flag(false) }
             "is_color" -> subject?.let { has(DYE_COLOURS.getOrNull(it.colour) == test.textValue) }
             "is_variant" -> subject?.let { op.compare((it.traits.variant ?: 0).toFloat(), test.numberValue(0f)) }
             "is_mark_variant" -> subject?.let { op.compare((it.traits.markVariant ?: 0).toFloat(), test.numberValue(0f)) }
@@ -224,6 +260,7 @@ class Probe(
             "random_chance" -> has(world.random.nextInt(maxOf(1, test.numberValue(1f).toInt())) == 0)
             "distance_to_nearest_player" -> world.nearestPlayer(entity)?.let { op.compare(it, test.numberValue(0f)) }
             "has_biome_tag" -> world.biomeTags(entity)?.let { has(test.textValue in it) }
+            "is_temperature_value" -> world.temperature(entity)?.let { op.compare(it, test.numberValue(0f)) }
             "is_biome" -> world.biomeId(entity)?.let { biome ->
                 val wanted = BIOME_TYPE_NAMES.indexOf(test.textValue)
                 op.compare((BIOME_TYPES[biome] ?: NO_BIOME_TYPE).toFloat(), wanted.toFloat())
