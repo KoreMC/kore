@@ -32,6 +32,7 @@ private class TestMob(definition: EntityDefinition, override val id: Long, x: Fl
     override val state get() = run.state
     override var health = 10f
     override val mover: Mover
+    override val sitting = false
 
     init {
         run.init(event, Probe(this, world))

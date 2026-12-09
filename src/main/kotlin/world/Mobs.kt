@@ -3,8 +3,11 @@ package org.koremc.world
 import org.koremc.entity.BoostItem
 import org.koremc.entity.Brain
 import org.koremc.entity.Vehicle
+import org.koremc.entity.RideInput
+import org.koremc.entity.wrapDegrees
 import org.koremc.entity.HORSE_CLASS
-import org.koremc.entity.bodyArmour
+import org.koremc.entity.mountSlots
+import org.koremc.entity.wornOnBody
 import org.koremc.entity.Filter
 import org.koremc.entity.PlayerView
 import org.koremc.entity.Deals
@@ -58,6 +61,16 @@ private const val STAND_TICKS = 20
 private const val HORSE_MAD = 128
 private const val TAMED_FLAG = 28
 private const val SADDLED_FLAG = 8
+private const val CHESTED_FLAG = 36
+private const val GROUND_CONTROLLED_FLAG = 44
+private const val SITTING_FLAG = 24
+private const val DASH_COOLDOWN_FLAG = 108
+
+/** A camel's sound once it can dash again. */
+private const val DASH_READY = "dash_ready"
+
+/** What a chested mount drops of its chest. */
+private const val CHEST = "minecraft:chest"
 
 /** A horse's sound when it rears up. */
 private const val MAD = "mad"
@@ -202,6 +215,10 @@ enum class MobKind(
         loot = listOf(Loot("minecraft:rabbit_hide", 0, 1), Loot("minecraft:rabbit", 0, 1, "minecraft:cooked_rabbit")),
     ),
     HORSE("minecraft:horse", "Horse", 30f, 1.4f, 1.6f, climate = false, voices = emptyList(), food = emptySet(), loot = listOf(Loot("minecraft:leather", 0, 2))),
+    DONKEY("minecraft:donkey", "Donkey", 30f, 1.4f, 1.6f, climate = false, voices = emptyList(), food = emptySet(), loot = listOf(Loot("minecraft:leather", 0, 2))),
+    MULE("minecraft:mule", "Mule", 30f, 1.4f, 1.6f, climate = false, voices = emptyList(), food = emptySet(), loot = listOf(Loot("minecraft:leather", 0, 2))),
+    LLAMA("minecraft:llama", "Llama", 30f, 0.9f, 1.87f, climate = false, voices = emptyList(), food = emptySet(), loot = listOf(Loot("minecraft:leather", 0, 2))),
+    CAMEL("minecraft:camel", "Camel", 32f, 1.7f, 2.375f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ;
 
     /** Whether Kore had it before mobs ran their files, so it starts as Kore's always did, grown or a baby, never by chance. */
@@ -340,7 +357,7 @@ class Mob(
             trigger?.let { runTrigger(it, Other.Nobody) }
             reshaped = true
             // Only body armour shows on it: a saddle shows by its flag.
-            if (listOfNotNull(was, stack).any { bodyArmour(it.item.name) }) armourChanged = true
+            if (listOfNotNull(was, stack).any { wornOnBody(it.item.name) }) armourChanged = true
         }
         return was
     }
@@ -348,8 +365,14 @@ class Mob(
     /** Whether what it wears on its body changed, for those who see it. */
     internal var armourChanged = false
 
-    /** What it wears on its body: horse armour from its equip slots. */
-    val bodyArmour get() = inventory.take(traits.equippable.size).firstOrNull { it != null && bodyArmour(it.item.name) }
+    /** What it wears on its body: horse armour, or a llama's carpet, from its equip slots. */
+    val bodyArmour get() = inventory.take(traits.equippable.size).firstOrNull { it != null && wornOnBody(it.item.name) }
+
+    /** Whether it carries a chest, by its file's `minecraft:is_chested`. */
+    val chested get() = traits.flag(CHESTED_FLAG)
+
+    /** How many of its slots its window shows: its equip slots, and a chest's while it has one. */
+    val windowSlots get() = traits.inventory?.let { mountSlots(traits.equippable.size, it.size, it.perStrength, traits.strength?.first ?: 0, chested) }?.coerceAtMost(inventory.size) ?: 0
 
     /** A horse's temper, drawn once taming asks, and how long a player has sat on it untamed. */
     internal var temper: Int? = null
@@ -468,6 +491,85 @@ class Mob(
         if (kind.entity !in HORSE_CLASS || !tamed || !traits.flag(SADDLED_FLAG)) return false
         return seats.riders.getOrNull(seats.rules.controllingSeat)?.id == player
     }
+
+    /** What the player riding it last pressed, which a camel steers by. */
+    internal var rideInput: RideInput? = null
+
+    /** The player in its controlling seat, by their entity ID. */
+    fun controllingPlayer(): Long? = seats?.let { s -> s.riders.getOrNull(s.rules.controllingSeat)?.takeIf { it.player }?.id }
+
+    /**
+     * The game's DesiredMoveDirectionSystem for a mob steered with its
+     * rider's keys, `minecraft:input_ground_controlled`, that their client
+     * doesn't drive, as a camel: it turns most of the way to where they
+     * look, the more the closer, and takes half their sideways keys, their
+     * forward keys and a quarter of backing up, at its movement, a tenth more
+     * while they sprint with its dash ready, and a tenth of it in the air.
+     */
+    override fun rideSteer() {
+        val input = rideInput ?: return
+        val player = controllingPlayer()
+        if (player == null || player != input.rider || !traits.flag(GROUND_CONTROLLED_FLAG) || clientDriven(player)) return
+        val diff = wrapDegrees(input.yaw - yaw)
+        val share = maxOf((45f - minOf(abs(diff), 45f)) / 90f, 0.18f) * 0.7f
+        yaw = wrapDegrees(yaw + diff * share)
+        mover.pitch = wrapDegrees(input.pitch * 0.5f)
+        val forward = if (input.forward > 0f) input.forward else input.forward * 0.25f
+        mover.input[0] = input.strafe * 0.5f
+        mover.input[1] = 0f
+        mover.input[2] = forward
+        var speed = mover.speed()
+        if (input.sprint && traits.dash != null && dashCooldown <= 0) speed += 0.1f
+        mover.controls.walkSpeed = speed
+        mover.steerAir = speed * 0.1f
+    }
+
+    /** The ticks before it can dash again. */
+    private var dashCooldown = 0
+
+    /** Whether its dash is cooling down, which it shows. */
+    val dashCooling get() = dashCooldown > 0
+
+    /**
+     * The game's DashActionSystem: a jump of [strength] let go on a mob with
+     * `minecraft:dash_action`, on the ground or in water if it may, and its
+     * dash ready, pushes it its way and up, then its cooldown starts.
+     * Returns whether it dashed.
+     */
+    internal fun dash(strength: Float): Boolean {
+        val dash = traits.dash ?: return false
+        if (dashCooldown > 0 || strength <= 0f || dead) return false
+        if (!(onGround || dash.underwater && mover.inWater)) return false
+        val push = dash.horizontal * strength * mover.speed()
+        val angle = yaw * 0.017_453_292f
+        mover.velocity[0] -= kotlin.math.sin(angle) * push
+        mover.velocity[1] += dash.vertical * strength
+        mover.velocity[2] += kotlin.math.cos(angle) * push
+        dashCooldown = dash.cooldown
+        reshaped = true
+        return true
+    }
+
+    /** Its dash cooldown counts down; once it's over its dash is ready, which it sounds. */
+    private fun dashTick(news: MutableList<MobNews>) {
+        if (dashCooldown <= 0 || --dashCooldown > 0) return
+        reshaped = true
+        news += MobNews(this, sound = DASH_READY)
+    }
+
+    /** Whether it sits, as a camel sits down to look about. */
+    override var sitting = false
+        private set
+
+    /** Sitting down or getting up runs its file's `minecraft:start_sitting` or `minecraft:stop_sitting`. */
+    override fun sit(on: Boolean) {
+        if (sitting == on) return
+        sitting = on
+        reshaped = true
+    }
+
+    /** The marker flags it shows: its file's, and its sitting and its dash cooling down. */
+    val shownMarkers get() = traits.flags + listOfNotNull(SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling })
 
     /** Whether its rider's client moved it this tick, so it doesn't move itself. */
     private var driven = false
@@ -687,6 +789,8 @@ class Mob(
         if (mover.traits !== run.traits) reshaped = true
         mover.traits = run.traits
         seatsFromTraits()
+        // Tamed, a donkey or llama has slots it hadn't wild.
+        if (inventorySize() > inventory.size) inventory = inventory.copyOf(inventorySize())
         if (!kind.original && baby != run.traits.baby) {
             baby = run.traits.baby
             growingFor = if (baby) GROW_UP_TICKS else 0
@@ -768,6 +872,7 @@ class Mob(
         boostTick()
         horseTick()
         tameTick(news)
+        dashTick(news)
         val acts = if (driven) emptyList<GoalAct>().also {
             driven = false
             moved = true
@@ -1169,6 +1274,7 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
             mob.ateGrass()
         }
         is GoalAct.Sound -> news += MobNews(mob, sound = act.name)
+        is GoalAct.Event -> mob.runEvent(act.name)
         is GoalAct.Raid -> raid(mob, BlockPos(act.x, act.y, act.z), news)
     }
 }
@@ -1182,9 +1288,11 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
 private fun FlatWorld.dropLoot(mob: Mob, items: ItemStacks, random: Random) {
     if (!rules.doMobLoot) return
     // What it carries, a horse's saddle and armour, comes out where it died, unless it's kept.
-    if (mob.traits.inventory?.private != true) for (stack in mob.inventory.filterNotNull()) {
+    if (mob.traits.inventory?.private != true || mob.chested) for (stack in mob.inventory.filterNotNull()) {
         spawnItem(stack, mob.position, Vec3(random.nextDouble(-0.1, 0.1).toFloat(), 0.2f, random.nextDouble(-0.1, 0.1).toFloat()), pickupDelay = 10)
     }
+    // A chested mount's chest comes off a block up.
+    if (mob.chested) items.of(CHEST)?.let { spawnItem(it, Vec3(mob.position.x, mob.position.y + 1f, mob.position.z), Vec3(random.nextDouble(-0.1, 0.1).toFloat(), 0.2f, random.nextDouble(-0.1, 0.1).toFloat()), pickupDelay = 10) }
     if (mob.baby) return
     val table = mob.traits.loot?.takeIf { loot[it] != null }
     val drops = if (table != null) {

@@ -30,6 +30,9 @@ enum class ActorDataId(val id: Int) {
     CONTAINER_TYPE(44),
     CONTAINER_SIZE(45),
     CONTAINER_STRENGTH_SLOTS(46),
+    /** A llama's strength, and the most it may be. */
+    STRENGTH(75),
+    STRENGTH_MAX(76),
     /** A horse's flags, as its mad bit, under the firework's number. */
     HORSE_FLAGS(16),
     /** What potion a tipped arrow shows it's tipped with, past the plain potions, as its number and 1, as a byte. */

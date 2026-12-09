@@ -97,6 +97,7 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 
@@ -408,6 +409,29 @@ class PlayersTest {
         assertEquals(12, equip[2].toInt())
         val nbt = String(equip, Charsets.ISO_8859_1)
         assertTrue("minecraft:saddle" in nbt && "minecraft:iron_horse_armor" in nbt, "it names the slots' items")
+    }
+
+    @Test
+    fun `a rider's window on a camel, a donkey and a llama takes their equip slots`() {
+        world.entities = vanillaData.entities
+        val steve = Client(1, "Steve", "1111")
+        for ((kind, event) in listOf(MobKind.CAMEL to "minecraft:spawn_adult", MobKind.DONKEY to "minecraft:spawn_tame_adult", MobKind.LLAMA to "minecraft:spawn_tame_adult")) {
+            val mob = world.spawnMob(kind, Vec3(1.5f, -63f, 0.5f), random = game.random)
+            mob.runEvent(event)
+            tick()
+            steve.session.syncMobs()
+            steve.received()
+            steve.usesOn(mob.id, held = 0)
+            assertEquals(mob.id, steve.session.riding, "$kind")
+            steve.sends(ByteBufUtil.getBytes(Unpooled.buffer().writeVarUInt(33).writeByte(6).writeVarULong(steve.entityId)))
+            val slot = mob.traits.equippable.first().slot
+            assertNotNull(steve.session.inventory.locate(27, slot), "$kind's slot $slot, of ${mob.inventory.size}")
+            // Its window is its equip slots alone: no chest yet.
+            assertNotNull(steve.session.inventory.locate(27, 0))
+            assertNull(steve.session.inventory.locate(7, 1), "$kind")
+            steve.session.leaveVehicle(land = false)
+            world.removeMob(mob.id)
+        }
     }
 
     @Test

@@ -90,6 +90,10 @@ data class RequestChunkRadius(val radius: Int, val maxRadius: Int) : ClientPacke
  * on.
  */
 enum class InputFlag(val id: Int) {
+    /** Set on every tick the jump key is held. */
+    JUMP_DOWN(3),
+    /** Set on every tick the player sprints. */
+    SPRINTING(20),
     /** Set on every tick the player is sneaking. */
     SNEAKING(8),
     START_SPRINTING(25),

@@ -103,6 +103,33 @@ class Vehicle(var rules: Rideable) {
  * The game's getNewPassengerPosition: where [seatOffset] puts a rider on a
  * vehicle at [position] that has turned to [yaw] degrees.
  */
+/** What a player riding a mob presses: their move keys, sideways and forwards, where they look, and whether they hold jump and sprint. */
+data class RideInput(val rider: Long, val strafe: Float, val forward: Float, val pitch: Float, val yaw: Float, val jump: Boolean, val sprint: Boolean)
+
+/**
+ * The game's RideJumpTriggerSystem: while the jump key is held its count
+ * goes up a tick at a time; let go, the strength, in hundredths, is a tenth
+ * a tick for nine ticks, then 0.8 and a falling share of 0.2. The count
+ * waits at -10 after. [ticks] is the count; the strength let go, or null.
+ */
+fun jumpCharge(ticks: IntArray, held: Boolean): Int? {
+    if (held) {
+        ticks[0]++
+        return null
+    }
+    if (ticks[0] <= 0) {
+        ticks[0] = minOf(ticks[0], 0)
+        return null
+    }
+    val count = ticks[0] - 1
+    val strength = if (count > 8) 2f / (count - 8) * 0.1f + 0.8f else (count + 1) * 0.1f
+    ticks[0] = -10
+    return (strength * 100f).toInt()
+}
+
+/** How much of a dash a let-go jump of [strength] gives: 0.4 and up to 0.4 more by 90, all of it from 90. */
+fun jumpScale(strength: Int) = if (strength >= 90) 1f else 0.4f + strength * 0.4f / 90f
+
 fun ridePosition(position: FloatArray, yaw: Float, seatOffset: FloatArray): FloatArray {
     val angle = yaw.toDouble() * -Math.PI / 180.0
     val s = sin(angle).toFloat()

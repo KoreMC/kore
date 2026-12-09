@@ -161,6 +161,9 @@ class Mover(traits: Traits, x: Float, y: Float, z: Float, val kind: String = "")
      */
     var steerGround: Float? = null
 
+    /** The speed a rider's keys steer it at off the ground this tick, a tenth of its ground speed. */
+    var steerAir: Float? = null
+
     /** Gravity as it is now: the float navigation turns it off for good. */
     fun hasGravity() = traits.gravity && nav.kind != NavKind.FLOAT
 
@@ -245,6 +248,7 @@ class Mover(traits: Traits, x: Float, y: Float, z: Float, val kind: String = "")
         senseTravel(terrain)
         setTravelSpeed(terrain)
         steerGround = null
+        steerAir = null
         travelMove(terrain)
         position.copyInto(prePosition)
         for (axis in 0..2) delta[axis] += velocity[axis]
@@ -286,7 +290,7 @@ class Mover(traits: Traits, x: Float, y: Float, z: Float, val kind: String = "")
                 val k = AIR_FRICTION / groundFriction(terrain)
                 (controls.walkSpeed ?: steerGround ?: speed()) * k * k * k
             }
-            Travel.AIR -> body.flying
+            Travel.AIR -> steerAir ?: body.flying
             Travel.WATER -> body.underwater
             Travel.LAVA -> body.lava
         }

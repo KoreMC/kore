@@ -3,6 +3,8 @@ package org.koremc.world
 import org.koremc.entity.Death
 import org.koremc.entity.PLAYER_RIDER
 import org.koremc.entity.Rider
+import org.koremc.entity.jumpCharge
+import org.koremc.entity.RideInput
 import org.koremc.entity.Seen
 import org.koremc.entity.exitPosition
 import org.koremc.entity.ridePosition
@@ -19,6 +21,7 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 /** A source of chance that always rolls the least it can, so every chance goal passes. */
@@ -603,6 +606,86 @@ class MobsTest {
         val rider = listOf(Seen(1000, floatArrayOf(0.5f, ground + 1.85f, 0.5f), yaw = 90f))
         repeat(200) { world.tickMobs(items, Least, rider) }
         assertEquals(horse.yaw, horse.headYaw, 1f)
+    }
+
+    @Test
+    fun `a tame donkey given a chest opens fifteen more slots, and a llama's chest goes by its strength`() {
+        val donkey = world.spawnMob(MobKind.DONKEY, Vec3(0.5f, ground, 0.5f), random = Random(3))
+        donkey.runEvent("minecraft:spawn_tame_adult")
+        assertEquals(1, donkey.windowSlots, "only its saddle")
+        donkey.runEvent("minecraft:on_chest")
+        assertTrue(donkey.chested)
+        assertEquals(16, donkey.windowSlots)
+
+        val llama = world.spawnMob(MobKind.LLAMA, Vec3(4.5f, ground, 0.5f), random = Random(3))
+        llama.runEvent("minecraft:spawn_tame_adult")
+        val (strength, most) = assertNotNull(llama.traits.strength)
+        assertTrue(strength in 1..5 && most == 5)
+        llama.runEvent("minecraft:on_chest")
+        assertEquals(1 + 3 * strength, llama.windowSlots)
+        // Any carpet goes on its back, and shows.
+        assertTrue(assertNotNull(llama.equipSlot(0)).takes("minecraft:red_carpet"))
+        llama.putInSlot(0, items.of("minecraft:red_carpet"))
+        assertEquals("minecraft:red_carpet", llama.bodyArmour?.item?.name)
+    }
+
+    @Test
+    fun `a camel sitting down keeps its goals, so it stays sat`() {
+        val camel = world.spawnMob(MobKind.CAMEL, Vec3(0.5f, ground, 0.5f), random = Random(3))
+        camel.runEvent("minecraft:spawn_adult")
+        world.tickMobs(items, Least)
+        val goals = camel.brain.goals
+        camel.runEvent("minecraft:start_sitting")
+        world.tickMobs(items, Least)
+        assertSame(goals, camel.brain.goals)
+    }
+
+    @Test
+    fun `a held jump charges a tenth a tick, falling off past nine`() {
+        val ticks = IntArray(1)
+        repeat(3) { assertNull(jumpCharge(ticks, held = true)) }
+        assertEquals(30, jumpCharge(ticks, held = false))
+        assertEquals(-10, ticks[0])
+        assertNull(jumpCharge(ticks, held = false))
+        val long = IntArray(1)
+        repeat(12) { jumpCharge(long, held = true) }
+        assertEquals(86, jumpCharge(long, held = false))
+    }
+
+    @Test
+    fun `a saddled camel walks where its driver steers, takes a second rider, and dashes with a cooldown`() {
+        val camel = world.spawnMob(MobKind.CAMEL, Vec3(0.5f, ground, 0.5f), random = Random(3))
+        camel.runEvent("minecraft:spawn_adult")
+        camel.putInSlot(0, items.of("minecraft:saddle"))
+        val seats = assertNotNull(camel.seats)
+        assertTrue(seats.add(Rider(1000, PLAYER_RIDER, player = true)))
+        assertTrue(seats.add(Rider(1001, PLAYER_RIDER, player = true)))
+        assertFalse(seats.add(Rider(1002, PLAYER_RIDER, player = true)), "it seats two")
+        assertEquals(1000L, camel.controllingPlayer())
+        // Two on, the driver sits ahead and the other behind.
+        assertTrue(seats.seatOffset(1000)[2] > seats.seatOffset(1001)[2])
+
+        // The passenger's keys don't steer it; the driver's, looking east, do.
+        camel.rideInput = RideInput(1001, 0f, 1f, 0f, -90f, jump = false, sprint = false)
+        repeat(20) { world.tickMobs(items, Least) }
+        assertEquals(0.5f, camel.position.x, 0.01f)
+        camel.rideInput = RideInput(1000, 0f, 1f, 0f, -90f, jump = false, sprint = false)
+        repeat(40) { world.tickMobs(items, Least) }
+        assertEquals(-90f, camel.yaw, 1f)
+        assertTrue(camel.position.x > 2f, "it went east to ${camel.position}")
+
+        camel.rideInput = null
+        repeat(20) { world.tickMobs(items, Least) }
+        val from = camel.position.x
+        assertTrue(camel.dash(1f))
+        assertTrue(camel.dashCooling)
+        assertFalse(camel.dash(1f), "it's cooling down")
+        world.tickMobs(items, Least)
+        assertTrue(camel.position.x - from > 0.5f, "the dash took it east, to ${camel.position.x} from $from")
+        var ready: List<MobNews> = emptyList()
+        repeat(60) { world.tickMobs(items, Least).takeIf { news -> news.any { it.sound == "dash_ready" } }?.let { ready = it } }
+        assertTrue(ready.isNotEmpty())
+        assertFalse(camel.dashCooling)
     }
 
     private companion object {

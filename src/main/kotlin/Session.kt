@@ -297,6 +297,9 @@ import org.koremc.world.Machine
 import org.koremc.world.MapData
 import org.koremc.world.Mob
 import org.koremc.entity.Other
+import org.koremc.entity.jumpScale
+import org.koremc.entity.jumpCharge
+import org.koremc.entity.RideInput
 import org.koremc.protocol.ProtocolTypes
 import org.koremc.protocol.UpdateEquipPacket
 import org.koremc.entity.EquipSlot
@@ -878,7 +881,7 @@ private const val MOUNT_WINDOW_REACH = 8f
  * the player puts in or takes out goes straight to the mob, running its
  * equip events.
  */
-private class MobSlots(private val mob: Mob, private val newId: () -> Int) : Container(mob.inventory.size) {
+private class MobSlots(private val mob: Mob, size: Int, private val newId: () -> Int) : Container(size) {
     private val shown = arrayOfNulls<SlotStack>(size)
 
     override fun get(slot: Int): SlotStack? {
@@ -1043,7 +1046,7 @@ class Session(
     /** The version of the game the client is on, which its packets are laid out as, both ways. */
     private var gameVersion = GameVersion.OLDEST
     private val world = game.world
-    private val inventory = PlayerInventory(world::newStackId)
+    internal val inventory = PlayerInventory(world::newStackId)
 
     /** The player's experience: their level, and how far into the next. */
     private var experience = PlayerExperience()
@@ -1929,14 +1932,20 @@ class Session(
         val first = mob.seated.firstOrNull()?.id
         if (first != null && first != entityId) return false
         closeWindow(reply = true)
-        val equip = mob.traits.equippable.size
-        val slots = MobSlots(mob, inventory::newStackId)
+        val equip = mob.traits.equippable
+        // Its window holds only the slots it shows: a donkey's 16 without a chest are its one saddle slot, as the client counts them.
+        val slots = MobSlots(mob, mob.windowSlots, inventory::newStackId)
         val opened = Window(nextWindowId(), ContainerType.HORSE, mob.position.toBlockPos(), storage = null, blocks = emptyList(), view = slots, mob = mob)
         window = opened
-        inventory.opened = OpenContainer(slots, mapOf(ContainerName.HORSE_EQUIP to (0 until equip), ContainerName.LEVEL_ENTITY to (equip until slots.size))) { slot, stack ->
+        // Its chest's slots, while it carries one, follow its equip slots, as the client numbers them.
+        val names = mapOf(ContainerName.HORSE_EQUIP to equip.indices, ContainerName.LEVEL_ENTITY to (equip.size until mob.windowSlots))
+        inventory.opened = OpenContainer(
+            slots, names,
             // An equip slot holds one of what it takes, and nothing else.
-            mob.equipSlot(slot)?.let { if (it.takes(stack.item.name)) 1 else 0 } ?: stack.item.maxStackSize
-        }
+            limit = { slot, stack -> mob.equipSlot(slot)?.let { if (it.takes(stack.item.name)) 1 else 0 } ?: stack.item.maxStackSize },
+            // The client names an equip slot by its place, a llama's carpet's 0; its number, 1, is taken too.
+            remap = { name, slot -> if (name == ContainerName.HORSE_EQUIP && slot !in equip.indices) equip.indexOfFirst { it.slot == slot }.takeIf { it >= 0 } else slot },
+        )
         send(UpdateEquipPacket(opened.id, ContainerType.HORSE, 0, ProtocolTypes.ActorUniqueID(mob.id), equipData(mob.traits.equippable)))
         syncWindow()
         log.debug("{} opened a {}'s window", name, mob.kind.title)
@@ -3729,6 +3738,7 @@ class Session(
         val seats = mob.seats ?: return
         val seat = ridePosition(mob.mover.position, mob.mover.bodyYaw, seats.seatOffset(entityId))
         seats.remove(entityId) ?: return
+        if (mob.rideInput?.rider == entityId) mob.rideInput = null
         seats.rules.exitEvent?.let(mob::runEvent)
         log.debug("{} got off a {}", name, mob.kind.title)
         if (!land) return
@@ -3777,6 +3787,12 @@ class Session(
             mob.drive(packet.position, vehicleYaw)
             followVehicle()
         }
+        if (mob != null) {
+            // What they press steers a camel, and a jump let go dashes it.
+            val jump = InputFlag.JUMP_DOWN in packet.inputs
+            mob.rideInput = RideInput(entityId, packet.moveVector.first, packet.moveVector.second, packet.pitch, packet.yaw, jump, InputFlag.SPRINTING in packet.inputs)
+            jumpCharge(rideJump, jump)?.let { strength -> if (mob.controllingPlayer() == entityId) mob.dash(jumpScale(strength)) }
+        }
         yaw = packet.yaw
         pitch = packet.pitch
         headYaw = packet.headYaw
@@ -3804,6 +3820,9 @@ class Session(
         log.debug("{} boosted their {}", name, mob.kind.title)
         return true
     }
+
+    /** How long the riding player has held jump, the game's RideJumpTriggerSystem's count. */
+    private val rideJump = IntArray(1)
 
     /** Where a rider thrown off is put, sent once they're told they're off. */
     private var landing: Vec3? = null
@@ -3880,7 +3899,7 @@ class Session(
             // A horse this player's client drives is where their client put it.
             val drives = riding == mob.id && mob.clientDriven(entityId)
             if (mob.moved && !drives) packets += MoveActorAbsolute(mob.id, mob.position, mob.onGround, teleport = mob.snapped, pitch = mob.pitch, yaw = mob.yaw, headYaw = mob.headYaw)
-            if (mob.reshaped) packets += SetActorData(mob.id, mobData(flagsOf(mob), mob.scale, mob.width, mob.height, mob.shownColour, mob.variant, mob.markVariant, mob.jumpDuration, mob.traits.flags) + mobExtra(mob))
+            if (mob.reshaped) packets += SetActorData(mob.id, mobData(flagsOf(mob), mob.scale, mob.width, mob.height, mob.shownColour, mob.variant, mob.markVariant, mob.jumpDuration, mob.shownMarkers) + mobExtra(mob))
             if (mob.armourChanged) packets += ShowArmour(mob.id, emptyList(), mob.bodyArmour)
         }
         shownMobs.retainAll(ids)
@@ -5945,7 +5964,7 @@ internal fun flagsOf(mob: Mob) = setOfNotNull(
 /** [mob] appearing to a client: with its climate variant and voice, for a kind that has them, as their place among its properties. */
 internal fun addMob(mob: Mob) = AddMob(
     mob.id, mob.kind.entity, mob.position, mob.velocity, mob.yaw, mob.health, mob.maxHealth, flagsOf(mob), mob.scale, mob.width, mob.height,
-    mob.shownColour, mob.shownProperties, mob.variant, mob.markVariant, mob.jumpDuration, mob.traits.flags,
+    mob.shownColour, mob.shownProperties, mob.variant, mob.markVariant, mob.jumpDuration, mob.shownMarkers,
     movement = mob.movement.takeIf { mob.jumpStrength != null }, jump = mob.jumpStrength, extra = mobExtra(mob),
 )
 
@@ -5960,7 +5979,9 @@ internal fun mobExtra(mob: Mob): List<DataItem> {
             IntItem(ActorDataId.CONTAINER_STRENGTH_SLOTS, it.perStrength),
         )
     }.orEmpty()
-    return listOfNotNull(horse) + container
+    // A llama's strength, which its chest's size goes by.
+    val strength = mob.traits.strength?.let { (value, most) -> listOf(IntItem(ActorDataId.STRENGTH, value), IntItem(ActorDataId.STRENGTH_MAX, most)) }.orEmpty()
+    return listOfNotNull(horse) + container + strength
 }
 
 /** What those around see and hear of [news]: each sound as the mob's kind makes it, from its eyes, and its flinch, fall or hearts. */

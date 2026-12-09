@@ -159,3 +159,68 @@ class PlayerRideTamedGoal : Goal(MOVE) {
 
 /** The marker flag of a tame mob. */
 private const val TAMED_FLAG = 28
+
+/**
+ * `behavior.random_look_around_and_sit`, after Basalt and the game's
+ * RandomLookAroundAndSitGoal: by chance, out of water and with no one on
+ * it, once its cooldown is over, the mob sits down and looks round its
+ * first heading a few times, then gets up.
+ */
+class RandomLookSitGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
+    private val probability = v.at("probability").float(0.02f)
+    private val angle = v.at("min_angle_of_view_horizontal").float(-180f) to v.at("max_angle_of_view_horizontal").float(180f)
+    private val lookTime = v.at("min_look_time").int(20) to v.at("max_look_time").int(40)
+    private val lookCount = v.at("min_look_count").int(1) to v.at("max_look_count").int(2)
+    private val cooldown = v.at("random_look_around_cooldown").int(0)
+    private var initial = 0f
+    private var look = 0f
+    private var timer = 0
+    private var looks = 0
+    private var next = 0L
+
+    private fun draw(cx: GoalContext, range: Pair<Int, Int>) = if (range.second > range.first) range.first + cx.random.nextInt(range.second - range.first) else range.first
+
+    private fun turn(cx: GoalContext) = (angle.second - angle.first) * cx.random.nextFloat() + angle.first + initial
+
+    override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
+        if (mob.seated.isNotEmpty() || mob.sitting || mob.mover.inWater) return false
+        return probability > cx.random.nextFloat() && cx.world.tick > next
+    }
+
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = looks > 0 && !mob.mover.inWater && mob.seated.isEmpty()
+
+    override fun start(mob: GoalMob, cx: GoalContext) {
+        initial = mob.mover.bodyYaw
+        look = turn(cx)
+        timer = draw(cx, lookTime)
+        looks = draw(cx, lookCount)
+        mob.mover.stopNav()
+        mob.sit(true)
+        cx.acts += GoalAct.Event(START_SITTING)
+    }
+
+    override fun stop(mob: GoalMob, cx: GoalContext) {
+        mob.sit(false)
+        cx.acts += GoalAct.Event(STOP_SITTING)
+        next = cx.world.tick + TICKS_PER_SECOND * maxOf(0, cooldown)
+    }
+
+    override fun tick(mob: GoalMob, cx: GoalContext) {
+        timer--
+        val m = mob.mover
+        val angle = look * 0.017_453_292f
+        val eye = m.eye()
+        m.lookAt(floatArrayOf(eye[0] - sin(angle) * 4f, eye[1], eye[2] + cos(angle) * 4f), 180f, 40f)
+        if (timer <= 0) {
+            looks--
+            look = turn(cx)
+            timer = draw(cx, lookTime)
+        }
+    }
+
+    private companion object {
+        const val START_SITTING = "minecraft:start_sitting"
+        const val STOP_SITTING = "minecraft:stop_sitting"
+        const val TICKS_PER_SECOND = 20
+    }
+}

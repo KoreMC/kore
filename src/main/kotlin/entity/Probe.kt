@@ -31,6 +31,9 @@ interface EntityView {
     /** What it wears, head, chest, legs, feet and body, `minecraft:air` where nothing. */
     val armour: List<String> get() = emptyList()
 
+    /** Whether it sits, as a camel does. */
+    val sitting: Boolean get() = false
+
     /** What its inventory holds, by name, a horse's saddle and armour. */
     val inventoryItems: List<String> get() = emptyList()
 
@@ -205,6 +208,7 @@ class Probe(
             "has_tag" -> subject?.let { flag(test.textValue in it.tags) }
             "has_equipment" -> hasEquipment(test, subject, player)
             "has_equipment_tag" -> hasEquipment(test, subject, player, tagged = true)
+            "is_sitting" -> subject?.let { flag(it.sitting) }
             "bool_property" -> property(test, subject, PropertyKind.BOOL)
             "enum_property" -> property(test, subject, PropertyKind.ENUM)
             "int_property" -> property(test, subject, PropertyKind.INT)

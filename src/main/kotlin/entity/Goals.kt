@@ -75,6 +75,8 @@ sealed interface GoalAct {
     data class Eat(val x: Int, val y: Int, val z: Int, val replace: String) : GoalAct
     /** A sound event, by name, at the mob. */
     data class Sound(val name: String) : GoalAct
+    /** An event of the mob's file, by name, as sitting down runs `minecraft:start_sitting`. */
+    data class Event(val name: String) : GoalAct
     /** `behavior.raid_garden` eats from the crop at a block: it grows back a stage. */
     data class Raid(val x: Int, val y: Int, val z: Int) : GoalAct
 }
@@ -122,6 +124,13 @@ interface GoalMob {
     val riding: Boolean get() = false
     /** Who rides it, first rider first. */
     val seated: List<Rider> get() = emptyList()
+
+    /** Whether it sits, as a camel does, and its sitting down or getting up. */
+    val sitting: Boolean get() = false
+    fun sit(on: Boolean) {}
+
+    /** Its steering by the keys of a player riding it, as a camel's, between its move control and its move. */
+    fun rideSteer() {}
     /** Fires a trigger of its definition's, such as `on_eat` or `on_tempt_start`. */
     fun runTrigger(trigger: Trigger) {}
     /** Works out a Molang value as it stands. */
@@ -189,7 +198,10 @@ private fun blocked(entries: List<GoalEntry>, i: Int) = entries.indices.any { j 
  * change, then started, stopped and run, target goals first.
  */
 fun GoalMob.think(cx: GoalContext) {
-    if (brain.madeFrom !== traits.behaviors) rebuildGoals(cx)
+    // A change of components that leaves its behaviours as they were, as a camel's sitting down, leaves its goals running.
+    if (brain.madeFrom !== traits.behaviors) {
+        if (brain.madeFrom == traits.behaviors) brain.madeFrom = traits.behaviors else rebuildGoals(cx)
+    }
     val entries = brain.goals
     for (target in listOf(true, false)) {
         tryStart(entries, cx, target)
@@ -382,6 +394,7 @@ fun GoalMob.aiTick(cx: GoalContext): Float? {
     think(cx)
     m.navTick(cx.terrain)
     m.moveControl()
+    rideSteer()
     m.lookControl()
     val landed = m.physics(cx.terrain)
     m.bodyControl()

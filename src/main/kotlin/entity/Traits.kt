@@ -309,6 +309,10 @@ data class Traits(
     val equippable: List<EquipSlot> = emptyList(),
     val inventory: MobInventory? = null,
     val tamemount: Tamemount? = null,
+    /** `minecraft:strength`: a llama's, and the most it may be. */
+    val strength: Pair<Int, Int>? = null,
+    /** `minecraft:dash_action`, a camel's dash. */
+    val dash: Dash? = null,
     val transformation: Transformation? = null,
     val ageable: Ageable? = null,
     val breedable: Breedable? = null,
@@ -408,6 +412,8 @@ data class Traits(
                 equippable = get("minecraft:equippable")?.obj?.let(EquipSlot::all).orEmpty(),
                 inventory = get("minecraft:inventory")?.obj?.let(MobInventory::of),
                 tamemount = get("minecraft:tamemount")?.obj?.let(Tamemount::of),
+                strength = get("minecraft:strength")?.obj?.let { it["value"].int(1) to it["max"].int(5) },
+                dash = get("minecraft:dash_action")?.obj?.let(Dash::of),
                 transformation = get("minecraft:transformation")?.obj?.let(::transformation),
                 ageable = get("minecraft:ageable")?.obj?.let(::ageable),
                 breedable = get("minecraft:breedable")?.obj?.let { breedable(it, get("minecraft:offspring")?.obj) },

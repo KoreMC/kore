@@ -51,9 +51,11 @@ class OpenContainer(
     val container: Container,
     private val names: Map<Int, IntRange>,
     val limit: (slot: Int, stack: ItemStack) -> Int = { _, stack -> stack.item.maxStackSize },
+    /** The container's slot the client's [slot] under a name is, when they differ, as a llama's carpet is its window's slot 1 and its first. */
+    private val remap: (name: Int, slot: Int) -> Int? = { _, slot -> slot },
 ) {
     /** The slot the client means by [slot] under [name], or null if the name doesn't cover it. */
-    fun slot(name: Int, slot: Int): Int? = names[name]?.takeIf { slot in it }?.let { slot }
+    fun slot(name: Int, slot: Int): Int? = names[name]?.let { range -> remap(name, slot)?.takeIf { it in range } }
 
     companion object {
         /** A container whose every slot goes by [name], like a chest's. */

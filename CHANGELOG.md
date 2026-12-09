@@ -25,6 +25,10 @@ Each release, newest first, with the client version it's for. What's done since 
   and armour by hand, through its window, which a rider opens with their inventory key and anyone crouching beside it does, and
   shears take them off. Its armour shows, and a saddled one is its rider's client's to drive, jumps and all. Horses keep what they
   drew and carry when saved, and drop it when they die
+- Donkeys, mules and llamas tame like horses. A tame one given a chest carries one: 15 slots for a donkey or mule, and 3 for each
+  point of a llama's strength. A llama wears any carpet. The chest and what's in it drop when it dies
+- Camels: a saddled one seats two, and the rider in front steers it with their keys. A jump let go makes it dash, the further the
+  longer the jump was held, then it cools down. Now and then a camel sits down and looks about
 - Rabbits no longer hop back and forth while fleeing: a hop carried them past the point they aimed for, and they turned back for it
 - Players ride mobs whose entity files let them, everyone seeing who rides what: a saddled pig takes a player who uses it
   empty handed, walks where they look while they hold a carrot on a stick, and runs faster for a while when they use it, which wears
