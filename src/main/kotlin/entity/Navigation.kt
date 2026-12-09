@@ -41,6 +41,8 @@ class Navigation(pathing: Pathing) {
         internal set
     /** The climbing navigation heading straight for a block it found no path to. */
     internal var climbing = false
+    /** Where a swimmer with no path through the water heads straight for, while it's in the water. */
+    internal var swimTo: FloatArray? = null
     internal val climbTarget = IntArray(3)
 
     /** Takes up a navigation component, as adding one does; the path in hand is kept. */
@@ -111,7 +113,16 @@ fun Mover.moveToMob(finder: PathFinder, terrain: Terrain, at: FloatArray, speed:
     if (nav.kind == NavKind.FLOAT) return false
     if (nav.climbs) climbToward(at)
     val path = finder.find(pathSettings(), at)
-    if (path != null && follow(terrain, path, speed)) return true
+    if (path != null && follow(terrain, path, speed)) {
+        nav.swimTo = null
+        return true
+    }
+    // A swimmer in the water with no path swims straight for them, up or down, as the drowned hunt.
+    if (inWater && traits.pathing.canSwim) {
+        nav.swimTo = at.copyOf()
+        nav.speed = speed
+        return true
+    }
     if (nav.climbs) {
         nav.speed = speed
         return true
@@ -144,6 +155,7 @@ fun Mover.stopNav() {
     nav.path = emptyList()
     nav.index = 0
     nav.climbing = false
+    nav.swimTo = null
     wallClimbing = false
     clearWanted()
 }
@@ -174,6 +186,16 @@ fun Mover.navTick(terrain: Terrain) {
         if (nav.done && nav.climbing) return climbStraight()
     }
     nav.ticks++
+    nav.swimTo?.let { to ->
+        if (!inWater || !nav.done) {
+            nav.swimTo = null
+        } else {
+            setWanted(to, nav.speed)
+            // It rises for what's above it.
+            if (to[1] > position[1] + 0.5f) jumping = true
+            return
+        }
+    }
     if (nav.done) return
     if (canUpdatePath()) updatePath(terrain)
     if (nav.done) return

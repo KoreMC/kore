@@ -54,6 +54,11 @@ Each release, newest first, with the client version it's for. What's done since 
   arrows and blasts on a mob as on a player. A mob now and then drops what it came with when it dies, and always what it picked
   up. Zombies, husks, skeletons and strays pick up a better weapon or piece of armour lying beside them, letting go of what they had,
   unless mobGriefing is off; an archer keeps its bow
+- The drowned. They appear under water two or more deep in the dark, hunt players, swimming straight for them through
+  the water, and walk out after them. Now and then one carries a trident, which it throws from a distance and stabs with up
+  close; a drowned's trident gives nothing back. A zombie kept under water for 30 seconds shakes and turns into one 15 seconds
+  later, keeping what it holds and wears
+- Mobs' timers now run, as their files' `minecraft:timer` says, and a transformation waits out its delay
 - Picking a mob gives its spawn egg, as picking a block gives the block: from the inventory, or in creative, a new one
 - Mobs' entity files now sense what's around them: how bright it is, their target coming near or getting away, and anger running out
 - Rabbits no longer hop back and forth while fleeing: a hop carried them past the point they aimed for, and they turned back for it

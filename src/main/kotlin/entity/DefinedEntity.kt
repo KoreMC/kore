@@ -83,21 +83,32 @@ class DefinedEntity(val definition: EntityDefinition) {
      * land, its timer, a baby's growing up, `spawn_entity`'s laying and its
      * ambient sound's pick. Returns what the server should carry out.
      */
+    /** Which timer [timer] times, so a new one starts afresh. */
+    private var timing: Timer? = null
+
+    /** `minecraft:timer`: its time drawn as it's added, and its event as it runs out, again if it loops. Losing it stops it. */
+    fun tickTimer(tick: Long, probe: Probe) {
+        val timer = traits.timer
+        if (timer !== timing) {
+            timing = timer
+            this.timer = null
+        }
+        timer ?: return
+        val (end, time, fired) = this.timer ?: timerTime(timer, probe.random).let { drawn ->
+            Triple(tick + maxOf(0, drawn), drawn, false).also { this.timer = it }
+        }
+        if (tick >= end && (timer.looping || !fired)) {
+            val next = if (timer.randomInterval) timerTime(timer, probe.random) else time
+            this.timer = Triple(tick + maxOf(0, next), next, true)
+            timer.event?.let { runTrigger(it, probe) }
+        }
+    }
+
     fun tick(tick: Long, probe: Probe): List<SensorAct> {
         state.settle()
         val acts = mutableListOf<SensorAct>()
         val random = probe.random
-        traits.timer?.let { timer ->
-            val (end, time, fired) = this.timer ?: run {
-                val drawn = timerTime(timer, random)
-                Triple(tick + maxOf(0, drawn), drawn, false).also { this.timer = it }
-            }
-            if (tick >= end && (timer.looping || !fired)) {
-                val next = if (timer.randomInterval) timerTime(timer, random) else time
-                this.timer = Triple(tick + maxOf(0, next), next, true)
-                timer.event?.let { runTrigger(it, probe) }
-            }
-        }
+        tickTimer(tick, probe)
         val ageable = traits.ageable
         if (ageable != null && traits.baby && !growthPaused && ++age >= ageable.duration) {
             age = 0

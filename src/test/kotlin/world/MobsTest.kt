@@ -739,6 +739,43 @@ class MobsTest {
     }
 
     @Test
+    fun `a zombie kept under water turns into a drowned, keeping its gear`() {
+        val water = world.blocks.defaultOf("minecraft:water")!!
+        for (x in -2..2) for (z in -2..2) for (y in 0..3) world[BlockPos(x, ground.toInt() + y, z)] = water
+        val zombie = world.spawnMob(MobKind.ZOMBIE, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        world.time = 6000
+        zombie.restoreGear(items.of("minecraft:iron_sword"), listOf(null, null, null, null))
+        var drowned: Mob? = null
+        for (t in 0 until 1200) {
+            world.tickMobs(items, Random(t))
+            // Kept down, as the water holds it.
+            world.mobs.firstOrNull()?.teleport(Vec3(0.5f, ground, 0.5f))
+            drowned = world.mobs.firstOrNull { it.kind == MobKind.DROWNED }
+            if (drowned != null) break
+        }
+        assertNotNull(drowned, "it drowned")
+        assertEquals("minecraft:iron_sword", drowned.mainhand?.item?.name)
+    }
+
+    @Test
+    fun `a drowned with a trident throws it at a player`() {
+        val drowned = world.spawnMob(MobKind.DROWNED, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        drowned.runEvent("minecraft:as_ranged_adult")
+        drowned.restoreGear(items.of("minecraft:trident"), listOf(null, null, null, null))
+        world.time = 18000
+        val player = Seen(1001, floatArrayOf(8.5f, ground, 0.5f))
+        var thrown = false
+        for (t in 0 until 300) {
+            world.tickMobs(items, Random(t), listOf(player))
+            if (world.projectiles.any { it.thrower == drowned.id && it.kind == ProjectileKind.TRIDENT }) {
+                thrown = true
+                break
+            }
+        }
+        assertTrue(thrown, "it threw")
+    }
+
+    @Test
     fun `a zombie picks up a better helmet, takes less from a hit wearing it, and drops it when it dies`() {
         val zombie = world.spawnMob(MobKind.ZOMBIE, Vec3(0.5f, ground, 0.5f), random = Random(1))
         repeat(2) { world.tickMobs(items, Random(it)) }

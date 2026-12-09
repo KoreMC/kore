@@ -173,7 +173,8 @@ private const val MOB_ARROW_PER_DIFFICULTY = 0.11f
  */
 private fun FlatWorld.mobShoot(mob: Mob, at: FloatArray, random: Random, news: MutableList<MobNews>) {
     val shooter = mob.traits.shooter
-    if (shooter != null && shooter.def != "minecraft:arrow") return
+    val trident = shooter?.def == "minecraft:thrown_trident"
+    if (shooter != null && shooter.def != "minecraft:arrow" && !trident) return
     val speed = shooter?.power?.takeIf { it > 0f } ?: MOB_ARROW_SPEED
     val eye = mob.mover.eye().let { Vec3(it[0], it[1], it[2]) }
     val dx = at[0] - eye.x
@@ -198,12 +199,19 @@ private fun FlatWorld.mobShoot(mob: Mob, at: FloatArray, random: Random, news: M
     val start = Vec3(eye.x + dx / flat, eye.y, eye.z + dz / flat)
     val damage = MOB_ARROW_DAMAGE + MOB_ARROW_PER_DIFFICULTY * difficulty.ordinal
     val potion = shooter?.aux?.takeIf { it > 0 }?.let { it - 1 }
+    if (trident) {
+        // A drowned's trident flies, but gives nobody anything back; it swings as it throws.
+        spawnProjectile(ProjectileKind.TRIDENT, mob.id, start, velocity, item = mob.mainhand ?: return, fromCreative = true)
+        news += MobNews(mob, sound = TRIDENT_THROW, doing = MobDoing.SWING)
+        return
+    }
     spawnProjectile(ProjectileKind.ARROW, mob.id, start, velocity, ArrowShot(damage, returned = false, potion = potion))
     news += MobNews(mob, sound = BOW)
 }
 
-/** A mob's sound as it shoots its bow. */
+/** A mob's sound as it shoots its bow, and throws its trident. */
 private const val BOW = "bow"
+private const val TRIDENT_THROW = "item.trident.throw"
 
 /** What a chested mount drops of its chest. */
 private const val CHEST = "minecraft:chest"
@@ -355,6 +363,7 @@ enum class MobKind(
     MULE("minecraft:mule", "Mule", 30f, 1.4f, 1.6f, climate = false, voices = emptyList(), food = emptySet(), loot = listOf(Loot("minecraft:leather", 0, 2))),
     LLAMA("minecraft:llama", "Llama", 30f, 0.9f, 1.87f, climate = false, voices = emptyList(), food = emptySet(), loot = listOf(Loot("minecraft:leather", 0, 2))),
     CAMEL("minecraft:camel", "Camel", 32f, 1.7f, 2.375f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    DROWNED("minecraft:drowned", "Drowned", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     SPIDER("minecraft:spider", "Spider", 16f, 1.4f, 0.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     CAVE_SPIDER("minecraft:cave_spider", "Cave Spider", 12f, 0.7f, 0.5f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     CREEPER("minecraft:creeper", "Creeper", 20f, 0.6f, 1.7f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
@@ -724,6 +733,10 @@ class Mob(
     private var light = 1f
     override val brightness get() = light
 
+    /** Whether its eyes are under water, as its file's `is_underwater` tests. */
+    private var eyesUnder = false
+    override val underwater get() = eyesUnder
+
     /** How long its fuse has burned, 0 for not lit, and how long it burns to its blast. */
     private var fuse = 0
     private var fuseEnd = 0
@@ -739,6 +752,9 @@ class Mob(
 
     /** Ticks it's been with no player within its file's least despawn distance. */
     internal var lonely = 0
+
+    /** Ticks its file's transformation has waited. */
+    internal var transformingFor = 0
 
     /** Ticks left of `minecraft:angry`, null while it isn't. */
     private var angryLeft: Int? = null
@@ -757,11 +773,19 @@ class Mob(
      * and `explode`'s fuse, lit as it's added and burning to the blast.
      */
     private fun sense(world: FlatWorld, cx: GoalContext, news: MutableList<MobNews>) {
+        val eye = mover.eye()
+        eyesUnder = world.mobTerrain.fluid(kotlin.math.floor(eye[0]).toInt(), kotlin.math.floor(eye[1]).toInt(), kotlin.math.floor(eye[2]).toInt())?.fluid == org.koremc.entity.Fluid.WATER
         light = world.internalLightAt(BlockPos(kotlin.math.floor(position.x).toInt(), kotlin.math.floor(position.y + 0.5f).toInt(), kotlin.math.floor(position.z).toInt())) / FULL_SKY_LIGHT.toFloat()
         if (traits.environmentSensor.isNotEmpty()) {
             run.senseEnvironment(probe())
             takeUpTraits()
         }
+        if (traits.timer != null) {
+            run.tickTimer(now, probe())
+            takeUpTraits()
+        }
+        // A transformation waits out its delay, shaking, as a zombie that's drowning does.
+        transformingFor = if (traits.transformation != null) transformingFor + 1 else 0
         val target = brain.target
         if (target != hadTarget) {
             val trigger = if (target != null && hadTarget == null) traits.onTargetAcquired else if (target == null) traits.onTargetEscape else null
@@ -1658,7 +1682,10 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, playe
         }
         for (act in acts) carryOut(mob, act, news, random)
         if (rules.mobGriefing && mob.traits.behaviors.any { it.name == "pickup_items" } && !mob.baby) pickUp(mob, news)
-        if (mob.transformation != null && !mob.dead) transform(mob)
+        val into = mob.transformation
+        if (into != null && !mob.dead && mob.transformingFor >= into.delay) transform(mob)?.let { made ->
+            into.sounds.forEach { news += MobNews(made, sound = it) }
+        }
     }
     return news
 }
@@ -1686,6 +1713,8 @@ fun FlatWorld.transform(mob: Mob): Mob? {
     val made = addMob(Mob(newEntityId(), kind, mob.position, mob.yaw, mob.climate, mob.voice, mob.baby, mob.colour, mobDefinition(kind)))
     into.into.substringAfter('<', "").removeSuffix(">").takeIf { it.isNotEmpty() }?.let(made::runEvent)
     made.health = minOf(made.maxHealth, mob.health)
+    made.despawns = mob.despawns
+    if (into.preserveEquipment) made.restoreGear(mob.mainhand, mob.worn.toList())
     return made
 }
 
@@ -1902,10 +1931,12 @@ fun FlatWorld.spawnMonsters(players: List<Vec3>, random: Random = Random.Default
         repeat(random.nextInt(pack.first, pack.last + 1)) {
             val x = kotlin.math.floor(centreX).toInt() + random.nextInt(-PACK_SPREAD, PACK_SPREAD + 1)
             val z = kotlin.math.floor(centreZ).toInt() + random.nextInt(-PACK_SPREAD, PACK_SPREAD + 1)
-            val ground = darkGround(x, kotlin.math.floor(player.y).toInt(), z) ?: return@repeat
+            val (ground, wet) = darkGround(x, kotlin.math.floor(player.y).toInt(), z) ?: return@repeat
+            // Under water, the drowned come instead.
+            val made = if (wet) MobKind.DROWNED else kind
             val at = Vec3(x + 0.5f, ground + 1f, z + 0.5f)
-            if (!isClear(at, kind.width, kind.height) || players.any { it.distanceTo(at) < MONSTER_NEAREST }) return@repeat
-            val mob = spawnMob(kind, at, random.nextFloat() * 360, baby = kind == MobKind.ZOMBIE && random.nextInt(20) == 0, random = random)
+            if (!wet && !isClear(at, made.width, made.height) || players.any { it.distanceTo(at) < MONSTER_NEAREST }) return@repeat
+            val mob = spawnMob(made, at, random.nextFloat() * 360, baby = (made == MobKind.ZOMBIE || made == MobKind.DROWNED) && random.nextInt(20) == 0, random = random)
             mob.despawns = true
             spawned += mob
         }
@@ -1913,14 +1944,29 @@ fun FlatWorld.spawnMonsters(players: List<Vec3>, random: Random = Random.Default
     return spawned
 }
 
-/** The height of solid ground in the column [x], [z], near [y], dark enough for a monster above it, or null if there's none. */
-private fun FlatWorld.darkGround(x: Int, y: Int, z: Int): Int? {
+/**
+ * The height of solid ground in the column [x], [z], near [y], dark enough
+ * for a monster above it, and whether it's under water at least two deep,
+ * where the drowned appear, or null if there's none.
+ */
+private fun FlatWorld.darkGround(x: Int, y: Int, z: Int): Pair<Int, Boolean>? {
+    var water = 0
     for (height in minOf(MAX_Y, y + GROUND_SEARCH) downTo maxOf(MIN_Y, y - GROUND_SEARCH)) {
         val pos = BlockPos(x, height, z)
-        if (collisionAt(pos).isEmpty() && liquidAt(pos) == null) continue
-        if (liquidAt(pos) != null || collisionAt(pos).none { it.max[1] >= height + 1.0 }) return null
+        val liquid = liquidAt(pos)
+        if (liquid != null) {
+            if (stateAt(pos)?.name != "minecraft:water" && stateAt(pos)?.name != "minecraft:flowing_water") return null
+            water++
+            continue
+        }
+        if (collisionAt(pos).isEmpty()) {
+            if (water > 0) return null
+            continue
+        }
+        if (collisionAt(pos).none { it.max[1] >= height + 1.0 }) return null
+        if (water in 1 until 2) return null
         val above = BlockPos(x, height + 1, z)
-        return height.takeIf { blockLightAt(above) == 0 && internalLightAt(above) <= MONSTER_LIGHT }
+        return (height to (water >= 2)).takeIf { blockLightAt(above) == 0 && internalLightAt(above) <= MONSTER_LIGHT }
     }
     return null
 }
