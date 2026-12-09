@@ -3739,6 +3739,8 @@ class Session(
         val seat = ridePosition(mob.mover.position, mob.mover.bodyYaw, seats.seatOffset(entityId))
         seats.remove(entityId) ?: return
         if (mob.rideInput?.rider == entityId) mob.rideInput = null
+        // Its rider's client may have stood it up itself while driving it; its flags, sent again, set it straight.
+        mob.reshaped = true
         seats.rules.exitEvent?.let(mob::runEvent)
         log.debug("{} got off a {}", name, mob.kind.title)
         if (!land) return
