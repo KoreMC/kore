@@ -1,0 +1,357 @@
+package org.koremc.entity
+
+import kotlin.math.abs
+import kotlin.math.atan2
+import kotlin.math.max
+import kotlin.math.min
+import kotlin.math.sqrt
+
+/*
+ * The controls that turn where a mob wants to go and look into input, as
+ * Basalt ports `minecraft:movement.basic`: it turns at most 30 degrees a
+ * tick, eases its speed in, slows over its path's last block and jumps
+ * for what it can't step up; a mob without gravity is pushed straight at
+ * where it's going. The look control turns its head to what a goal looks
+ * at, and the body control keeps its body under its head.
+ */
+
+/** `movement.basic`'s `max_turn`. */
+internal const val MAX_TURN = 30f
+/** The step a mob in water jumps for rather than walks up. */
+private const val WATER_STEP = 0.009f
+private const val DEGREES = 57.295_776f
+/** How far a head turns from the body, and back towards it a tick when nothing's looked at; how far a moving body turns a tick. */
+private const val MAX_HEAD_TURN = 75f
+private const val HEAD_RETURN = 10f
+private const val BODY_TURN = 25f
+/** Ticks a still mob's head must hold before its body turns to follow, and the ticks that takes. */
+private const val HEAD_STABLE_TICKS = 10
+private const val BODY_CATCH_UP_TICKS = 10
+/** Moves below this squared distance a tick don't count as moving. */
+private const val MOVING2 = 2.5e-7f
+
+/** The move, look and body controls' state. */
+class Controls {
+    /** Where the move control is heading, and at what speed modifier. */
+    var wanted: FloatArray? = null
+    var wantedSpeed = 0f
+    /** The speed it last chose. */
+    var moveSpeed = 0f
+    /** The speed the basic move control set this tick, which ground travel moves by in place of the movement attribute. */
+    var walkSpeed: Float? = null
+    /** What the look control turns to this tick, and how fast: yaw then pitch. */
+    var look: FloatArray? = null
+    var lookYawSpeed = 0f
+    var lookPitchSpeed = 0f
+    internal var stableHead = 0f
+    internal var stableTicks = 0
+    internal val lastPosition = FloatArray(3)
+    /** `minecraft:movement.skip`'s hops, a rabbit's. */
+    internal val hopper = Hopper()
+}
+
+/**
+ * One kind of hop: how far it carries (its speed modifier is 1.5 times
+ * this), the ticks before the next, and the jump animation's length.
+ */
+data class JumpInfo(val distanceScale: Float, val delay: Int, val animation: Int)
+
+/**
+ * `minecraft:jump.dynamic`'s kinds of hop, by the dynamic jump control's
+ * number: none and the take-off of a jump asked for are the game's own,
+ * walk is `regular_skip_data` and sprint `fast_skip_data`.
+ */
+data class DynamicJump(val kinds: List<JumpInfo>) {
+    companion object {
+        fun parse(value: kotlinx.serialization.json.JsonElement): DynamicJump {
+            fun skip(key: String): JumpInfo {
+                val data = value.obj?.get(key)?.obj
+                return JumpInfo(data?.get("distance_scale").float(1f), data?.get("jump_delay").int(30), data?.get("animation_duration").int(1))
+            }
+            return DynamicJump(listOf(JumpInfo(0f, 30, 1), skip("regular_skip_data"), JumpInfo(1f, 14, 5), skip("fast_skip_data")))
+        }
+    }
+}
+
+/**
+ * A hopper's state: the jump kind, the ticks before the next hop, its
+ * jumping, which a hop keeps until it lands, and the animation its last
+ * hop asked for, which those who see it are sent.
+ */
+class Hopper {
+    internal var kind = HOP_NONE
+    internal var delay = 0
+    internal var jumping = false
+    internal var wasOnGround = false
+    var animation = 0
+        internal set
+    /** Each hop started, for those who see it to animate. */
+    var hops = 0
+        internal set
+}
+
+private const val HOP_NONE = 0
+private const val HOP_WALK = 1
+private const val HOP_TAKE_OFF = 2
+private const val HOP_SPRINT = 3
+
+/** Past this speed modifier a hopper's hops are a sprint's. */
+private const val SPRINT_HOP_SPEED = 0.8f
+
+/** Turns [from] towards [to] by at most [max] degrees, the short way round. */
+fun approach(from: Float, to: Float, max: Float): Float {
+    var d = (to - from + 180f) % 360f
+    if (d < 0f) d += 360f
+    return (d - 180f).coerceIn(-max, max) + from
+}
+
+/** An angle in -180 to 180. */
+private fun wrap(degrees: Float): Float {
+    val wrapped = degrees % 360f
+    return when {
+        wrapped >= 180f -> wrapped - 360f
+        wrapped < -180f -> wrapped + 360f
+        else -> wrapped
+    }
+}
+
+/** Heads the move control for [at], at [speed] times its movement. */
+fun Mover.setWanted(at: FloatArray, speed: Float) {
+    controls.wanted = at
+    controls.wantedSpeed = speed
+}
+
+fun Mover.clearWanted() {
+    controls.wanted = null
+}
+
+/** Asks the look control to turn to a point this tick. A later ask the same tick loses. */
+fun Mover.lookAt(point: FloatArray, yawSpeed: Float, pitchSpeed: Float) {
+    if (controls.look != null) return
+    controls.look = point
+    controls.lookYawSpeed = yawSpeed
+    controls.lookPitchSpeed = pitchSpeed
+}
+
+/**
+ * The speed it walks at towards a point: slower over its path's last
+ * block, else easing up by a tenth of the speed a tick.
+ */
+private fun Mover.moveSpeedTo(at: FloatArray, speed: Float): Float {
+    val end = nav.heldEnd() ?: return controls.moveSpeed
+    val from = if (!onGround) bounds().let { floatArrayOf((it[0] + it[3]) * 0.5f, (it[1] + it[4]) * 0.5f, (it[2] + it[5]) * 0.5f) } else position
+    val d2 = (from[0] - at[0]) * (from[0] - at[0]) + (from[1] - at[1]) * (from[1] - at[1]) + (from[2] - at[2]) * (from[2] - at[2])
+    val current = controls.moveSpeed
+    val last = floorOf(at[0]) == end[0] && floorOf(at[1]) == end[1] && floorOf(at[2]) == end[2] && d2 < 1f
+    var s = when {
+        last -> max(0.5f * speed, speed - (1f - d2) * speed)
+        speed > current -> min(speed, 0.1f * speed + current)
+        else -> speed
+    }
+    if (s > 0.25f && position[1] > at[1]) {
+        val movement = speed()
+        val v = if (current > movement) max(movement, current - 0.1f * speed) else 0.25f
+        s = min(v, 0.25f)
+    }
+    controls.moveSpeed = s
+    return s
+}
+
+/** The yaw a walking mob turns to for a move: faster while speeding up, and not at all for a tiny move. */
+private fun Mover.turnYaw(dx: Float, dz: Float, newSpeed: Float): Float {
+    val w = width * 0.25f
+    val r = if (w > 0.25f) 0.25f else max(w, 0.05f)
+    if (dz * dz + dx * dx <= r * r) return yaw
+    val target = atan2(dz, dx) * DEGREES - 90f
+    val current = controls.moveSpeed
+    var turn = MAX_TURN
+    if (newSpeed > current && newSpeed > 0f && current > 0f) {
+        val t = MAX_TURN / (current / newSpeed)
+        turn = if (2f * MAX_TURN < t) 2f * MAX_TURN else max(t, MAX_TURN)
+    }
+    return approach(yaw, target, turn)
+}
+
+/** The move control its `minecraft:movement.*` component gives it. Kore has the basic one so far, which every walker uses. */
+fun Mover.moveControl() {
+    val jump = traits.dynamicJump
+    if (traits.movement == "skip" && jump != null) hopControl(jump) else basicControl()
+}
+
+/** A hop: the speed set to 1.5 times its kind's reach, and its animation. */
+private fun Mover.hop(jump: DynamicJump) {
+    val info = jump.kinds[controls.hopper.kind]
+    setHopSpeed(info.distanceScale * 1.5f)
+    controls.hopper.animation = info.animation
+    controls.hopper.hops++
+}
+
+private fun Mover.setHopSpeed(speed: Float) {
+    controls.moveSpeed = speed
+    if (controls.wanted != null) controls.wantedSpeed = speed
+}
+
+/**
+ * `minecraft:movement.skip` with `minecraft:jump.dynamic`, the game's hop
+ * move control and dynamic jump control, after Basalt: a rabbit only moves
+ * while a hop lasts, and lands to wait its kind's delay before the next.
+ */
+private fun Mover.hopControl(jump: DynamicJump) {
+    val hopper = controls.hopper
+    val modifier = if (controls.wanted != null) controls.wantedSpeed else 0f
+    hopper.kind = if (modifier > SPRINT_HOP_SPEED) HOP_SPRINT else HOP_WALK
+    if (hopper.delay > 0) hopper.delay--
+    if (onGround) {
+        if (!hopper.wasOnGround) {
+            hopper.jumping = false
+            hopper.delay = jump.kinds[hopper.kind].delay
+            hopper.kind = HOP_NONE
+        }
+        val node = nav.node()
+        if (node != null && hopper.delay == 0) {
+            yaw = atan2(node.z + 0.5f - position[2], node.x + 0.5f - position[0]) * DEGREES - 90f
+            hopper.jumping = true
+            hop(jump)
+        }
+    }
+    if (onGround && !hopper.jumping) setHopSpeed(0f)
+    hopMoves()
+    if (jumping) {
+        hopper.kind = HOP_TAKE_OFF
+        hop(jump)
+        hopper.jumping = true
+    }
+    jumping = hopper.jumping
+    hopper.wasOnGround = onGround
+}
+
+/** The hop control's walk once a hop is under way: the basic control's, with no easing of its speed. */
+private fun Mover.hopMoves() {
+    if (hasGravity()) input[2] = 0f
+    controls.walkSpeed = null
+    val wanted = controls.wanted ?: return
+    val modifier = controls.wantedSpeed
+    val dx = wanted[0] - position[0]
+    val dz = wanted[2] - position[2]
+    val dy = wanted[1] - position[1]
+    val d2 = dx * dx + dy * dy + dz * dz
+    if (!hasGravity()) return fly3d(floatArrayOf(dx, dy, dz), d2, modifier)
+    if (d2 < 0.1f) {
+        controls.wanted = null
+        return
+    }
+    val w = width * 0.25f
+    val r = if (w > 0.25f) 0.25f else max(w, 0.05f)
+    if (dz * dz + dx * dx > r * r) yaw = approach(yaw, atan2(dz, dx) * DEGREES - 90f, MAX_TURN)
+    val speed = speed() * modifier
+    controls.moveSpeed = speed
+    // Unlike the basic control's walk, a hop's speed isn't in its travel: the ground push is the mob's own speed.
+    input[2] = speed
+    if (dy > 0.009f && max(width, 1f) > dx * dx + dz * dz) jumping = true
+}
+
+private fun Mover.averageSize() = (height + width * 2f) / 3f
+
+/** A mob that doesn't fall is pushed at where it's going, facing the way it goes. */
+private fun Mover.fly3d(delta: FloatArray, d2: Float, modifier: Float) {
+    val d = sqrt(d2)
+    if (averageSize() > d) {
+        controls.wanted = null
+        for (axis in 0..2) velocity[axis] *= 0.5f
+        return
+    }
+    for (axis in 0..2) velocity[axis] += delta[axis] / d * 0.05f * modifier
+    yaw = approach(yaw, atan2(-velocity[0], velocity[2]) * DEGREES, MAX_TURN)
+    bodyYaw = yaw
+}
+
+/** `minecraft:movement.basic`. */
+private fun Mover.basicControl() {
+    if (hasGravity()) input[2] = 0f
+    controls.walkSpeed = null
+    val wanted = controls.wanted ?: run {
+        controls.moveSpeed = 0f
+        return
+    }
+    val modifier = controls.wantedSpeed
+    val dx = wanted[0] - position[0]
+    val dz = wanted[2] - position[2]
+    val dy = wanted[1] - position[1]
+    val d2 = dx * dx + dy * dy + dz * dz
+    if (!hasGravity()) return fly3d(floatArrayOf(dx, dy, dz), d2, modifier)
+    if (d2 < 0.1f && dy < 0.25f) {
+        controls.wanted = null
+        return
+    }
+    val full = speed() * modifier
+    yaw = turnYaw(dx, dz, full)
+    val speed = moveSpeedTo(wanted, full)
+    input[2] = speed
+    // The speed counts in the travel as well as the input.
+    controls.walkSpeed = speed
+    val step = if (inWater) WATER_STEP else traits.body.step
+    if (dy > step && max(width, 1f) > dx * dx + dz * dz) jumping = true
+}
+
+/** Its breathing point: up its box by a share of its height and forward by one of its width, turned with its body. */
+fun Mover.breathingPoint(): FloatArray {
+    val ahead = breath[1] * width
+    val angle = Math.toRadians(-bodyYaw.toDouble())
+    return floatArrayOf(position[0] + ahead * kotlin.math.sin(angle).toFloat(), position[1] + breath[0] * height, position[2] + ahead * kotlin.math.cos(angle).toFloat())
+}
+
+/**
+ * The look control: the head and pitch turn, from its breathing point, to
+ * what was looked at, else both ease back 10 degrees a tick, the head to
+ * the body and the pitch to level; the head stays within 75 degrees of the
+ * body.
+ */
+fun Mover.lookControl() {
+    val look = controls.look
+    controls.look = null
+    if (look != null) {
+        val from = breathingPoint()
+        val (dx, dy, dz) = Triple(look[0] - from[0], look[1] - from[1], look[2] - from[2])
+        val flat = sqrt(dx * dx + dz * dz)
+        pitch = approach(pitch, -(atan2(dy, flat) * DEGREES), controls.lookPitchSpeed)
+        headYaw = approach(headYaw, atan2(dz, dx) * DEGREES - 90f, controls.lookYawSpeed)
+    } else {
+        pitch = approach(pitch, 0f, HEAD_RETURN)
+        headYaw = approach(headYaw, bodyYaw, HEAD_RETURN)
+    }
+    val offset = wrap(headYaw - bodyYaw)
+    if (offset > MAX_HEAD_TURN) headYaw = bodyYaw + MAX_HEAD_TURN else if (offset < -MAX_HEAD_TURN) headYaw = bodyYaw - MAX_HEAD_TURN
+}
+
+/**
+ * The body control: a moving body turns towards the way it faces, at most
+ * 25 degrees a tick; a still one keeps within 75 degrees of its head, and
+ * once the head has held within 15 degrees for 10 ticks that closes to
+ * nothing over the next 10.
+ */
+fun Mover.bodyControl() {
+    val c = controls
+    val dx = position[0] - c.lastPosition[0]
+    val dz = position[2] - c.lastPosition[2]
+    position.copyInto(c.lastPosition)
+    if (dx * dx + dz * dz > MOVING2) {
+        bodyYaw = approach(bodyYaw, yaw, BODY_TURN)
+        c.stableHead = headYaw
+        c.stableTicks = 0
+        return
+    }
+    if (abs(headYaw - c.stableHead) > 15f) {
+        c.stableTicks = 0
+        c.stableHead = headYaw
+        bodyYaw = headYaw + wrap(bodyYaw - headYaw).coerceIn(-MAX_HEAD_TURN, MAX_HEAD_TURN)
+        return
+    }
+    c.stableTicks++
+    if (c.stableTicks > HEAD_STABLE_TICKS) {
+        val share = ((c.stableTicks - HEAD_STABLE_TICKS).toFloat() / BODY_CATCH_UP_TICKS).coerceIn(0f, 1f)
+        val limit = MAX_HEAD_TURN * (1f - share)
+        bodyYaw = headYaw + wrap(bodyYaw - headYaw).coerceIn(-limit, limit)
+    }
+    // Standing still, the body's turn is the mob's, which its move control turns from.
+    if (c.wanted == null) yaw = bodyYaw
+}

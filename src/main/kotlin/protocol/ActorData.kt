@@ -13,6 +13,10 @@ enum class ActorDataId(val id: Int) {
     COLOR(3),
     /** Which kind of an actor it is, like the block a falling block is, by its network ID. */
     VARIANT(2),
+    /** A mob's second variant, like the flower a brown mooshroom last ate. */
+    MARK_VARIANT(43),
+    /** How long a hopping mob's hop animation lasts, in ticks, as a byte. */
+    JUMP_DURATION(10),
     /** The name above an actor's head. */
     NAME(4),
     /** Whose an actor is, like whoever threw a projectile, by their entity ID. */

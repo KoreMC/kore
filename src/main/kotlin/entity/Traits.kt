@@ -1,0 +1,691 @@
+package org.koremc.entity
+
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonObject
+
+/** The health and size of an entity with none of the components that give them, as the game has it. */
+private const val DEFAULT_HEALTH = 10f
+private const val DEFAULT_SIZE = 1f
+
+/** The box of an entity with no `minecraft:collision_box` at all. */
+private const val BARE_WIDTH = 0.6f
+private const val BARE_HEIGHT = 1.8f
+private const val DEFAULT_FOLLOW_RANGE = 16f
+
+/** The marker components and the actor flag each raises, by the flag's number. */
+val MARKER_FLAGS = mapOf(
+    "minecraft:is_baby" to 11, "minecraft:is_tamed" to 28, "minecraft:is_saddled" to 8, "minecraft:is_chested" to 36,
+    "minecraft:is_sheared" to 31, "minecraft:is_pregnant" to 59, "minecraft:is_shaking" to 40, "minecraft:is_ignited" to 10,
+    "minecraft:is_charged" to 9, "minecraft:is_stackable" to 37, "minecraft:fire_immune" to 50,
+    "minecraft:input_ground_controlled" to 44, "minecraft:can_power_jump" to 45, "minecraft:dash_action" to 46,
+    "minecraft:body_rotation_blocked" to 118, "minecraft:is_hidden_when_invisible" to 89, "minecraft:out_of_control" to 96,
+    "minecraft:renders_when_invisible" to 119, "minecraft:rotation_axis_aligned" to 120, "minecraft:is_collidable" to 121,
+    "minecraft:body_rotation_always_follows_head" to 124, "minecraft:rotation_locked_to_vehicle" to 126,
+    "minecraft:uses_legacy_friction" to 127, "minecraft:uses_uniform_air_drag" to 128, "minecraft:not_pickable_from_inside" to 130,
+)
+
+/** `minecraft:breathable`: its air in ticks, what it breathes, and the air at or below which it's hurt. Without one, 15 seconds of air, breathing air and lava. */
+data class Breathable(
+    val present: Boolean = false,
+    val total: Int = 300,
+    val breathesAir: Boolean = true,
+    val breathesWater: Boolean = false,
+    val breathesLava: Boolean = true,
+    val breathesSolids: Boolean = false,
+    val generatesBubbles: Boolean = true,
+    val suffocate: Int = -20 * 20,
+)
+
+/** Whether a damage sensor's trigger lets the damage through: yes, no, or none but its event and sound, or none but its push and flash. */
+enum class Deals { YES, NO, NO_BUT_SIDE_EFFECTS, NO_BUT_ENTITY_EFFECTS }
+
+/** One of `minecraft:damage_sensor`'s triggers: the cause it's for, null for every one, what it lets through, and the event it fires. */
+data class DamageTrigger(
+    val cause: String?,
+    val deals: Deals,
+    val multiplier: Float,
+    val modifier: Float,
+    val onDamage: Trigger?,
+    /** The `on_damage` filters, which decide whether the trigger applies at all. */
+    val filters: Filter?,
+)
+
+/** One of `minecraft:hurt_on_condition`'s conditions: when, of what cause, and how much a tick. */
+data class HurtCondition(val filters: Filter?, val cause: String, val damage: Float)
+
+/** `minecraft:ageable`: a baby grows up after [duration] ticks, and what it's fed brings that on. */
+data class Ageable(
+    val duration: Int,
+    val growUp: Trigger?,
+    val dropItems: List<String>,
+    val feedItems: List<String>,
+    /** Each feed item's share of its time as a baby it grows by. */
+    val feedGrowth: List<Float>,
+    val pauseItems: List<String>,
+    val resetItems: List<String>,
+    val onPause: Trigger?,
+    val onReset: Trigger?,
+)
+
+/** One of breedable's mates: the baby they make, and the event the parent runs for it. */
+data class BreedType(val mate: String, val baby: String, val event: Trigger?)
+
+/** One of breedable's `environment_requirements`: [count] of its blocks within [radius]. */
+data class BreedEnvironment(val blocks: List<String>, val count: Int, val radius: Float)
+
+/** `minecraft:breedable`, with `minecraft:offspring`'s pairs filled in. */
+data class Breedable(
+    val requireTame: Boolean,
+    val requireFullHealth: Boolean,
+    val causesPregnancy: Boolean,
+    val extraBabyChance: Float,
+    /** Ticks after mating before it may fall in love again. */
+    val cooldown: Int,
+    /** The items it takes, each with what the item leaves, if anything. */
+    val breedItems: List<Pair<String, String?>>,
+    val breedsWith: List<BreedType>,
+    val transformToItem: String?,
+    val inheritTamed: Boolean,
+    val allowSitting: Boolean,
+    val combineColours: Boolean,
+    val environment: List<BreedEnvironment>,
+) {
+    fun breedType(mate: String) = breedsWith.find { it.mate == mate }
+}
+
+/** `minecraft:offspring`: how a baby takes after its parents, and the properties it takes from them. */
+data class Offspring(
+    val blend: Boolean,
+    val parentCentric: List<String>,
+    /** `mutation_factor`'s variant, extra variant and colour. */
+    val mutation: List<Float>,
+    val random: Boolean,
+    val variants: Pair<Int, Int>,
+    val extraVariants: Pair<Int, Int>,
+    /** `property_inheritance`: the properties a baby takes from a parent. */
+    val inheritedProperties: List<String>,
+)
+
+/** One of leashable's presets: where it starts walking to its holder, where it's pulled, and where the lead breaks. */
+data class LeashPreset(val soft: Float = 4f, val hard: Float = 6f, val max: Float = 10f, val filter: Filter? = null)
+
+/** `minecraft:leashable`. */
+data class Leashable(
+    val presets: List<LeashPreset>,
+    val canBeStolen: Boolean,
+    /** `on_unleash` fires only when a player takes the lead off. */
+    val onUnleashInteractOnly: Boolean,
+    val onLeash: Trigger?,
+    val onUnleash: Trigger?,
+)
+
+/** One of `minecraft:interact`'s interactions: who may, and what it does to the item and the entity. */
+data class Interaction(
+    /** Ticks before the entity takes another. */
+    val cooldown: Int,
+    val afterAttacked: Int,
+    val onInteract: Trigger?,
+    val useItem: Boolean,
+    val hurtItem: Int,
+    val healthAmount: Float,
+    /** The loot table whose items the entity gives, and the one whose go to the player, a mooshroom's stew. */
+    val spawnItems: String?,
+    val addItems: String?,
+    val transformToItem: String?,
+    val sounds: List<String>,
+    val swing: Boolean,
+    val interactText: String,
+    val equipSlot: String?,
+    val dropSlot: String?,
+    val giveItem: Boolean,
+    val takeItem: Boolean,
+)
+
+/** One of rideable's seats. */
+data class Seat(
+    val position: List<Float>,
+    val minRiders: Int,
+    val maxRiders: Int,
+    /** How far the rider may turn, if it's held. */
+    val lockRotation: Float?,
+    val rotateBy: Float,
+)
+
+/** `minecraft:rideable`. */
+data class Rideable(
+    val seatCount: Int,
+    val controllingSeat: Int,
+    val crouchingSkipInteract: Boolean,
+    val riderCanInteract: Boolean,
+    val pullIn: Boolean,
+    val passengerMaxWidth: Float,
+    val familyTypes: List<String>,
+    val seats: List<Seat>,
+    val interactText: String,
+    val enterEvent: String?,
+    val exitEvent: String?,
+    val dismountOnTop: Boolean,
+)
+
+/** One of `minecraft:boostable`'s items: the wear a boost gives it, and what it becomes once broken. */
+data class BoostItem(val item: String, val damage: Int, val replace: String?)
+
+/** `minecraft:boostable`: how much faster a boost goes, and for how many ticks. */
+data class Boostable(val multiplier: Float, val duration: Int, val items: List<BoostItem>)
+
+/** `minecraft:transformation`: what it turns into, after how long, in ticks. */
+data class Transformation(
+    val into: String,
+    val delay: Int,
+    val range: Pair<Int, Int>,
+    val dropEquipment: Boolean,
+    val preserveEquipment: Boolean,
+    val keepLevel: Boolean,
+    val beginSound: String?,
+    val sounds: List<String>,
+    /** The component groups the new entity starts with. */
+    val add: List<String>,
+)
+
+/** One of `minecraft:spawn_entity`'s entries: an item laid every so often, or entities brought. */
+data class SpawnEntity(
+    /** In ticks. */
+    val wait: Pair<Int, Int>,
+    val item: String,
+    val sound: String,
+    val filters: Filter?,
+    /** The entity it brings in place of an item, and the event that one's made with. */
+    val entity: String?,
+    val event: String,
+    val method: String,
+    val count: Int,
+    val singleUse: Boolean,
+    val shouldLeash: Boolean,
+)
+
+/** `minecraft:timer`: an event after a time drawn in ticks, or one of the weighted choices. */
+data class Timer(
+    val looping: Boolean,
+    val randomInterval: Boolean,
+    val time: Pair<Int, Int>,
+    val choices: List<Pair<Int, Int>>,
+    val event: Trigger?,
+)
+
+/** `minecraft:ambient_sound_interval`: how often it sounds, in ticks, and the sound the first condition that holds picks. */
+data class AmbientSound(val event: String, val every: Int, val range: Float, val picks: List<Pair<Molang, String>>)
+
+/** `minecraft:nameable`: whether a name tag renames it, and what each name runs. */
+data class Nameable(val renames: Boolean, val actions: List<Pair<List<String>, Trigger?>>, val defaultTrigger: Trigger?)
+
+/** `minecraft:despawn`: the rules for when it goes by itself. Its [filters], if any, take their place. */
+data class Despawn(
+    val fromDistance: Boolean,
+    val minDistance: Float,
+    val maxDistance: Float,
+    val fromInactivity: Boolean,
+    /** In ticks. */
+    val inactivity: Int,
+    val fromChance: Boolean,
+    val chance: Int,
+    val fromEdge: Boolean,
+    val filters: Filter?,
+    val removeChildren: Boolean,
+)
+
+/** One `minecraft:behavior.*`: its goal's name, its priority, and the component as written. */
+data class Behavior(val name: String, val priority: Int, val settings: JsonElement)
+
+/**
+ * What an entity's components make it, read once for each kind and stack
+ * of component groups and shared by every entity of them, as Basalt reads
+ * them from the game's: its health, size and physics, families, breathing,
+ * what it drops and its experience, how it's fed, bred, grows up, ridden,
+ * led and named, the sensors and timers that fire its events, and its
+ * goals. A tick only reads them.
+ */
+data class Traits(
+    val maxHealth: Float = DEFAULT_HEALTH,
+    /** The health a new entity starts with: a range, when the file gives one. */
+    val health: Pair<Float, Float> = DEFAULT_HEALTH to DEFAULT_HEALTH,
+    /** `minecraft:movement`'s speed, a range a new entity draws its own from. */
+    val speed: Pair<Float, Float> = 0f to 0f,
+    val width: Float = BARE_WIDTH,
+    val height: Float = BARE_HEIGHT,
+    val scale: Float = 1f,
+    /** Whether entities walking into it push it, and whether pistons do. */
+    val pushable: Boolean = false,
+    val pushableByBlock: Boolean = false,
+    val gravity: Boolean = true,
+    val collision: Boolean = true,
+    val pushTowardsClosestSpace: Boolean = false,
+    /** How its body moves: its speeds, step, friction and drag. */
+    val body: Body = Body(),
+    /** What its navigation says of how it finds its way. */
+    val pathing: Pathing = Pathing(),
+    /** `minecraft:preferred_path`: what its paths cost over each block. */
+    val preferredPath: PreferredPath? = null,
+    /** Which `minecraft:movement.*` it moves by, `basic` without one. */
+    val movement: String = "basic",
+    /** Which `minecraft:jump.*` it jumps by, if any. */
+    val jump: String? = null,
+    /** `minecraft:jump.dynamic`'s hops, a rabbit's, if it hops. */
+    val dynamicJump: DynamicJump? = null,
+    val canClimb: Boolean = false,
+    val canFly: Boolean = false,
+    val followRange: Float = DEFAULT_FOLLOW_RANGE,
+    val families: List<String> = emptyList(),
+    val breathable: Breathable = Breathable(),
+    val burnsInDaylight: Boolean = false,
+    val fireImmune: Boolean = false,
+    val knockbackResistance: Float = 0f,
+    /** Far players are sent fewer of its moves. */
+    val bandwidthOptimized: Boolean = false,
+    /** `minecraft:game_event_movement_tracking`: whether its flaps, steps and swimming are heard. */
+    val emitFlap: Boolean = false,
+    val emitMove: Boolean = true,
+    val emitSwim: Boolean = true,
+    /** The loot table it drops when it dies. */
+    val loot: String? = null,
+    val experience: Molang? = null,
+    val bredExperience: Molang? = null,
+    val interactions: List<Interaction> = emptyList(),
+    val damageSensor: List<DamageTrigger> = emptyList(),
+    val hurtConditions: List<HurtCondition> = emptyList(),
+    val environmentSensor: List<Trigger> = emptyList(),
+    val onHurt: Trigger? = null,
+    val onHurtByPlayer: Trigger? = null,
+    val rideable: Rideable? = null,
+    /** `minecraft:item_controllable`'s items, which steer it, and `minecraft:boostable`. */
+    val controlItems: List<String> = emptyList(),
+    val boostable: Boostable? = null,
+    val transformation: Transformation? = null,
+    val ageable: Ageable? = null,
+    val breedable: Breedable? = null,
+    val offspring: Offspring? = null,
+    val leashable: Leashable? = null,
+    val nameable: Nameable? = null,
+    val despawn: Despawn? = null,
+    val spawnEntity: List<SpawnEntity> = emptyList(),
+    val timer: Timer? = null,
+    val ambient: AmbientSound? = null,
+    /** `minecraft:color`, `minecraft:variant` and `minecraft:mark_variant`, as the group bringing them sets them. */
+    val colour: Int? = null,
+    val variant: Int? = null,
+    val markVariant: Int? = null,
+    /** `minecraft:is_dyeable`'s text, when a dye colours it. */
+    val dyeable: String? = null,
+    /** The actor flags its marker components raise. */
+    val flags: Set<Int> = emptySet(),
+    /** Its goals, in the order their components came. */
+    val behaviors: List<Behavior> = emptyList(),
+    /** Every component it has, by name, for `has_component`. */
+    val components: Set<String> = emptySet(),
+) {
+    fun hasFamily(family: String) = family in families
+
+    fun hasComponent(name: String) = namespaced(name) in components
+
+    fun flag(flag: Int) = flag in flags
+
+    val baby get() = flag(11)
+
+    /** Its box as its scale leaves it. */
+    val scaledWidth get() = width * scale
+    val scaledHeight get() = height * scale
+
+    companion object {
+        /** Works out what [components], in the order they were added, make an entity. */
+        fun of(components: List<Pair<String, JsonElement>>): Traits {
+            val byName = components.toMap()
+            fun get(name: String) = byName[name]
+            fun has(name: String) = name in byName
+            val health = get("minecraft:health")
+            val (low, high) = health?.valueOf(DEFAULT_HEALTH) ?: (DEFAULT_HEALTH to DEFAULT_HEALTH)
+            val maxHealth = maxOf(1f, health?.obj?.get("max").float(high))
+            val box = get("minecraft:collision_box")
+            fun dimension(key: String, bare: Float) = maxOf(0f, box?.obj?.get(key).float(if (box != null) DEFAULT_SIZE else bare))
+            val physics = get("minecraft:physics")?.obj
+            val navigation = components.firstOrNull { it.first.startsWith("minecraft:navigation.") }
+            val pathing = navigation?.let { Pathing.of(it.first.removePrefix("minecraft:navigation."), it.second) } ?: Pathing()
+            val movement = components.firstOrNull { it.first.startsWith("minecraft:movement.") }
+            val jump = components.firstOrNull { it.first.startsWith("minecraft:jump.") }
+            val tracking = get("minecraft:game_event_movement_tracking")?.obj
+            val pushable = get("minecraft:pushable")?.unwrapped()?.obj
+            return Traits(
+                maxHealth = maxHealth,
+                health = minOf(low, maxHealth) to minOf(high, maxHealth),
+                speed = get("minecraft:movement")?.valueOf(0f) ?: (0f to 0f),
+                width = dimension("width", BARE_WIDTH),
+                height = dimension("height", BARE_HEIGHT),
+                scale = get("minecraft:scale")?.unwrapped().float(1f),
+                pushable = has("minecraft:pushable_by_entity") || pushable?.get("is_pushable").boolean(false) == true,
+                pushableByBlock = has("minecraft:pushable_by_block") || (pushable != null && pushable["is_pushable_by_piston"].boolean(true)),
+                gravity = physics == null || physics["has_gravity"].boolean(true),
+                collision = physics == null || physics["has_collision"].boolean(true),
+                pushTowardsClosestSpace = physics?.get("push_towards_closest_space").boolean(false),
+                body = Body.of(::get, sinks = pathing.sinks),
+                pathing = pathing,
+                preferredPath = PreferredPath.parse(get("minecraft:preferred_path")),
+                movement = movement?.first?.removePrefix("minecraft:movement.") ?: "basic",
+                jump = jump?.first?.removePrefix("minecraft:jump."),
+                dynamicJump = get("minecraft:jump.dynamic")?.let(DynamicJump::parse),
+                canClimb = has("minecraft:can_climb"),
+                canFly = has("minecraft:can_fly"),
+                followRange = get("minecraft:follow_range")?.valueOf(DEFAULT_FOLLOW_RANGE)?.first ?: DEFAULT_FOLLOW_RANGE,
+                families = get("minecraft:type_family")?.obj?.get("family").strings(),
+                breathable = get("minecraft:breathable")?.obj?.let(::breathable) ?: Breathable(),
+                burnsInDaylight = has("minecraft:burns_in_daylight"),
+                fireImmune = has("minecraft:fire_immune"),
+                knockbackResistance = get("minecraft:knockback_resistance")?.unwrapped().float(0f),
+                bandwidthOptimized = has("minecraft:conditional_bandwidth_optimization"),
+                emitFlap = tracking?.get("emit_flap").boolean(false),
+                emitMove = tracking == null || tracking["emit_move"].boolean(true),
+                emitSwim = tracking == null || tracking["emit_swim"].boolean(true),
+                loot = get("minecraft:loot")?.obj?.get("table").text,
+                experience = molang(get("minecraft:experience_reward")?.obj?.get("on_death")),
+                bredExperience = molang(get("minecraft:experience_reward")?.obj?.get("on_bred")),
+                interactions = get("minecraft:interact")?.let(::interactions).orEmpty(),
+                damageSensor = get("minecraft:damage_sensor")?.let(::damageTriggers).orEmpty(),
+                hurtConditions = get("minecraft:hurt_on_condition")?.let(::hurtConditions).orEmpty(),
+                environmentSensor = get("minecraft:environment_sensor")?.obj?.get("triggers").objects().mapNotNull { Trigger.parse(it) },
+                onHurt = get("minecraft:on_hurt").trigger(),
+                onHurtByPlayer = get("minecraft:on_hurt_by_player").trigger(),
+                rideable = get("minecraft:rideable")?.obj?.let(::rideable),
+                controlItems = get("minecraft:item_controllable")?.obj?.get("control_items").items(),
+                boostable = get("minecraft:boostable")?.obj?.let(::boostable),
+                transformation = get("minecraft:transformation")?.obj?.let(::transformation),
+                ageable = get("minecraft:ageable")?.obj?.let(::ageable),
+                breedable = get("minecraft:breedable")?.obj?.let { breedable(it, get("minecraft:offspring")?.obj) },
+                offspring = get("minecraft:offspring")?.obj?.let(::offspring),
+                leashable = get("minecraft:leashable")?.obj?.let(::leashable),
+                nameable = get("minecraft:nameable")?.obj?.let(::nameable),
+                despawn = get("minecraft:despawn")?.obj?.let(::despawn),
+                spawnEntity = get("minecraft:spawn_entity")?.obj?.let(::spawnEntity).orEmpty(),
+                timer = get("minecraft:timer")?.obj?.let(::timer),
+                ambient = get("minecraft:ambient_sound_interval")?.obj?.let(::ambient),
+                colour = get("minecraft:color")?.unwrapped()?.int(0)?.coerceIn(0, 15),
+                variant = get("minecraft:variant")?.unwrapped()?.int(0),
+                markVariant = get("minecraft:mark_variant")?.unwrapped()?.int(0),
+                dyeable = get("minecraft:is_dyeable")?.obj?.get("interact_text").text ?: if (has("minecraft:is_dyeable")) "" else null,
+                flags = MARKER_FLAGS.filterKeys { has(it) }.values.toSet(),
+                behaviors = components.filter { it.first.startsWith("minecraft:behavior.") }
+                    .map { (name, settings) -> Behavior(name.removePrefix("minecraft:behavior."), settings.obj?.get("priority").int(0), settings) },
+                components = byName.keys,
+            )
+        }
+
+        private fun molang(value: JsonElement?): Molang? = value.text?.let { Molang.parse(it) } ?: value.number?.let { Molang.constant(it.toFloat()) }
+
+        private fun breathable(b: JsonObject): Breathable {
+            val base = Breathable()
+            // The bee's and allay's files spell these totalSupply and suffocateTime, which the game takes.
+            fun seconds(key: String, camel: String, default: Float) = ((b[key] ?: b[camel]).float(default) * TICKS_PER_SECOND).toInt()
+            return Breathable(
+                present = true,
+                total = seconds("total_supply", "totalSupply", 15f),
+                breathesAir = b["breathes_air"].boolean(base.breathesAir),
+                breathesWater = b["breathes_water"].boolean(base.breathesWater),
+                breathesLava = b["breathes_lava"].boolean(base.breathesLava),
+                breathesSolids = b["breathes_solids"].boolean(base.breathesSolids),
+                generatesBubbles = b["generates_bubbles"].boolean(base.generatesBubbles),
+                suffocate = seconds("suffocate_time", "suffocateTime", -20f),
+            )
+        }
+
+        private fun interactions(value: JsonElement): List<Interaction> = value.unwrapped().obj?.get("interactions").objects().map { entry ->
+            Interaction(
+                cooldown = entry["cooldown"].seconds(0f),
+                afterAttacked = maxOf(0, entry["cooldown_after_being_attacked"].seconds(0f)),
+                // A milking's on_interact has filters and no event: the filters still decide it.
+                onInteract = entry["on_interact"]?.let { on -> Trigger.parse(on) ?: on.obj?.get("filters")?.let { Trigger("", filters = Filter.parse(it)) } },
+                useItem = entry["use_item"].bool ?: false,
+                hurtItem = entry["hurt_item"].number?.toInt() ?: 0,
+                healthAmount = entry["health_amount"].float(0f),
+                spawnItems = entry["spawn_items"].obj?.get("table").text,
+                addItems = entry["add_items"].obj?.get("table").text,
+                transformToItem = entry["transform_to_item"].text?.let { itemName(it) },
+                sounds = entry["play_sounds"].strings(),
+                swing = entry["swing"].boolean(false),
+                interactText = entry["interact_text"].nonEmptyText() ?: "",
+                equipSlot = entry["equip_item_slot"].text,
+                dropSlot = entry["drop_item_slot"].text,
+                giveItem = entry["give_item"].boolean(false),
+                takeItem = entry["take_item"].boolean(false),
+            )
+        }
+
+        private fun damageTriggers(value: JsonElement): List<DamageTrigger> = value.obj?.get("triggers").objects().map { t ->
+            val dealt = t["deals_damage"]
+            val deals = when {
+                dealt.bool == false -> Deals.NO
+                dealt.text == "no" -> Deals.NO
+                dealt.text == "no_but_side_effects_apply" -> Deals.NO_BUT_SIDE_EFFECTS
+                dealt.text == "no_but_entity_effects_apply" -> Deals.NO_BUT_ENTITY_EFFECTS
+                else -> Deals.YES
+            }
+            val onDamage = t["on_damage"]
+            DamageTrigger(
+                cause = t["cause"].text?.takeIf { it != "all" },
+                deals = deals,
+                multiplier = t["damage_multiplier"].float(1f),
+                modifier = t["damage_modifier"].float(0f),
+                onDamage = Trigger.parse(onDamage),
+                filters = Filter.of(onDamage.obj?.get("filters")),
+            )
+        }
+
+        /** The causes `minecraft:hurt_on_condition` hurts with. Lava's is left to the world's own hurt. */
+        private val HURT_CAUSES = mapOf(
+            "drowning" to "drowning", "fire" to "fire", "fire_tick" to "fire", "contact" to "contact", "magic" to "magic",
+            "wither" to "wither", "suffocation" to "suffocation", "temperature" to "temperature",
+        )
+
+        private fun hurtConditions(value: JsonElement): List<HurtCondition> = value.obj?.get("damage_conditions").list.orEmpty().mapNotNull { condition ->
+            val cause = HURT_CAUSES[condition.obj?.get("cause").nonEmptyText() ?: "none"] ?: return@mapNotNull null
+            HurtCondition(Filter.of(condition.obj?.get("filters")), cause, condition.obj?.get("damage_per_tick").float(1f))
+        }
+
+        private fun rideable(value: JsonObject): Rideable {
+            val seats = value["seats"].objects().map { seat ->
+                val at = seat["position"].list
+                Seat(
+                    position = List(3) { at?.getOrNull(it).float(0f) },
+                    minRiders = maxOf(0, seat["min_rider_count"].int(0)),
+                    maxRiders = maxOf(0, seat["max_rider_count"].int(0)),
+                    lockRotation = seat["lock_rider_rotation"]?.float(181f),
+                    rotateBy = seat["rotate_rider_by"].float(0f),
+                )
+            }
+            return Rideable(
+                seatCount = maxOf(0, value["seat_count"].int(1)),
+                controllingSeat = maxOf(0, value["controlling_seat"].int(0)),
+                crouchingSkipInteract = value["crouching_skip_interact"].boolean(true),
+                riderCanInteract = value["rider_can_interact"].boolean(false),
+                pullIn = value["pull_in_entities"].boolean(false),
+                passengerMaxWidth = value["passenger_max_width"].float(0f),
+                familyTypes = value["family_types"].strings(),
+                seats = seats,
+                interactText = value["interact_text"].nonEmptyText() ?: "",
+                enterEvent = value["on_rider_enter_event"].nonEmptyText(),
+                exitEvent = value["on_rider_exit_event"].nonEmptyText(),
+                dismountOnTop = value["dismount_mode"].text == "on_top_center",
+            )
+        }
+
+        private fun boostable(value: JsonObject) = Boostable(
+            multiplier = value["speed_multiplier"].float(0f),
+            duration = value["duration"].seconds(0f),
+            items = value["boost_items"].objects().mapNotNull { entry ->
+                BoostItem(itemName(entry["item"].nonEmptyText() ?: return@mapNotNull null), entry["damage"].int(0), entry["replace_item"].nonEmptyText()?.let { itemName(it) })
+            },
+        )
+
+        private fun transformation(value: JsonObject): Transformation {
+            val delay = value["delay"]
+            val delayObject = delay.obj
+            return Transformation(
+                into = value["into"].text ?: "",
+                delay = if (delayObject != null) delayObject["value"].seconds(0f) else delay.seconds(0f),
+                range = if (delayObject != null) delayObject["range_min"].seconds(0f) to delayObject["range_max"].seconds(0f) else 0 to 0,
+                dropEquipment = value["drop_equipment"].boolean(false),
+                preserveEquipment = value["preserve_equipment"].boolean(false),
+                keepLevel = value["keep_level"].boolean(false),
+                beginSound = value["begin_transform_sound"].nonEmptyText(),
+                sounds = value["transformation_sound"].strings(),
+                add = value["add"].obj?.get("component_groups").strings(),
+            )
+        }
+
+        /** A feed item's growth, when it gives its own: a tenth of the way up otherwise. */
+        private fun feedGrowths(value: JsonElement?): List<Float> = when (value) {
+            null -> emptyList()
+            is kotlinx.serialization.json.JsonArray -> value.map { it.obj?.get("growth").float(0.1f) }
+            else -> listOf(value.obj?.get("growth").float(0.1f))
+        }
+
+        private fun ageable(value: JsonObject) = Ageable(
+            duration = value["duration"].seconds(1200f),
+            growUp = value["grow_up"].trigger(),
+            dropItems = value["drop_items"].items(),
+            feedItems = value["feed_items"].items(),
+            feedGrowth = feedGrowths(value["feed_items"]),
+            pauseItems = value["pause_growth_items"].items(),
+            resetItems = value["reset_growth_items"].items(),
+            onPause = value["on_pause_growth"].trigger(),
+            onReset = value["on_reset_growth"].trigger(),
+        )
+
+        /** A feed or breed item list: names, or objects with an `item` and a `result_item`. */
+        private fun itemsWithResults(value: JsonElement?): List<Pair<String, String?>> {
+            fun one(v: JsonElement): Pair<String, String?>? {
+                val name = v.text ?: v.obj?.get("item").text ?: return null
+                return itemName(name) to v.obj?.get("result_item").text?.let { itemName(it) }
+            }
+            return when (value) {
+                null -> emptyList()
+                is kotlinx.serialization.json.JsonArray -> value.mapNotNull(::one)
+                else -> listOfNotNull(one(value))
+            }
+        }
+
+        private fun breedable(value: JsonObject, offspring: JsonObject?): Breedable {
+            val breedsWith = mutableListOf<BreedType>()
+            fun legacy(o: JsonElement) = BreedType(o.obj?.get("mate_type").text ?: "", o.obj?.get("baby_type").text ?: "", o.obj?.get("breed_event").trigger())
+            val mates = value["breeds_with"]
+            when {
+                mates is kotlinx.serialization.json.JsonArray -> breedsWith += mates.map(::legacy)
+                mates is JsonObject && "mate_type" in mates -> breedsWith += legacy(mates)
+                mates is JsonObject -> for ((mate, event) in mates.entries.sortedBy { it.key }) {
+                    breedsWith += BreedType(mate, "", event.obj?.takeIf { it.isNotEmpty() }?.let { Trigger.parse(it) })
+                }
+            }
+            offspring?.get("offspring_pairs").obj?.forEach { (mate, baby) ->
+                val babyName = baby.text ?: return@forEach
+                breedsWith.replaceAll { if (it.mate == mate) it.copy(baby = babyName) else it }
+            }
+            return Breedable(
+                requireTame = value["require_tame"].boolean(true),
+                requireFullHealth = value["require_full_health"].boolean(false),
+                causesPregnancy = value["causes_pregnancy"].boolean(false),
+                extraBabyChance = value["extra_baby_chance"].float(0f),
+                cooldown = value["breed_cooldown"].seconds(60f),
+                breedItems = itemsWithResults(value["breed_items"]),
+                breedsWith = breedsWith,
+                transformToItem = value["transform_to_item"].text?.let { itemName(it) },
+                inheritTamed = (offspring?.get("inherit_tamed") ?: value["inherit_tamed"]).boolean(true),
+                allowSitting = value["allow_sitting"].boolean(false),
+                combineColours = offspring?.get("combine_parent_colors").boolean(false),
+                environment = value["environment_requirements"].objects().map { o ->
+                    BreedEnvironment(o["blocks"].strings(), o["count"].int(0), o["radius"].float(0f))
+                },
+            )
+        }
+
+        private fun offspring(value: JsonObject): Offspring {
+            fun factor(key: String) = value["mutation_factor"].obj?.get(key).float(0f)
+            fun range(key: String): Pair<Int, Int> {
+                val pair = value[key].list?.takeIf { it.size == 2 } ?: return 0 to 0
+                return (pair[0].number?.toInt() ?: 0) to (pair[1].number?.toInt() ?: 0)
+            }
+            return Offspring(
+                blend = value["blend_attributes"].boolean(true),
+                parentCentric = value["parent_centric_attribute_blending"].strings(),
+                mutation = listOf(factor("variant"), factor("extra_variant"), factor("color")),
+                random = value["mutation_strategy"].text == "random",
+                variants = range("random_variant_mutation_interval"),
+                extraVariants = range("random_extra_variant_mutation_interval"),
+                inheritedProperties = value["property_inheritance"].obj?.keys?.sorted().orEmpty(),
+            )
+        }
+
+        private fun leashable(value: JsonObject): Leashable {
+            fun preset(o: JsonObject) = LeashPreset(o["soft_distance"].float(4f), o["hard_distance"].float(6f), o["max_distance"].float(10f), Filter.of(o["filter"]))
+            val presets = value["presets"].objects().map(::preset).toMutableList()
+            // An older file keeps its distances at the top, read as one more preset.
+            if (listOf("soft_distance", "hard_distance", "max_distance").any { it in value }) presets += preset(value).copy(filter = null)
+            return Leashable(
+                presets = presets,
+                canBeStolen = value["can_be_stolen"].boolean(true),
+                onUnleashInteractOnly = value["on_unleash_interact_only"].boolean(false),
+                onLeash = value["on_leash"].trigger(),
+                onUnleash = value["on_unleash"].trigger(),
+            )
+        }
+
+        private fun nameable(value: JsonObject) = Nameable(
+            renames = value["allow_name_tag_renaming"].boolean(true),
+            actions = value["name_actions"].objects().map { it["name_filter"].strings() to it["on_named"].trigger() },
+            defaultTrigger = value["default_trigger"].trigger(),
+        )
+
+        private fun despawn(value: JsonObject): Despawn {
+            val distance = value["despawn_from_distance"]?.obj
+            return Despawn(
+                fromDistance = "despawn_from_distance" in value,
+                minDistance = distance?.get("min_distance").float(32f),
+                maxDistance = distance?.get("max_distance").float(128f),
+                fromInactivity = value["despawn_from_inactivity"].boolean(true),
+                inactivity = value["min_range_inactivity_timer"].int(30) * 20,
+                fromChance = value["despawn_from_chance"].boolean(true),
+                chance = value["min_range_random_chance"].int(800),
+                fromEdge = value["despawn_from_simulation_edge"].boolean(true),
+                filters = Filter.of(value["filters"]),
+                removeChildren = value["remove_child_entities"].boolean(false),
+            )
+        }
+
+        private fun spawnEntity(value: JsonObject): List<SpawnEntity> = (value["entities"]?.objects() ?: listOf(value)).map { e ->
+            SpawnEntity(
+                wait = e["min_wait_time"].seconds(300f) to e["max_wait_time"].seconds(600f),
+                item = itemName(e["spawn_item"].text ?: "egg"),
+                sound = e["spawn_sound"].text ?: "plop",
+                filters = Filter.of(e["filters"]),
+                entity = e["spawn_entity"].nonEmptyText(),
+                event = e["spawn_event"].nonEmptyText() ?: EntityDefinition.BORN,
+                method = e["spawn_method"].nonEmptyText() ?: "born",
+                count = e["num_to_spawn"].int(1),
+                singleUse = e["single_use"].boolean(false),
+                shouldLeash = e["should_leash"].boolean(false),
+            )
+        }
+
+        private fun timer(value: JsonObject) = Timer(
+            looping = value["looping"].boolean(true),
+            randomInterval = value["randomInterval"].boolean(true),
+            time = value["time"].secondsRange(0f to 0f),
+            choices = value["random_time_choices"].objects().map { it["weight"].int(0) to it["value"].seconds(0f) },
+            event = value["time_down_event"].trigger(),
+        )
+
+        /** Every `value` seconds, at half again, rounded, as the game's ambient sound system counts. */
+        private fun ambient(value: JsonObject) = AmbientSound(
+            event = value["event_name"].nonEmptyText() ?: "ambient",
+            every = Math.round(20f * value["value"].float(8f) * 0.5f),
+            range = value["range"].float(16f),
+            picks = value["event_names"].list.orEmpty().mapNotNull { it.obj }.map { entry ->
+                (Molang.parse(entry["condition"].nonEmptyText() ?: "") ?: Molang.constant(0f)) to (entry["event_name"].nonEmptyText() ?: "")
+            },
+        )
+    }
+}

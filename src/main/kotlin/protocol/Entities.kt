@@ -191,6 +191,10 @@ data class AddMob(
     val height: Float,
     val colour: Int?,
     val properties: List<Pair<Int, Int>>,
+    /** Its variant and mark variant, a brown mooshroom's or a rabbit's coat, and how long its last hop's animation lasts. */
+    val variant: Int = 0,
+    val markVariant: Int = 0,
+    val jumpDuration: Int = 0,
 ) : ServerPacket {
     override val id get() = ADD_ACTOR
 
@@ -206,7 +210,7 @@ data class AddMob(
         // Its health, as BDS sends first of a mob's attributes, each its name, least, now and most.
         out.writeVarUInt(1)
         out.writeString(HEALTH_ATTRIBUTE).writeFloatLE(0f).writeFloatLE(health).writeFloatLE(maxHealth)
-        out.writeActorData(mobData(flags, scale, width, height, colour))
+        out.writeActorData(mobData(flags, scale, width, height, colour, variant, markVariant, jumpDuration))
         out.writeVarUInt(properties.size)
         for ((index, value) in properties) out.writeVarUInt(index).writeVarInt(value)
         out.writeVarUInt(0) // Float properties
@@ -225,7 +229,7 @@ val MOB_FLAGS = setOf(ActorFlag.HAS_GRAVITY, ActorFlag.HAS_COLLISION, ActorFlag.
 private const val MOB_AIR: Short = 300
 
 /** A mob's actor data: its [flags], with every mob's, its air, its size, and a sheep's [colour]. */
-fun mobData(flags: Set<ActorFlag>, scale: Float, width: Float, height: Float, colour: Int?): List<DataItem> = listOfNotNull(
+fun mobData(flags: Set<ActorFlag>, scale: Float, width: Float, height: Float, colour: Int?, variant: Int = 0, markVariant: Int = 0, jumpDuration: Int = 0): List<DataItem> = listOfNotNull(
     flagsItem(MOB_FLAGS + flags),
     ShortItem(ActorDataId.AIR_SUPPLY, MOB_AIR),
     ShortItem(ActorDataId.AIR_SUPPLY_MAX, MOB_AIR),
@@ -233,6 +237,9 @@ fun mobData(flags: Set<ActorFlag>, scale: Float, width: Float, height: Float, co
     FloatItem(ActorDataId.WIDTH, width),
     FloatItem(ActorDataId.HEIGHT, height),
     colour?.let { ByteItem(ActorDataId.COLOR, it.toByte()) },
+    IntItem(ActorDataId.VARIANT, variant),
+    IntItem(ActorDataId.MARK_VARIANT, markVariant),
+    jumpDuration.takeIf { it > 0 }?.let { ByteItem(ActorDataId.JUMP_DURATION, it.toByte()) },
 )
 
 /** That an entity appearing rides nothing: no entity, nor a block, as someone sitting on one would. */
@@ -362,6 +369,8 @@ data class MoveActorAbsolute(
     val teleport: Boolean = false,
     val pitch: Float = 0f,
     val yaw: Float = 0f,
+    /** Which way its head turns, for a mob that looks about; the way it faces otherwise. */
+    val headYaw: Float = yaw,
 ) : ServerPacket {
     override val id get() = MOVE_ACTOR_ABSOLUTE
 
@@ -369,8 +378,8 @@ data class MoveActorAbsolute(
         out.writeVarULong(entityId)
         out.writeByte((if (onGround) ON_GROUND else 0) or (if (teleport) TELEPORT else 0))
         out.writeVec3(position)
-        // Pitch, yaw and head yaw, a byte each, of 256 to the turn, which only something that points a way, like an arrow, needs.
-        out.writeByte(angleByte(pitch)).writeByte(angleByte(yaw)).writeByte(angleByte(yaw))
+        // Pitch, yaw and head yaw, a byte each, of 256 to the turn.
+        out.writeByte(angleByte(pitch)).writeByte(angleByte(yaw)).writeByte(angleByte(headYaw))
     }
 
     private companion object {
@@ -447,6 +456,9 @@ data class ActorEvent(val entityId: Long, val event: Int, val data: Int) : Serve
 
         /** An arrow quivering as it sticks in a block. The data is for how many ticks. */
         const val ARROW_SHAKE = 39
+
+        /** A sheep bowing its head to eat the grass under it. */
+        const val EAT_GRASS = 10
 
         /** Hearts rising from a mob, as one fed falls in love, or one's born. */
         const val LOVE_HEARTS = 21

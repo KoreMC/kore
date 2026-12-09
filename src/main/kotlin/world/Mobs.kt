@@ -1,21 +1,35 @@
 package org.koremc.world
 
+import org.koremc.entity.Brain
+import org.koremc.entity.Filter
+import org.koremc.entity.PlayerView
+import org.koremc.entity.Deals
+import org.koremc.entity.Death
+import org.koremc.entity.Other
+import org.koremc.entity.DefinedEntity
+import org.koremc.entity.EntityDefinition
+import org.koremc.entity.EntityDefinitions
+import org.koremc.entity.EntityView
+import org.koremc.entity.GoalAct
+import org.koremc.entity.GoalContext
+import org.koremc.entity.GoalMob
+import org.koremc.entity.GoalWorld
+import org.koremc.entity.Kin
+import org.koremc.entity.Molang
+import org.koremc.entity.Mover
+import org.koremc.entity.PathFinder
+import org.koremc.entity.Probe
+import org.koremc.entity.PropValue
+import org.koremc.entity.PropertyKind
+import org.koremc.entity.ProbeWorld
+import org.koremc.entity.Seen
+import org.koremc.entity.Trigger
+import org.koremc.entity.aiTick
+import org.koremc.entity.stopNav
 import org.koremc.registry.ItemStacks
 import kotlin.math.ceil
 import kotlin.math.sqrt
 import kotlin.random.Random
-
-/** How much faster a mob falls each tick, how much of its fall the air takes, and how much of its slide it keeps, in the air and on the ground before the block's own friction. */
-private const val MOB_GRAVITY = 0.08
-private const val MOB_DRAG = 0.98
-private const val MOB_SLIDE = 0.91
-
-/** How much of its fall a chicken keeps each tick as it flaps, which floats it down. */
-private const val CHICKEN_FLAP = 0.6
-
-/** How much of its speed a mob keeps each tick in water or lava, and how much faster it sinks. */
-private const val MOB_SWIM_DRAG = 0.8
-private const val MOB_SINKING = 0.02
 
 /** How far below the world a mob falls before it's gone. */
 private const val MOB_VOID_DEPTH = 64
@@ -42,10 +56,9 @@ private const val BURN_EVERY = 20
 const val GROW_UP_TICKS = 24000
 private const val FED_GROWTH = GROW_UP_TICKS / 10
 
-/** How long a fed mob stays in love, how long after breeding before it can again, and how far it finds a mate. */
+/** How long a fed mob stays in love, and how long after breeding before it can again. */
 const val LOVE_TICKS = 600
 const val BREED_COOLDOWN = 6000
-private const val MATE_RANGE = 8.0
 
 /** How long a chicken waits between eggs, in ticks: five to ten minutes. */
 private const val EGG_WAIT = 6000
@@ -93,11 +106,11 @@ private val SHEEP_COLOURS = listOf(
 class Loot(val item: String, val min: Int, val max: Int, val cooked: String? = null)
 
 /**
- * The mobs Kore has, the game's farm animals, as their entity files have
- * them: the entity, its name, its health, how wide and tall a grown one
- * is, whether it comes in its climate's variant, the voices it may have,
- * what it eats, to breed or grow, and what it drops when it dies. A baby
- * is half the size, and drops nothing.
+ * The mobs Kore runs: the entity, its name, and, for a world made without
+ * the game's files, what they'd say: its health, how wide and tall a grown
+ * one is, what it eats, to breed or grow, and what it drops when it dies.
+ * Whether it comes in its climate's variant and the voices it may have are
+ * its properties. With the files, a mob's own file says the rest.
  */
 enum class MobKind(
     val entity: String,
@@ -134,7 +147,19 @@ enum class MobKind(
         loot = listOf(Loot("minecraft:feather", 0, 2), Loot("minecraft:chicken", 1, 1, "minecraft:cooked_chicken")),
         fallsSafely = true,
     ),
+    MOOSHROOM(
+        "minecraft:mooshroom", "Mooshroom", 10f, 0.9f, 1.3f, climate = false, voices = emptyList(), food = setOf("minecraft:wheat"),
+        loot = listOf(Loot("minecraft:leather", 0, 2), Loot("minecraft:beef", 1, 3, "minecraft:cooked_beef")),
+    ),
+    RABBIT(
+        "minecraft:rabbit", "Rabbit", 3f, 0.49f, 0.6f, climate = false, voices = emptyList(),
+        food = setOf("minecraft:golden_carrot", "minecraft:carrot", "minecraft:dandelion"),
+        loot = listOf(Loot("minecraft:rabbit_hide", 0, 1), Loot("minecraft:rabbit", 0, 1, "minecraft:cooked_rabbit")),
+    ),
     ;
+
+    /** Whether Kore had it before mobs ran their files, so it starts as Kore's always did, grown or a baby, never by chance. */
+    internal val original get() = ordinal <= CHICKEN.ordinal
 
     /** The spawn egg that makes one. */
     val spawnEgg = "${entity}_spawn_egg"
@@ -148,46 +173,110 @@ enum class MobKind(
     }
 }
 
-/** What happened to a mob that those around it see: hurt, dying, or hearts, as one in love or born has. */
-enum class MobDoing { HURT, DIED, HEARTS }
-
-/** Something a mob did this tick, for those around: a [sound], by the name the game gives it for the mob's kind, or something to see. */
-class MobNews(val mob: Mob, val sound: String? = null, val doing: MobDoing? = null)
+/** What happened to a mob that those around it see: hurt, dying, hearts, as one in love or born has, or a sheep bowing its head to eat grass. */
+enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS }
 
 /**
- * A mob, one of the game's farm animals, standing still, as Kore gives them
- * no minds of their own yet: of [kind], from its [climate], by its place
- * in [CLIMATE_VARIANTS], speaking in its [voice], by its place among its
- * kind's, a [baby] or grown, and a sheep [colour]ed, by its place in
- * [COLOURS]. [position] is the middle of its feet, and [velocity] is in
- * blocks a tick. It falls and is knocked about, is hurt and dies, burns,
- * grows up, falls in love and breeds, and a chicken lays eggs.
+ * Something a mob did this tick, for those around: a [sound], by the name
+ * the game gives it for the mob's kind, something to see, a block it
+ * [changed], as a sheep eats grass.
+ */
+class MobNews(val mob: Mob, val sound: String? = null, val doing: MobDoing? = null, val changed: BlockPos? = null)
+
+/**
+ * What a mob's mind needs of the world this tick, shared by every mob:
+ * the blocks as its body and pathfinder read them, the players and mobs
+ * about it, and the world's tick, which its goals time things by.
+ */
+class Minds(val terrain: MobTerrain, val finder: PathFinder, val world: GoalWorld, val random: Random) {
+    /** [mob]'s goals' context, with its own list of what they did. */
+    internal fun context() = GoalContext(terrain, world, random, finder, ArrayList())
+}
+
+/** The world a mob's definition runs its events and tests in. */
+private class MobProbeWorld(override val random: Random) : ProbeWorld
+
+/**
+ * A mob, one of the game's farm animals: of [kind], from its [climate], by
+ * its place in [CLIMATE_VARIANTS], speaking in its [voice], by its place
+ * among its kind's, a [baby] or grown, and a sheep [colour]ed, by its place
+ * in [COLOURS]. It runs its entity file's [definition], as the game does:
+ * its components give it its body, which falls, walks, swims and steps up
+ * as the game's do, and its goals, which the game's goal selector runs, so
+ * it strolls about, panics when hurt, follows a player holding its food,
+ * looks about and comes together with a mate in love. [position] is the
+ * middle of its feet, and [velocity] is in blocks a tick. It's hurt and
+ * dies, burns, grows up, falls in love and breeds, and a chicken lays eggs.
  */
 class Mob(
-    val id: Long,
+    override val id: Long,
     val kind: MobKind,
     position: Vec3,
-    var yaw: Float,
+    yaw: Float,
     val climate: Int = 0,
     val voice: Int = 0,
     baby: Boolean = false,
     colour: Int = WHITE,
-) {
-    var position = position
-        private set
-    var velocity = Vec3(0f, 0f, 0f)
-        private set
-    var onGround = false
-        private set
-    var health = kind.maxHealth
-        internal set
+    override val definition: EntityDefinition = plainDefinition(kind),
+    /** The chance its file's events roll by. */
+    random: Random = Random.Default,
+) : GoalMob, EntityView {
+    private val probeWorld = MobProbeWorld(random)
+    private val run = DefinedEntity(definition)
+    override val brain = Brain()
+
     var baby = baby
         private set
 
-    /** How long until a baby grows up, in ticks. */
-    var growingFor = if (baby) GROW_UP_TICKS else 0
+    override val mover = Mover(run.traits, position.x, position.y, position.z, kind.entity).also {
+        it.yaw = yaw
+        it.headYaw = yaw
+        it.bodyYaw = yaw
+    }
+
+    init {
+        // Kore's first four start by the groups for a grown one or a baby, as the game's spawn and birth events add them;
+        // the others by their file's own spawn event, which may make one a baby.
+        val grown = if (!kind.original) EntityDefinition.SPAWNED else if (kind == MobKind.SHEEP) "spawn_adult" else "minecraft:spawn_adult"
+        run.init(if (baby) EntityDefinition.BORN else grown, probe())
+        mover.traits = run.traits
+        if (!kind.original) this.baby = run.traits.baby
+    }
+
+    override val identifier get() = kind.entity
+    override val state get() = run.state
+    override val traits get() = run.traits
+    override val riding get() = false
+    override val onGround get() = mover.onGround
+    override val inWater get() = mover.inWater
+    override val inLava get() = mover.inLava
+    override val onFire get() = fireTicks > 0
+    override val loving get() = inLove > 0
+
+    val position get() = Vec3(mover.position[0], mover.position[1], mover.position[2])
+    val velocity get() = Vec3(mover.velocity[0], mover.velocity[1], mover.velocity[2])
+
+    /** Which way it faces, its body, and its head, which may look elsewhere. */
+    var yaw: Float
+        get() = mover.yaw
+        set(value) {
+            mover.yaw = value
+            mover.bodyYaw = value
+            mover.headYaw = value
+        }
+    val headYaw get() = mover.headYaw
+    val pitch get() = mover.pitch
+
+    /** Its most health, as its file has it. */
+    val maxHealth get() = traits.maxHealth
+
+    override var health = run.traits.maxHealth
         internal set
-    var colour = colour
+
+    /** How long until a baby grows up, in ticks. */
+    var growingFor = if (this.baby) GROW_UP_TICKS else 0
+        internal set
+    override var colour = colour
         internal set
     var sheared = false
         internal set
@@ -195,7 +284,7 @@ class Mob(
     /** How long it stays in love, in ticks, and how long until it can breed again. */
     var inLove = 0
         internal set
-    var breedCooldown = 0
+    override var breedCooldown = 0
         internal set
 
     /** How long until a chicken lays its next egg. */
@@ -206,7 +295,11 @@ class Mob(
         internal set
 
     /** How far it's fallen since it last stood on something. */
-    internal var fallDistance = 0f
+    internal var fallDistance: Float
+        get() = mover.fall
+        set(value) {
+            mover.fall = value
+        }
 
     /** How long since it was last hurt, in ticks, and by how much, which a hit in the grace after it must beat. */
     private var sinceHurt = MOB_GRACE
@@ -216,6 +309,9 @@ class Mob(
     private var hitByPlayerAt = -PLAYER_KILL_TICKS.toLong()
     private var age = 0L
 
+    /** The world's tick as its mind last saw it, which its hurts are timed by. */
+    private var now = 0L
+
     /** How long it's lain dying, in ticks, or -1 while it's alive. */
     var dying = -1
         private set
@@ -223,7 +319,7 @@ class Mob(
 
     private var ambientIn = AMBIENT_WAIT + Random.nextInt(AMBIENT_WAIT_MORE)
 
-    /** Whether it moved in the last tick, so those who see it need to hear where it is now, and whether it was put there at once. */
+    /** Whether it moved or turned in the last tick, so those who see it need to hear where it is now, and whether it was put there at once. */
     var moved = false
         private set
     var snapped = false
@@ -233,10 +329,27 @@ class Mob(
     var reshaped = false
         internal set
 
-    /** How big it is: half the size for a baby. */
-    val scale get() = if (baby) 0.5f else 1f
-    val width get() = kind.width * scale
-    val height get() = kind.height * scale
+    /** How big it's drawn, and how wide and tall its box is, as its file has them: a baby's smaller. */
+    val scale get() = traits.scale
+    val width get() = mover.width
+    val height get() = mover.height
+
+    /** Its variant and mark variant, as its file's groups give them: a brown mooshroom's, a rabbit's coat. */
+    val variant get() = traits.variant ?: 0
+    val markVariant get() = traits.markVariant ?: 0
+
+    /** What it eats, to breed if it's grown or grow if it's a baby. */
+    val food: Set<String>
+        get() {
+            val eats = if (baby) traits.ageable?.feedItems.orEmpty() else traits.breedable?.breedItems?.map { it.first }.orEmpty()
+            return eats.toSet().ifEmpty { kind.food }
+        }
+
+    /** Whether a fall does it no harm, as a chicken flaps down. */
+    val fallsSafely get() = kind.fallsSafely || traits.damageSensor.any { it.cause == "fall" && it.deals == Deals.NO }
+
+    /** What its file turns it into, once a group with `minecraft:transformation` is added: a sheared mooshroom's cow. */
+    val transformation get() = traits.transformation
 
     /** Where it can be hit. */
     internal val box get() = Box.of(position, width, height)
@@ -247,22 +360,112 @@ class Mob(
     /** Whether it can be fed to fall in love: grown, alive, not in love already, and not waiting to breed again. */
     val canFallInLove get() = grown && !dead && inLove == 0 && breedCooldown == 0
 
+    private fun probe() = Probe(this, probeWorld)
+
+    override fun runTrigger(trigger: Trigger) {
+        run.runTrigger(trigger, probe())
+        takeUpTraits()
+    }
+
+    override fun evaluate(molang: Molang) = molang.number(probe())
+
+    /** Runs its file's event [name], and takes up what it makes it. */
+    internal fun runEvent(name: String) {
+        run.runEvent(name, probe())
+        takeUpTraits()
+    }
+
+    /** Runs [trigger], with [other] as its other, as a player using something on it is. */
+    internal fun runTrigger(trigger: Trigger, other: Other) {
+        run.runTrigger(trigger, Probe(this, probeWorld, other))
+        takeUpTraits()
+    }
+
+    /** Takes up what its file's groups now make it: its body's traits, and for a kind new to Kore, whether it's a baby. */
+    private fun takeUpTraits() {
+        mover.traits = run.traits
+        if (!kind.original && baby != run.traits.baby) {
+            baby = run.traits.baby
+            growingFor = if (baby) GROW_UP_TICKS else 0
+            reshaped = true
+        }
+    }
+
+    /** Whether [trigger]'s filters pass, with [other] as its other. */
+    internal fun passes(trigger: Trigger, other: Other) = trigger.passes(Probe(this, probeWorld, other))
+
+    /** Puts back the groups its file's events had added and removed, by name, as it was saved. Returns whether any were its file's. */
+    internal fun restoreGroups(names: List<String>): Boolean {
+        val steps = names.mapNotNull { step ->
+            val added = step.startsWith("+")
+            val index = definition.groups.indexOfFirst { it.first == step.drop(1) }
+            if (index < 0) null else index to added
+        }
+        if (steps.isEmpty()) return false
+        run.state.restoreGroups(steps)
+        run.refresh()
+        takeUpTraits()
+        return true
+    }
+
+    /** Its groups after the base, as the game saves them: each added with a plus, and removed with a minus. */
+    internal val savedGroups get() = run.state.groups.map { (index, added) -> (if (added) "+" else "-") + definition.groups[index].first }
+
+    /** How long its last hop's animation lasts, for a hopper, in ticks. */
+    val jumpDuration get() = mover.controls.hopper.animation
+
+    /**
+     * Its file's properties as those who see it are sent them, by their
+     * place among its properties: an enum's by its value's place, a number
+     * or flag as an int. Kore's first four send their climate and voice.
+     */
+    val shownProperties: List<Pair<Int, Int>>
+        get() = if (kind.original) {
+            if (kind.climate) listOf(0 to climate, 1 to voice) else emptyList()
+        } else {
+            run.state.properties.mapIndexedNotNull { i, value ->
+                when (value) {
+                    is PropValue.Enum -> i to value.index
+                    is PropValue.Number -> if (definition.properties[i].kind == PropertyKind.FLOAT) null else i to value.value.toInt()
+                }
+            }
+        }
+
+    /** What a roll of its loot asks of it. */
+    internal fun death(byPlayer: Boolean = killedByPlayer) = Death(byPlayer = byPlayer, onFire = fireTicks > 0, baby = baby, colour = colour, variant = variant, markVariant = markVariant)
+
+    /** It as the goals of those about it see it. */
+    internal fun kin() = Kin(id, identifier, mover.position.copyOf(), mover.width, mover.height, baby, inLove > 0, !dead, traits.families)
+
+    override fun passesWith(filter: Filter, seen: Seen): Boolean {
+        val other = if (seen.mob) {
+            Other.Families(seen.families)
+        } else {
+            Other.Player(object : PlayerView {
+                override val heldItem get() = seen.held
+            })
+        }
+        return filter.eval(Probe(this, probeWorld, other))
+    }
+
     /**
      * Moves it along a tick, and all it does over time, a chicken's eggs
-     * made with [items], adding what those around should see or hear to
-     * [news]. Returns whether it's still there.
+     * made with [items], its mind thinking with [minds], adding what those
+     * around should see or hear to [news]. Returns whether it's still
+     * there, and what its goals did, for the world to carry out.
      */
-    internal fun tick(world: FlatWorld, items: ItemStacks, news: MutableList<MobNews>): Boolean {
+    internal fun tick(world: FlatWorld, items: ItemStacks, minds: Minds, news: MutableList<MobNews>): List<GoalAct>? {
         age++
+        now = minds.world.tick
         news += queued
         queued.clear()
-        if (dead) return ++dying < DYING_TICKS
-        if (position.y < MIN_Y - MOB_VOID_DEPTH) return false
+        if (dead) return if (++dying < DYING_TICKS) emptyList() else null
+        if (position.y < MIN_Y - MOB_VOID_DEPTH) return null
         sinceHurt++
-        fall(world, news)
-        if (dead) return true
+        val acts = live(world, minds, news)
+        if (dead) return acts
         burn(world, news)
-        if (dead) return true
+        if (dead) return acts
         if (inLove > 0 && --inLove == 0) reshaped = true
         if (breedCooldown > 0) breedCooldown--
         if (baby && --growingFor <= 0) growUp()
@@ -275,42 +478,32 @@ class Mob(
             ambientIn = AMBIENT_WAIT + Random.nextInt(AMBIENT_WAIT_MORE)
             news += MobNews(this, sound = AMBIENT)
         }
-        return true
+        return acts
     }
 
-    /** Falls and slides a tick, landing hurts it if it fell far, unless it's a chicken. */
-    private fun fall(world: FlatWorld, news: MutableList<MobNews>) {
-        val wet = world.isWet(position.toBlockPos()) || world.liquidAt(position.toBlockPos()) != null
-        var vx = velocity.x.toDouble()
-        var vy = velocity.y - if (wet) MOB_SINKING else MOB_GRAVITY
-        var vz = velocity.z.toDouble()
-        if (kind == MobKind.CHICKEN && !onGround && vy < 0) vy *= CHICKEN_FLAP
-        val start = position
-        val travelled = world.move(box, vx, vy, vz)
-        val landed = vy < 0 && travelled.stoppedY
-        if (travelled.stoppedY) vy = 0.0
-        if (travelled.stoppedX) vx = 0.0
-        if (travelled.stoppedZ) vz = 0.0
-        position = travelled.box.bottom()
-        val dropped = start.y - position.y
-        if (wet) {
-            fallDistance = 0f
-        } else if (dropped > 0) {
-            fallDistance += dropped
-        }
-        if (landed) {
-            if (!kind.fallsSafely && fallDistance > SAFE_FALL && world.rules.fallDamage) hurt(ceil(fallDistance - SAFE_FALL), news)
-            fallDistance = 0f
-        }
-        onGround = landed
-        val slide = when {
-            wet -> MOB_SWIM_DRAG
-            onGround -> MOB_SLIDE * world.frictionUnder(travelled.box)
-            else -> MOB_SLIDE
-        }
-        val drag = if (wet) MOB_SWIM_DRAG else MOB_DRAG
-        velocity = Vec3((vx * slide).toFloat(), (vy * drag).toFloat(), (vz * slide).toFloat()).settled()
-        moved = position != start || snapped
+    /**
+     * A tick of its mind and body, as [aiTick] has them: its goals think,
+     * and it moves as they steer it. Landing hurts it if it fell far,
+     * unless it's a chicken. Returns what its goals did.
+     */
+    private fun live(world: FlatWorld, minds: Minds, news: MutableList<MobNews>): List<GoalAct> {
+        val before = mover.position.copyOf()
+        val turned = Triple(mover.yaw, mover.headYaw, mover.pitch)
+        val hops = mover.controls.hopper.hops
+        val cx = minds.context()
+        val landed = aiTick(cx)
+        if (mover.controls.hopper.hops != hops) reshaped = true
+        if (landed != null && !fallsSafely && landed > SAFE_FALL && world.rules.fallDamage) hurt(ceil(landed - SAFE_FALL), news, cause = "fall")
+        settle()
+        moved = snapped || !before.contentEquals(mover.position) || turned != Triple(mover.yaw, mover.headYaw, mover.pitch)
+        return cx.acts
+    }
+
+    /** Takes out what's too slow to notice of its slide, so a mob at rest stops. */
+    private fun settle() {
+        val v = mover.velocity
+        if (kotlin.math.abs(v[0]) < 0.003f) v[0] = 0f
+        if (kotlin.math.abs(v[2]) < 0.003f) v[2] = 0f
     }
 
     /** Lava hurts it and sets it burning, and fire sets it burning, which hurts it a point a second, unless it's in water. */
@@ -318,25 +511,27 @@ class Mob(
         val around = world.surroundings(position, height, Vec3(position.x, position.y + height * EYES, position.z))
         val wasBurning = fireTicks > 0
         if (around.lava) {
-            if (world.rules.fireDamage) hurt(LAVA_DAMAGE, news)
+            if (world.rules.fireDamage) hurt(LAVA_DAMAGE, news, cause = "lava")
             fireTicks = maxOf(fireTicks, LAVA_BURN_TICKS)
         } else if (around.fire > 0) {
             fireTicks = maxOf(fireTicks, FIRE_BURN_TICKS)
         }
         if (around.water) fireTicks = 0
         if (fireTicks > 0) {
-            if (fireTicks % BURN_EVERY == 0 && world.rules.fireDamage) hurt(1f, news)
+            if (fireTicks % BURN_EVERY == 0 && world.rules.fireDamage) hurt(1f, news, cause = "fire_tick")
             fireTicks--
         }
         if ((fireTicks > 0) != wasBurning) reshaped = true
     }
 
     /**
-     * Hurts it by [damage]: in the grace after its last hurt only by as much
-     * more as this is, if more. Hurt by a player, [byPlayer], it drops its
-     * experience if it dies soon. Returns whether it was hurt.
+     * Hurts it by [damage], of the game's [cause]: in the grace after its
+     * last hurt only by as much more as this is, if more. Hurt by a player,
+     * [byPlayer], it drops its experience if it dies soon. Hurt by the
+     * entity [attacker], it panics away from them, and anything else that
+     * hurts it panics it too. Returns whether it was hurt.
      */
-    internal fun hurt(damage: Float, news: MutableList<MobNews>, byPlayer: Boolean = false): Boolean {
+    internal fun hurt(damage: Float, news: MutableList<MobNews>, byPlayer: Boolean = false, attacker: Long? = null, cause: String = "entity_attack"): Boolean {
         if (dead || damage <= 0) return false
         val fresh = sinceHurt >= MOB_GRACE
         val taken = if (fresh) damage else damage - lastDamage
@@ -348,6 +543,9 @@ class Mob(
             lastDamage = damage
         }
         if (byPlayer) hitByPlayerAt = age
+        brain.hurtAt = now
+        brain.hurtCause = cause
+        if (attacker != null) brain.hurtBy = attacker to now
         health = maxOf(0f, health - taken)
         if (health <= 0f) {
             dying = 0
@@ -375,16 +573,39 @@ class Mob(
         }
         val across = sqrt(dx * dx + dz * dz).coerceAtLeast(1e-4)
         val strength = MOB_KNOCKBACK + extra
-        velocity = Vec3(
-            (velocity.x / 2 + dx / across * strength).toFloat(),
-            minOf(MOB_KNOCKBACK, velocity.y / 2 + MOB_KNOCKBACK),
-            (velocity.z / 2 + dz / across * strength).toFloat(),
-        )
+        val v = mover.velocity
+        v[0] = (v[0] / 2 + dx / across * strength).toFloat()
+        v[1] = minOf(MOB_KNOCKBACK, v[1] / 2 + MOB_KNOCKBACK)
+        v[2] = (v[2] / 2 + dz / across * strength).toFloat()
+        mover.onGround = false
+    }
+
+    /**
+     * Knocks it back from [from], where whoever hit it stood, as a melee hit
+     * does, the classic way: away from there and up by [push], whatever it
+     * was doing, less its knockback resistance.
+     */
+    fun pushed(from: Vec3, push: HitPush) {
+        var dx = position.x - from.x
+        var dz = position.z - from.z
+        val across = sqrt(dx * dx + dz * dz)
+        if (across > 0f) {
+            dx /= across
+            dz /= across
+        }
+        val kept = (1f - traits.knockbackResistance).coerceAtLeast(0f)
+        val v = mover.velocity
+        v[0] = dx * push.force * kept
+        v[1] = push.lift * kept
+        v[2] = dz * push.force * kept
+        mover.onGround = false
     }
 
     /** Sets it moving at [velocity], as it was saved. */
     internal fun knockedTo(velocity: Vec3) {
-        this.velocity = velocity
+        mover.velocity[0] = velocity.x
+        mover.velocity[1] = velocity.y
+        mover.velocity[2] = velocity.z
     }
 
     /** Sets it burning for [ticks], unless it burns longer already. */
@@ -408,8 +629,8 @@ class Mob(
 
     /** Puts it [at] a point, stopped, as a command does. */
     fun teleport(at: Vec3) {
-        position = at
-        velocity = Vec3(0f, 0f, 0f)
+        mover.teleport(at.x, at.y, at.z)
+        mover.stopNav()
         snapped = true
         moved = true
     }
@@ -427,16 +648,58 @@ class Mob(
     }
 
     private fun growUp() {
+        val growUp = traits.ageable?.growUp
         baby = false
         growingFor = 0
         reshaped = true
+        if (growUp != null) runTrigger(growUp) else runEvent("minecraft:ageable_grow_up")
+    }
+
+    /** The mob tick its next interaction may come on, by its file's cooldown. */
+    private var interactReady = 0L
+
+    /** Whether its file's interactions are cooling down. */
+    internal val interactCooling get() = now < interactReady
+
+    /** Whether something hurt it in the last [ticks]. */
+    internal fun hurtWithin(ticks: Int) = brain.hurtAt?.let { now - it < ticks } ?: false
+
+    /** A player used something on it by its file, which it won't take again for [cooldown] ticks. */
+    internal fun interacted(cooldown: Int) {
+        interactReady = now + maxOf(0, cooldown)
+    }
+
+    /**
+     * What an interaction changed of it shows: a sheep sheared by its
+     * file's event is sheared, and what's seen of it is sent.
+     */
+    internal fun afterInteraction() {
+        if (kind == MobKind.SHEEP) sheared = definition.groups.indexOfFirst { it.first == "minecraft:sheep_sheared" }.let { i -> i >= 0 && run.state.groups.lastOrNull { it.first == i }?.second == true }
+        reshaped = true
+    }
+
+    /** Shears its wool, as shears do a grown sheep. */
+    internal fun shear() {
+        sheared = true
+        reshaped = true
+        runEvent("minecraft:on_sheared")
+    }
+
+    /** Eats the grass under it, as a sheep does, which grows its wool back. */
+    internal fun ateGrass() {
+        runEvent("minecraft:on_eat_block")
+        if (sheared) {
+            sheared = false
+            reshaped = true
+        }
+        if (baby) feedBaby()
     }
 
     /** Puts back what it was doing as it was saved: its health, how long until a baby grows up, its wool, its love and its fire. */
     internal fun restore(health: Float, growingFor: Int, sheared: Boolean, inLove: Int, breedCooldown: Int, fireTicks: Int) {
-        this.health = health.coerceIn(0f, kind.maxHealth).takeIf { it > 0 } ?: kind.maxHealth
+        this.health = health.coerceIn(0f, maxHealth).takeIf { it > 0 } ?: maxHealth
         if (baby) this.growingFor = growingFor.coerceIn(1, GROW_UP_TICKS)
-        this.sheared = sheared
+        if (sheared && !this.sheared) shear()
         this.inLove = inLove.coerceAtLeast(0)
         this.breedCooldown = breedCooldown.coerceAtLeast(0)
         this.fireTicks = fireTicks.coerceAtLeast(0)
@@ -452,6 +715,21 @@ class Mob(
     companion object {
         /** How high up a mob its eyes are, as a share of its height. */
         private const val EYES = 0.85f
+
+        /**
+         * A body of [kind] with no file of its own, for a world made without
+         * the game's entity files: it falls and is pushed about, but has no
+         * goals.
+         */
+        fun plainDefinition(kind: MobKind): EntityDefinition = plain.getOrPut(kind) {
+            val file = """{"format_version":"1.21.0","minecraft:entity":{"description":{"identifier":"${kind.entity}"},"components":{""" +
+                """"minecraft:physics":{},"minecraft:collision_box":{"width":${kind.width},"height":${kind.height}},"minecraft:health":{"value":${kind.maxHealth}},""" +
+                """"minecraft:movement":{"value":0.25}},"component_groups":{"baby":{"minecraft:is_baby":{},"minecraft:scale":{"value":0.5}}},""" +
+                """"events":{"${EntityDefinition.BORN}":{"add":{"component_groups":["baby"]}},"minecraft:ageable_grow_up":{"remove":{"component_groups":["baby"]}}}}}"""
+            EntityDefinitions.parse(kind.entity, file).getOrThrow()
+        }
+
+        private val plain = java.util.concurrent.ConcurrentHashMap<MobKind, EntityDefinition>()
     }
 }
 
@@ -466,9 +744,6 @@ const val SHEAR = "shear"
 /** The egg a chicken of each climate lays, by its place in [CLIMATE_VARIANTS]. */
 private val CLIMATE_EGGS = listOf("minecraft:egg", "minecraft:brown_egg", "minecraft:blue_egg")
 
-/** A velocity with what's too slow to notice taken out, so a mob at rest stops. */
-private fun Vec3.settled(): Vec3 = Vec3(if (kotlin.math.abs(x) < 0.003f) 0f else x, y, if (kotlin.math.abs(z) < 0.003f) 0f else z)
-
 /**
  * A new mob of [kind] at [position], facing [yaw], as one appears in the
  * world: of the world's climate, or the [variant] given, by its place in
@@ -478,7 +753,7 @@ private fun Vec3.settled(): Vec3 = Vec3(if (kotlin.math.abs(x) < 0.003f) 0f else
 fun FlatWorld.spawnMob(kind: MobKind, position: Vec3, yaw: Float = 0f, baby: Boolean = false, random: Random = Random.Default, variant: Int = climate.farmAnimals): Mob {
     val colour = if (kind == MobKind.SHEEP && !baby) weighted(SHEEP_COLOURS[variant], random) else WHITE
     val voice = if (kind.voices.isEmpty()) 0 else random.nextInt(kind.voices.size)
-    return addMob(Mob(newEntityId(), kind, position, yaw, if (kind.climate) variant else 0, voice, baby, colour))
+    return addMob(Mob(newEntityId(), kind, position, yaw, if (kind.climate) variant else 0, voice, baby, colour, mobDefinition(kind), random))
 }
 
 private fun weighted(choices: List<Pair<Int, Int>>, random: Random): Int {
@@ -490,31 +765,95 @@ private fun weighted(choices: List<Pair<Int, Int>>, random: Random): Int {
     return choices.first().first
 }
 
+/** The game's file for [kind], or a plain body without one, for a world made without the game's entity files. */
+internal fun FlatWorld.mobDefinition(kind: MobKind): EntityDefinition = entities[kind.entity] ?: Mob.plainDefinition(kind)
+
 /**
- * Moves every mob along a tick, and all they do over time: those that
- * died lie a moment, then drop what they drop and are gone, and those in
- * love near another of their kind in love breed. Returns what those
- * around should see and hear.
+ * Moves every mob along a tick, their minds seeing [players], and all
+ * they do over time: those that died lie a moment, then drop what they
+ * drop and are gone, those in love that came together breed, and sheep
+ * eat grass. Returns what those around should see and hear.
  */
-fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default): List<MobNews> {
+fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, players: List<Seen> = emptyList()): List<MobNews> {
     val news = mutableListOf<MobNews>()
+    val minds = Minds(mobTerrain, mobFinder, GoalWorld(players, mobs.map { it.kin() }, ++mobTicks, mobGriefing = rules.mobGriefing), random)
     for (mob in mobs.toList()) {
-        if (mob.tick(this, items, news)) continue
-        if (mob.dead) dropLoot(mob, items, random)
-        removeMob(mob.id)
+        val acts = mob.tick(this, items, minds, news)
+        if (acts == null) {
+            if (mob.dead) dropLoot(mob, items, random)
+            removeMob(mob.id)
+            continue
+        }
+        for (act in acts) carryOut(mob, act, news, random)
+        if (mob.transformation != null && !mob.dead) transform(mob)
     }
-    breed(news, random)
     return news
 }
 
-/** What [mob], dead, drops, unless the game rule says no: its loot, cooked if it burned, and experience if a player killed it. Babies drop nothing. */
+/** [mob] eating from the crop at [at], with mobGriefing on: it grows back a stage, as a rabbit eats carrots. */
+private fun FlatWorld.raid(mob: Mob, at: BlockPos, news: MutableList<MobNews>) {
+    if (!rules.mobGriefing) return
+    val crop = stateAt(at) ?: return
+    val growth = (crop.properties["growth"] as? Number)?.toInt() ?: return
+    val eaten = blocks.find(crop.name, crop.properties + ("growth" to maxOf(growth, 1) - 1)) ?: return
+    this[at] = eaten
+    news += MobNews(mob, changed = at)
+}
+
+/**
+ * [mob] becoming what its file's `minecraft:transformation` says, as a
+ * sheared mooshroom becomes a cow: the new one stands where it stood,
+ * facing its way, as hurt as it was, a baby if it was, and it's gone.
+ */
+fun FlatWorld.transform(mob: Mob): Mob? {
+    val into = mob.transformation ?: return null
+    val identifier = into.into.substringBefore('<')
+    val kind = MobKind.of(identifier) ?: return null
+    removeMob(mob.id)
+    val made = addMob(Mob(newEntityId(), kind, mob.position, mob.yaw, mob.climate, mob.voice, mob.baby, mob.colour, mobDefinition(kind)))
+    into.into.substringAfter('<', "").removeSuffix(">").takeIf { it.isNotEmpty() }?.let(made::runEvent)
+    made.health = minOf(made.maxHealth, mob.health)
+    return made
+}
+
+/** What [mob]'s goals did: breeding with a mate, eating the block under it, or a sound. */
+private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews>, random: Random) {
+    when (act) {
+        is GoalAct.Breed -> mobWith(act.partner)?.let { breed(mob, it, news, random) }
+        GoalAct.EatGrass -> news += MobNews(mob, doing = MobDoing.EAT_GRASS)
+        is GoalAct.Eat -> {
+            val at = BlockPos(act.x, act.y, act.z)
+            if (rules.mobGriefing) {
+                val replacement = blocks.defaultOf(act.replace) ?: return
+                this[at] = replacement
+                news += MobNews(mob, changed = at)
+            }
+            mob.ateGrass()
+        }
+        is GoalAct.Sound -> news += MobNews(mob, sound = act.name)
+        is GoalAct.Raid -> raid(mob, BlockPos(act.x, act.y, act.z), news)
+    }
+}
+
+/**
+ * What [mob], dead, drops, unless the game rule says no: its file's loot
+ * table, rolled for how it died, its meat cooked if it burned, or with no
+ * tables, Kore's own list of it. Experience comes out if a player killed
+ * it. Babies drop nothing.
+ */
 private fun FlatWorld.dropLoot(mob: Mob, items: ItemStacks, random: Random) {
     if (mob.baby || !rules.doMobLoot) return
-    val drops = mob.kind.loot.map { it to random.nextInt(it.min, it.max + 1) } +
-        listOfNotNull((Loot(woolOf(mob.colour), 1, 1) to 1).takeIf { mob.kind == MobKind.SHEEP && !mob.sheared })
-    for ((loot, count) in drops) {
+    val table = mob.traits.loot?.takeIf { loot[it] != null }
+    val drops = if (table != null) {
+        loot.roll(table, mob.death(), random).map { Triple(it.name, it.count, it.data) }
+    } else {
+        val own = mob.kind.loot.map { it to random.nextInt(it.min, it.max + 1) } +
+            listOfNotNull((Loot(woolOf(mob.colour), 1, 1) to 1).takeIf { mob.kind == MobKind.SHEEP && !mob.sheared })
+        own.map { (loot, count) -> Triple(if (mob.fireTicks > 0) loot.cooked ?: loot.item else loot.item, count, 0) }
+    }
+    for ((name, count, data) in drops) {
         if (count <= 0) continue
-        val item = items.of(if (mob.fireTicks > 0) loot.cooked ?: loot.item else loot.item, count) ?: continue
+        val item = items.of(name, count, data) ?: continue
         spawnItem(item, mob.position, Vec3(random.nextDouble(-0.1, 0.1).toFloat(), 0.2f, random.nextDouble(-0.1, 0.1).toFloat()), pickupDelay = 10)
     }
     if (mob.killedByPlayer) dropExperience(mob.position, random.nextInt(1, 4))
@@ -524,31 +863,24 @@ private fun FlatWorld.dropLoot(mob: Mob, items: ItemStacks, random: Random) {
 fun woolOf(colour: Int) = "minecraft:${COLOURS.getOrElse(colour) { COLOURS[WHITE] }}_wool"
 
 /**
- * Mobs in love finding a mate: one of their kind, in love too, within
- * eight blocks. The two have a baby between them, from one or the other's
- * climate, and a sheep the colour of one or the other, and won't again for
- * five minutes, and experience pops out for whoever fed them.
+ * [mob] and [mate], come together in love, breeding: the two have a baby
+ * between them, from one or the other's climate, and a sheep the colour of
+ * one or the other, and won't again for five minutes, and experience pops
+ * out for whoever fed them.
  */
-private fun FlatWorld.breed(news: MutableList<MobNews>, random: Random) {
-    val loving = mobs.filter { it.inLove > 0 && it.grown && !it.dead }
-    val paired = HashSet<Long>()
-    for (mob in loving) {
-        if (mob.id in paired) continue
-        val mate = loving.firstOrNull { it !== mob && it.kind == mob.kind && it.id !in paired && it.position.distanceTo(mob.position) <= MATE_RANGE } ?: continue
-        paired += mob.id
-        paired += mate.id
-        for (parent in listOf(mob, mate)) {
-            parent.inLove = 0
-            parent.breedCooldown = BREED_COOLDOWN
-            parent.reshaped = true
-        }
-        val between = Vec3((mob.position.x + mate.position.x) / 2, maxOf(mob.position.y, mate.position.y), (mob.position.z + mate.position.z) / 2)
-        val parent = if (random.nextBoolean()) mob else mate
-        val baby = spawnMob(mob.kind, between, mob.yaw, baby = true, random = random, variant = parent.climate)
-        baby.colour = (if (random.nextBoolean()) mob else mate).colour
-        news += MobNews(baby, doing = MobDoing.HEARTS)
-        dropExperience(between, random.nextInt(1, 8))
+private fun FlatWorld.breed(mob: Mob, mate: Mob, news: MutableList<MobNews>, random: Random) {
+    if (mob.kind != mate.kind || mob.inLove == 0 || mate.inLove == 0 || mob.dead || mate.dead || mob.baby || mate.baby) return
+    for (parent in listOf(mob, mate)) {
+        parent.inLove = 0
+        parent.breedCooldown = BREED_COOLDOWN
+        parent.reshaped = true
     }
+    val between = Vec3((mob.position.x + mate.position.x) / 2, maxOf(mob.position.y, mate.position.y), (mob.position.z + mate.position.z) / 2)
+    val parent = if (random.nextBoolean()) mob else mate
+    val baby = spawnMob(mob.kind, between, mob.yaw, baby = true, random = random, variant = parent.climate)
+    baby.colour = (if (random.nextBoolean()) mob else mate).colour
+    news += MobNews(baby, doing = MobDoing.HEARTS)
+    dropExperience(between, random.nextInt(1, 8))
 }
 
 /** How often, on average, animals try to appear near each player, in ticks: every twenty seconds, as the game tries. */

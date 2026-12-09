@@ -25,7 +25,7 @@ val GAME_RULE_DEFAULTS: Map<String, Any> = linkedMapOf(
  */
 val GAME_RULES_IN_USE = setOf(
     "doDaylightCycle", "doFireTick", "doImmediateRespawn", "doMobLoot", "doMobSpawning", "doTileDrops", "doWeatherCycle", "drowningDamage", "fallDamage", "fireDamage",
-    "keepInventory", "naturalRegeneration", "pvp", "randomTickSpeed", "showCoordinates", "showDaysPlayed", "showDeathMessages",
+    "keepInventory", "mobGriefing", "naturalRegeneration", "pvp", "randomTickSpeed", "showCoordinates", "showDaysPlayed", "showDeathMessages",
 )
 
 /**
@@ -81,6 +81,7 @@ class GameRules(saved: Map<String, Any> = emptyMap()) {
 
     /** Whether players are hurt by falling, by fire, lava and burning, and by running out of breath underwater. */
     val fallDamage get() = values["falldamage"] == true
+    val mobGriefing get() = values["mobgriefing"] == true
     val fireDamage get() = values["firedamage"] == true
     val drowningDamage get() = values["drowningdamage"] == true
 

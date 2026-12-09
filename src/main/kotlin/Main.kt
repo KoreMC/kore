@@ -100,7 +100,7 @@ fun main() {
     // A flat world is made from its preset; any other kind, which Kore can't make yet, is made a classic flat one.
     val preset = if (config.levelType == LevelType.FLAT) config.flatWorldPreset else FlatPreset.CLASSIC_FLAT
     val storage = try {
-        WorldStorage.open(config.worldsDirectory.resolve(config.level), config.level, preset.layers(vanilla.blocks), vanilla.blocks, items, settings, vanilla.traits, vanilla.biomes)
+        WorldStorage.open(config.worldsDirectory.resolve(config.level), config.level, preset.layers(vanilla.blocks), vanilla.blocks, items, settings, vanilla.traits, vanilla.biomes, vanilla.entities, vanilla.loot)
     } catch (e: Exception) {
         log.error("Couldn't open the world in {}", config.worldsDirectory.resolve(config.level).toAbsolutePath(), e)
         exitProcess(1)

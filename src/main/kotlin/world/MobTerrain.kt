@@ -1,0 +1,50 @@
+package org.koremc.world
+
+import org.koremc.entity.BlockFacts
+import org.koremc.entity.Fluid
+import org.koremc.entity.Terrain
+import org.koremc.registry.BlockState
+import org.koremc.registry.DEFAULT_FRICTION
+
+/**
+ * A world's blocks as moving mobs and their pathfinder read them: each
+ * block state's collision boxes, friction and liquid, worked out the first
+ * time it's seen and kept.
+ */
+class MobTerrain(private val world: FlatWorld) : Terrain {
+    private val facts = HashMap<Int, BlockFacts>()
+
+    override val bottom get() = MIN_Y
+    override val top get() = MAX_Y + 1
+
+    private fun factsOf(state: BlockState): BlockFacts = facts.getOrPut(state.networkId) {
+        val traits = world.traits
+        val id = state.networkId
+        BlockFacts(
+            name = state.name,
+            properties = state.properties,
+            shape = world.collisionOf(state).map { floatArrayOf(it.minX.toFloat(), it.minY.toFloat(), it.minZ.toFloat(), it.maxX.toFloat(), it.maxY.toFloat(), it.maxZ.toFloat()) },
+            friction = if (id in traits) traits[id].friction else DEFAULT_FRICTION,
+            fluid = when (state.liquid) {
+                Liquid.WATER -> Fluid.WATER
+                Liquid.LAVA -> Fluid.LAVA
+                null -> null
+            },
+            depth = state.liquidDepth,
+        )
+    }
+
+    override fun block(x: Int, y: Int, z: Int): BlockFacts? {
+        if (y !in MIN_Y..MAX_Y) return BlockFacts.AIR
+        return world.stateAt(BlockPos(x, y, z))?.let(::factsOf) ?: BlockFacts.AIR
+    }
+
+    override fun light(x: Int, y: Int, z: Int): Int = if (y !in MIN_Y..MAX_Y) 15 else world.internalLightAt(BlockPos(x, y, z))
+
+    override fun fluid(x: Int, y: Int, z: Int): BlockFacts? {
+        if (y !in MIN_Y..MAX_Y) return null
+        val pos = BlockPos(x, y, z)
+        world.stateAt(pos)?.let { main -> if (main.liquid != null) return factsOf(main) }
+        return world.liquidAt(pos)?.takeIf { it.liquid != null }?.let(::factsOf)
+    }
+}

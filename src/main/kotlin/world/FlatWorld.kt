@@ -1,6 +1,9 @@
 package org.koremc.world
 
 import org.cloudburstmc.nbt.NbtMap
+import org.koremc.entity.EntityDefinitions
+import org.koremc.entity.LootTables
+import org.koremc.entity.PathFinder
 import org.koremc.inventory.Container
 import org.koremc.protocol.Difficulty
 import org.koremc.registry.AIR
@@ -112,6 +115,17 @@ class FlatWorld(
 
     /** The mobs in the world. */
     val mobs: Collection<Mob> get() = mobEntities.values
+
+    /** The game's entity files, which its mobs run, if the world was given them. */
+    var entities: EntityDefinitions = EntityDefinitions.NONE
+
+    /** The game's entity loot tables, which its mobs drop by, if the world was given them. */
+    var loot: LootTables = LootTables.NONE
+
+    /** The blocks as mobs' bodies and pathfinding read them, and the ticks their minds have had, which they time things by. */
+    internal val mobTerrain by lazy { MobTerrain(this) }
+    internal val mobFinder by lazy { PathFinder(mobTerrain) }
+    internal var mobTicks = 0L
 
     /**
      * Where blocks, or the water inside them, changed since the blocks

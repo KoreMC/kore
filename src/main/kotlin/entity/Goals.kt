@@ -1,0 +1,387 @@
+package org.koremc.entity
+
+import kotlin.math.abs
+import kotlin.random.Random
+
+/*
+ * A mob's goals, as Basalt ports the game's goal selector: each
+ * `minecraft:behavior.*` component is a goal with a priority, lower first.
+ * Target goals run first, then the rest. A goal starts when no running goal
+ * it shares a control with (moving, looking, jumping) outranks it, and
+ * stops when it can't go on or a better one needs its controls.
+ */
+
+/** The controls a goal takes. */
+const val MOVE = 1
+const val LOOK = 2
+const val JUMP = 4
+
+/** How far a goal tilts a mob's head up or down a tick as it looks at something. */
+internal const val MAX_HEAD_PITCH = 40f
+private const val LAND_TRIES = 10
+private const val SCORE_FLOOR = -99999f
+private const val DEGREES = 57.295_776f
+
+/** A player, or another mob, as a mob's goals see them. */
+data class Seen(
+    val id: Long,
+    val feet: FloatArray,
+    val width: Float = 0.6f,
+    val height: Float = 1.8f,
+    /** How high its eyes are above its feet. */
+    val eyeHeight: Float = 1.62f,
+    /** What they hold, and what's in their offhand, by item name. */
+    val held: String = AIR,
+    val offhand: String = AIR,
+    /** Alive and not a spectator, so mobs look at and follow them. */
+    val visible: Boolean = true,
+    val health: Float = 20f,
+    /** Its pitch and yaw, which a tempted mob that scares reads. */
+    val pitch: Float = 0f,
+    val yaw: Float = 0f,
+    /** A mob, not a player. */
+    val mob: Boolean = false,
+    /** Its families, as `is_family` tests them: a player's is `player`. */
+    val families: List<String> = if (mob) emptyList() else listOf("player"),
+) {
+    val eye get() = floatArrayOf(feet[0], feet[1] + eyeHeight, feet[2])
+}
+
+/** Another mob as the breed and follow-parent goals see it. */
+data class Kin(
+    val id: Long,
+    /** The identifier it runs as. */
+    val kind: String,
+    val feet: FloatArray,
+    val width: Float,
+    val height: Float,
+    val baby: Boolean = false,
+    val inLove: Boolean = false,
+    /** It could breed now: grown, and its breeding cooldown over. */
+    val ready: Boolean = true,
+    /** Its families, as `is_family` tests them. */
+    val families: List<String> = emptyList(),
+) {
+    fun seen() = Seen(id, feet, width, height, height * 0.85f, mob = true, families = families)
+}
+
+/** Something a goal has the world do. */
+sealed interface GoalAct {
+    /** `behavior.breed`'s couple are close enough: they have a baby. */
+    data class Breed(val partner: Long) : GoalAct
+    /** `behavior.eat_block` bows its head to eat: the eat-grass actor event. */
+    data object EatGrass : GoalAct
+    /** `behavior.eat_block` eats a block, leaving [replace] in its place. */
+    data class Eat(val x: Int, val y: Int, val z: Int, val replace: String) : GoalAct
+    /** A sound event, by name, at the mob. */
+    data class Sound(val name: String) : GoalAct
+    /** `behavior.raid_garden` eats from the crop at a block: it grows back a stage. */
+    data class Raid(val x: Int, val y: Int, val z: Int) : GoalAct
+}
+
+/** The world as a mob's goals see it this tick. */
+class GoalWorld(
+    val players: List<Seen> = emptyList(),
+    val kin: List<Kin> = emptyList(),
+    val tick: Long = 0,
+    /** How far night has darkened the sky, 0 to 11. */
+    val skyDarkness: Int = 0,
+    val nether: Boolean = false,
+    /** Whether mobs may change blocks, as the mobGriefing game rule has it. */
+    val mobGriefing: Boolean = true,
+) {
+    fun find(id: Long): Seen? = players.firstOrNull { it.id == id } ?: kin.firstOrNull { it.id == id }?.seen()
+    fun kin(id: Long): Kin? = kin.firstOrNull { it.id == id }
+}
+
+/** What a mob's goals work with: the blocks, the world, chance, the pathfinder, and where what they do goes. */
+class GoalContext(
+    val terrain: Terrain,
+    val world: GoalWorld,
+    val random: Random,
+    val finder: PathFinder,
+    val acts: MutableList<GoalAct> = ArrayList(),
+)
+
+/**
+ * A mob as its goals act on it. Kore's mobs give their own: how they move,
+ * what they've been through, and their breeding.
+ */
+interface GoalMob {
+    val id: Long
+    /** The identifier it runs as. */
+    val identifier: String
+    val mover: Mover
+    val brain: Brain
+    val traits: Traits get() = mover.traits
+    val loving: Boolean get() = false
+    /** Ticks before it can breed again. */
+    val breedCooldown: Int get() = 0
+    /** Something rides it, or it rides something. */
+    val ridden: Boolean get() = false
+    val riding: Boolean get() = false
+    /** Fires a trigger of its definition's, such as `on_eat` or `on_tempt_start`. */
+    fun runTrigger(trigger: Trigger) {}
+    /** Works out a Molang value as it stands. */
+    fun evaluate(molang: Molang): Float = 0f
+
+    /** Whether [filter] passes with it as the subject and [seen] as the other. With nothing to test it by, it doesn't. */
+    fun passesWith(filter: Filter, seen: Seen): Boolean = false
+}
+
+/** What a mob's goals remember of it, and the goals themselves. */
+class Brain {
+    /** Who last hurt it and on which tick, which `panic` reads. */
+    var hurtBy: Pair<Long, Long>? = null
+    /** When it was last hurt by anything, and the cause as entity files name it. */
+    var hurtAt: Long? = null
+    var hurtCause: String? = null
+    /** `behavior.panic` is running, which the `is_panicking` filter reads. */
+    var panicking = false
+    /** `behavior.tempt` is following a player. */
+    var tempted = false
+    internal var goals: List<GoalEntry> = emptyList()
+    /** The behaviours its goals were made from, to tell when its components change. */
+    internal var madeFrom: List<Behavior>? = null
+
+    /** Its goals by name, and whether each is running. */
+    fun goals(): List<Pair<Goal, Boolean>> = goals.map { it.goal to it.running }
+
+    /** Gives it these goals in place of what its components give, for tests that want only some. */
+    fun setGoals(goals: List<Pair<Int, Goal>>, behaviors: List<Behavior>) {
+        this.goals = goals.map { (priority, goal) -> GoalEntry(priority, goal) }
+        madeFrom = behaviors
+    }
+}
+
+/** One goal in the selector. */
+class GoalEntry(val priority: Int, val goal: Goal) {
+    var running = false
+        internal set
+    internal var toStart = false
+}
+
+/** A goal: when it can start and go on, and what it does as it starts, stops and runs each tick. */
+abstract class Goal(
+    /** The controls it takes, of [MOVE], [LOOK] and [JUMP]. */
+    val controls: Int,
+) {
+    open val isTarget: Boolean get() = false
+    open val interruptible: Boolean get() = true
+    abstract fun canUse(mob: GoalMob, cx: GoalContext): Boolean
+    open fun canContinue(mob: GoalMob, cx: GoalContext) = canUse(mob, cx)
+    open fun start(mob: GoalMob, cx: GoalContext) {}
+    open fun stop(mob: GoalMob, cx: GoalContext) {}
+    open fun tick(mob: GoalMob, cx: GoalContext) {}
+}
+
+/** Whether a goal may not run beside [other]: an equal or worse one sharing a control, or any one beside a goal that can't be interrupted. */
+private fun blocks(entry: GoalEntry, other: GoalEntry) =
+    if (entry.priority >= other.priority) entry.goal.isTarget == other.goal.isTarget && entry.goal.controls and other.goal.controls != 0
+    else !other.goal.interruptible
+
+private fun blocked(entries: List<GoalEntry>, i: Int) = entries.indices.any { j -> j != i && entries[j].running && blocks(entries[i], entries[j]) }
+
+/**
+ * A mob's goals for this tick: they're made afresh when its components
+ * change, then started, stopped and run, target goals first.
+ */
+fun GoalMob.think(cx: GoalContext) {
+    if (brain.madeFrom !== traits.behaviors) rebuildGoals(cx)
+    val entries = brain.goals
+    for (target in listOf(true, false)) {
+        tryStart(entries, cx, target)
+        for (entry in entries) {
+            if (entry.goal.isTarget != target) continue
+            if (entry.toStart) {
+                entry.goal.start(this, cx)
+                entry.toStart = false
+            }
+            if (entry.running) entry.goal.tick(this, cx)
+        }
+    }
+}
+
+private fun GoalMob.tryStart(entries: List<GoalEntry>, cx: GoalContext, target: Boolean) {
+    var started = false
+    for (i in entries.indices) {
+        val entry = entries[i]
+        if (entry.goal.isTarget != target) continue
+        if (entry.running) {
+            if (!blocked(entries, i) && entry.goal.canContinue(this, cx)) continue
+            entry.goal.stop(this, cx)
+            entry.running = false
+        }
+        if (!blocked(entries, i) && entry.goal.canUse(this, cx)) {
+            entry.running = true
+            entry.toStart = true
+            started = true
+        }
+    }
+    if (!started) return
+    for (i in entries.indices) {
+        val entry = entries[i]
+        if (entry.running && blocked(entries, i)) {
+            entry.goal.stop(this, cx)
+            entry.running = false
+            entry.toStart = false
+        }
+    }
+}
+
+/**
+ * The game rebuilds a mob's goals when its components change: the running
+ * goals that aren't target goals stop, and the new list takes the old
+ * one's place. A running target goal the new list has too goes on.
+ */
+private fun GoalMob.rebuildGoals(cx: GoalContext) {
+    val behaviors = traits.behaviors
+    val goals = behaviors.mapNotNull { behavior -> Goals.of(behavior)?.let { GoalEntry(behavior.priority, it) } }.toMutableList()
+    for (entry in brain.goals.filter { it.running }) {
+        if (!entry.goal.isTarget) {
+            entry.goal.stop(this, cx)
+            continue
+        }
+        val slot = goals.indexOfFirst { it.priority == entry.priority && !it.running && it.goal::class == entry.goal::class }
+        if (slot >= 0) goals[slot] = entry
+    }
+    brain.goals = goals
+    brain.madeFrom = behaviors
+}
+
+/** The squared distance between two points, summed as the game does. */
+internal fun dist2(a: FloatArray, b: FloatArray): Float {
+    val (dx, dy, dz) = Triple(b[0] - a[0], b[1] - a[1], b[2] - a[2])
+    return dz * dz + (dx * dx + dy * dy)
+}
+
+/** The game's random integer: [range]'s start plus a draw below its width, or the start. */
+internal fun Random.between(range: Pair<Int, Int>) = if (range.second > range.first) range.first + nextInt(range.second - range.first) else range.first
+
+/** How bright a light level looks, as the game ramps it. */
+internal fun brightness(light: Int, nether: Boolean): Float {
+    val f = light.coerceIn(0, 15) / 15f
+    return (f / (4f - 3f * f) + if (nether) 0.1f else 0f).coerceIn(0f, 1f)
+}
+
+/** How much a mob would like to walk to a block, as its class has it: an animal loves grass and the light, a monster the dark. */
+fun GoalMob.walkTargetValue(cx: GoalContext, x: Int, y: Int, z: Int): Float {
+    val bare = identifier.removePrefix("minecraft:")
+    val under = cx.terrain.block(x, y - 1, z)
+    fun lit() = brightness(cx.terrain.light(x, y, z), cx.world.nether)
+    val magma = !traits.fireImmune && under?.magma == true
+    return when (bare) {
+        in ANIMALS -> when {
+            under?.name == "minecraft:grass_block" -> 10f
+            magma -> -0.5f
+            else -> lit() - 0.5f
+        }
+        in MONSTERS -> if (magma) -0.5f else 0.5f - lit()
+        else -> 0f
+    }
+}
+
+private val ANIMALS = setOf(
+    "cow", "chicken", "pig", "sheep", "wolf", "rabbit", "ocelot", "cat", "llama", "trader_llama", "polar_bear", "panda", "bee", "goat",
+    "camel", "sniffer", "armadillo", "horse", "donkey", "mule", "skeleton_horse", "zombie_horse", "fox", "frog", "happy_ghast", "mooshroom",
+)
+private val MONSTERS = setOf(
+    "zombie", "husk", "drowned", "zombie_villager", "zombie_villager_v2", "skeleton", "stray", "wither_skeleton", "bogged", "parched", "spider",
+    "cave_spider", "creeper", "enderman", "endermite", "witch", "blaze", "breeze", "creaking", "zoglin", "zombie_pigman", "piglin", "piglin_brute",
+    "evocation_illager", "vex", "ravager", "guardian", "elder_guardian", "phantom", "warden", "wither", "ender_dragon",
+)
+
+/**
+ * The game's random position helper: random offsets around the mob,
+ * flipped to point along [towards] when given, snapped to the ground, and
+ * the one it would most like to walk to kept.
+ */
+fun GoalMob.randomPosition(cx: GoalContext, h: Int, v: Int, towards: FloatArray? = null, collision: Boolean = false, tries: Int = LAND_TRIES): FloatArray? {
+    val m = mover
+    val base = intArrayOf(floorOf(m.position[0]), floorOf(m.position[1]), floorOf(m.position[2]))
+    val flier = traits.canFly || traits.flag(21)
+    val swimmer = traits.flag(20)
+    var best = SCORE_FLOOR
+    var found: IntArray? = null
+    fun draw(d: Int) = if (d >= 0) cx.random.nextInt(2 * d + 1) else 0
+    repeat(tries) {
+        var dx = draw(h) - h
+        var dz = draw(h) - h
+        val dy = draw(v) - v
+        if (towards != null && dx * towards[0] + dz * towards[2] < 0f) {
+            dx = -dx
+            dz = -dz
+        }
+        val at = intArrayOf(base[0] + dx, base[1] + dy, base[2] + dz)
+        if (!flier && !swimmer && !m.inLava && !m.inWater) {
+            at[1] = snap(cx.terrain, at, base[1] - v, base[1] + v, collision) ?: return@repeat
+        }
+        if (swimmer && cx.terrain.block(at[0], at[1], at[2])?.solid == true) return@repeat
+        val value = walkTargetValue(cx, at[0], at[1], at[2])
+        if (value > best) {
+            best = value
+            found = at
+        }
+    }
+    return found?.let { floatArrayOf(it[0].toFloat(), it[1].toFloat(), it[2].toFloat()) }
+}
+
+/** A random spot on land to walk to. */
+fun GoalMob.landPosition(cx: GoalContext, h: Int, v: Int) = randomPosition(cx, h, v)
+
+/** A random spot away from [from]. */
+fun GoalMob.awayPosition(cx: GoalContext, h: Int, v: Int, from: FloatArray) =
+    randomPosition(cx, h, v, FloatArray(3) { mover.position[it] - from[it] }, collision = true)
+
+/** Moves a spot to the nearest height between [low] and [high] a mob can stand at, down first, then up: the free block on the ground. */
+private fun snap(terrain: Terrain, at: IntArray, low: Int, high: Int, collision: Boolean): Int? {
+    fun ground(y: Int) = terrain.block(at[0], y, at[2])?.let { if (collision) it.solid else it.ground } ?: false
+    val current = ground(at[1])
+    var above = ground(at[1] + 1)
+    if (current && !above) return at[1] + 1
+    if (at[1] >= low) {
+        var y = at[1]
+        while (true) {
+            val g = ground(y)
+            if (g && !above) return y + 1
+            above = g
+            if (y <= low) break
+            y--
+        }
+    }
+    var previous = current
+    var y = at[1]
+    while (y < high) {
+        y++
+        val g = ground(y)
+        if (!g && previous) return y
+        previous = g
+    }
+    return null
+}
+
+/** Whether a point is within [fov] degrees of the way the body faces. */
+internal fun Mover.inView(at: FloatArray, fov: Float): Boolean {
+    val yaw = kotlin.math.atan2(at[2] - position[2], at[0] - position[0]) * DEGREES - 90f - bodyYaw
+    var v = (yaw + 180f) % 360f
+    if (v < 0f) v += 360f
+    return abs(v - 180f) <= fov * 0.5f
+}
+
+/**
+ * One tick of a mob's mind and body, in the game's order: it senses the
+ * water it's in, its goals think, its navigation and move control steer
+ * it, its head turns, it moves, and its body turns under its head. The
+ * distance it fell, if it landed.
+ */
+fun GoalMob.aiTick(cx: GoalContext): Float? {
+    val m = mover
+    m.senseWater(cx.terrain)
+    think(cx)
+    m.navTick(cx.terrain)
+    m.moveControl()
+    m.lookControl()
+    val landed = m.physics(cx.terrain)
+    m.bodyControl()
+    return landed
+}

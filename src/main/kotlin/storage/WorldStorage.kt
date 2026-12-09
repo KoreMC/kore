@@ -7,6 +7,8 @@ import io.netty.buffer.Unpooled
 import org.cloudburstmc.nbt.NbtMap
 import org.cloudburstmc.nbt.NbtType
 import org.cloudburstmc.nbt.NbtUtils
+import org.koremc.entity.EntityDefinitions
+import org.koremc.entity.LootTables
 import org.koremc.protocol.Difficulty
 import org.koremc.protocol.GameMode
 import org.koremc.registry.AIR_NETWORK_ID
@@ -324,6 +326,10 @@ class WorldStorage private constructor(
             settings: WorldSettings,
             traits: BlockTraits = BlockTraits.NONE,
             biomes: List<BiomeDefinition> = emptyList(),
+            /** The game's entity files, which the world's mobs run. */
+            entities: EntityDefinitions = EntityDefinitions.NONE,
+            /** The game's entity loot tables, which the world's mobs drop by. */
+            loot: LootTables = LootTables.NONE,
         ): WorldStorage {
             Files.createDirectories(directory)
             val levelDatFile = directory.resolve("level.dat")
@@ -350,6 +356,8 @@ class WorldStorage private constructor(
             val spawn = levelDat.spawn ?: levelDat.groundSpawn.let { (x, z) -> BlockPos(x, MIN_Y + layers.layers.size, z) }
             val climate = Climate.of(biomes.find { it.name == BIOME_NAMES[layers.biome] })
             storage.world = FlatWorld(blocks, layers.layers, layers.biome, storage, spawn, traits, climate, levelDat.seed).apply {
+                this.entities = entities
+                this.loot = loot
                 time = levelDat.time
                 gameTime = levelDat.gameTime
                 rules = GameRules(levelDat.gameRules)

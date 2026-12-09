@@ -46,10 +46,34 @@ private const val STRENGTH_ADDED = 1f
 private const val WEAKNESS_MULTIPLIER = 0.8f
 private const val WEAKNESS_TAKEN = 0.5f
 
-/** How far a hit knocks a player back, in blocks a tick across and up, and how much further each level of Knockback, or a sprint, does. */
+/** How far a hit knocks a player or mob back, in blocks a tick across and up, and how much further, across and up, each level of Knockback does. */
 const val KNOCKBACK_FORCE = 0.45f
 const val KNOCKBACK_HEIGHT = 0.3608f
 const val KNOCKBACK_PER_LEVEL = 0.5f
+
+/** How much further, across and up, a sprinting player's hit knocks back, never lifting past [SPRINT_LIFT_CAP] for it. */
+private const val KNOCKBACK_SPRINT = 0.09f
+private const val SPRINT_LIFT_CAP = 0.4f
+
+/** A hit's knockback: how fast it sends its target away along the ground, and up. */
+data class HitPush(val force: Float, val lift: Float) {
+    companion object {
+        /** A plain hit's. */
+        val PLAIN = HitPush(KNOCKBACK_FORCE, KNOCKBACK_HEIGHT)
+    }
+}
+
+/**
+ * A melee hit's push, the classic way, as Basalt has it: each level of
+ * Knockback adds to both the push and the lift, and a sprint a little to
+ * both, its lift no higher than 0.4.
+ */
+fun meleePush(level: Int, sprinting: Boolean): HitPush {
+    val extra = level * KNOCKBACK_PER_LEVEL
+    val lift = KNOCKBACK_HEIGHT + extra
+    if (!sprinting) return HitPush(KNOCKBACK_FORCE + extra, lift)
+    return HitPush(KNOCKBACK_FORCE + extra + KNOCKBACK_SPRINT, (lift + KNOCKBACK_SPRINT).coerceAtMost(SPRINT_LIFT_CAP).coerceAtLeast(lift))
+}
 
 /** How much of a hit's knockback each piece of netherite armour takes. */
 private const val NETHERITE_KNOCKBACK_RESISTANCE = 0.1f

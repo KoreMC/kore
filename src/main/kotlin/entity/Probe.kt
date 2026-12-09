@@ -1,0 +1,293 @@
+package org.koremc.entity
+
+import kotlin.random.Random
+
+/**
+ * What filter tests and Molang can ask of an entity run by its
+ * definition, which the server's own entity answers: its definition and
+ * where it stands in it, and what's true of it now.
+ */
+interface EntityView {
+    val definition: EntityDefinition
+    val state: EntityState
+    val traits: Traits
+    val health: Float
+    val inWater: Boolean get() = false
+    val underwater: Boolean get() = false
+    val inLava: Boolean get() = false
+    val onFire: Boolean get() = false
+    val onGround: Boolean get() = true
+    val riding: Boolean get() = false
+    val riders: Int get() = 0
+
+    /** Whether a player rides it in its controlling seat. */
+    val controlledByPlayer: Boolean get() = false
+    val hasTarget: Boolean get() = false
+    val leashed: Boolean get() = false
+
+    /** What it holds in its main hand, `minecraft:air` for nothing. */
+    val heldItem: String get() = AIR
+
+    /** What it wears, head, chest, legs, feet and body, `minecraft:air` where nothing. */
+    val armour: List<String> get() = emptyList()
+
+    /** Its colour, by its place in [DYE_COLOURS]. */
+    val colour: Int get() = traits.colour ?: 0
+    val tags: Set<String> get() = emptySet()
+}
+
+/** What filter tests can ask of a player, as an entity's `other`. */
+interface PlayerView {
+    val heldItem: String get() = AIR
+    val armour: List<String> get() = emptyList()
+    val inWater: Boolean get() = false
+    val underwater: Boolean get() = false
+    val riding: Boolean get() = false
+    val sneaking: Boolean get() = false
+    val sprinting: Boolean get() = false
+}
+
+/** Who a test's `other` is, if anyone: a player, another entity, or only a family, like lightning's. */
+sealed interface Other {
+    data object Nobody : Other
+    data class Player(val player: PlayerView) : Other
+    data class Entity(val entity: EntityView) : Other
+    data class Family(val family: String) : Other
+    /** A mob a goal sees, known only by its families. */
+    data class Families(val families: List<String>) : Other
+}
+
+/** What filter tests can ask of the world around an entity. */
+interface ProbeWorld {
+    val random: Random
+
+    /** 0 for peaceful to 3 for hard. */
+    val difficulty: Int get() = 2
+    val daytime: Boolean get() = true
+    val nether: Boolean get() = false
+
+    /** The time of day, 0 to 23999. */
+    val timeOfDay: Int get() = 0
+
+    /** The tags of the biome [entity] is in, or null if it isn't known. */
+    fun biomeTags(entity: EntityView): Set<String>? = null
+
+    /** The game's number for the biome [entity] is in, or null if it isn't known. */
+    fun biomeId(entity: EntityView): Int? = null
+
+    /** How far the nearest player who isn't a spectator is from [entity], or null for none. */
+    fun nearestPlayer(entity: EntityView): Float? = null
+}
+
+const val AIR = "minecraft:air"
+
+/** The game's damage causes, by number from `override`, as `has_damage` names them. */
+val DAMAGE_CAUSES = listOf(
+    "override", "contact", "entity_attack", "projectile", "suffocation", "fall", "fire",
+    "fire_tick", "lava", "drowning", "block_explosion", "entity_explosion", "void",
+    "self_destruct", "magic", "wither", "starve", "anvil", "thorns", "falling_block", "piston",
+    "fly_into_wall", "magma", "fireworks", "lightning", "charging", "temperature", "freezing",
+    "stalactite", "stalagmite", "ram_attack", "sonic_boom", "campfire", "soul_campfire",
+    "mace_smash", "all",
+)
+
+private val DIFFICULTIES = listOf("peaceful", "easy", "normal", "hard")
+
+/** The legacy biome types `is_biome` names, by number. */
+private val BIOME_TYPE_NAMES = listOf(
+    "beach", "desert", "extreme_hills", "flat", "forest", "hell", "ice", "jungle", "mesa",
+    "mushroom_island", "ocean", "plain", "river", "savanna", "stone_beach", "swamp", "taiga", "the_end",
+)
+
+/** The type a biome has without one of its own. */
+private const val NO_BIOME_TYPE = 18
+
+/** The legacy biome types by biome number, as the game registers its biomes. Any other biome has none. */
+private val BIOME_TYPES = mapOf(
+    0 to 10, 1 to 11, 2 to 1, 3 to 2, 4 to 4, 5 to 16, 6 to 15, 7 to 12, 8 to 5, 9 to 17, 10 to 10,
+    11 to 12, 12 to 6, 13 to 6, 14 to 9, 15 to 9, 16 to 0, 17 to 1, 18 to 4, 19 to 16, 20 to 2,
+    21 to 7, 22 to 7, 23 to 7, 24 to 10, 25 to 14, 26 to 0, 27 to 4, 28 to 4, 29 to 4, 30 to 16,
+    31 to 16, 32 to 16, 33 to 16, 34 to 2, 35 to 13, 36 to 13, 37 to 8, 38 to 8, 39 to 8, 40 to 10,
+    41 to 10, 42 to 10, 43 to 10, 44 to 10, 45 to 10, 46 to 10, 47 to 10, 48 to 7, 49 to 7,
+    129 to 11, 130 to 1, 131 to 2, 132 to 4, 133 to 16, 134 to 15, 140 to 6, 149 to 7, 151 to 7,
+    155 to 4, 156 to 4, 157 to 4, 158 to 16, 160 to 16, 162 to 2, 163 to 13, 164 to 13, 165 to 8,
+    166 to 8, 167 to 8,
+)
+
+/** The armour domains `has_equipment` names, by their place in [EntityView.armour]. */
+private val ARMOUR_DOMAINS = listOf("head", "torso", "leg", "feet", "body")
+
+/**
+ * An entity in its world, as one check of its definition sees it: Kore's
+ * answers to its filter tests and Molang queries, as Basalt gives them. A
+ * test Kore doesn't know, or of a subject that isn't there, fails. The
+ * responses and triggers its events leave for the server to carry out
+ * gather in [responses] and [triggers].
+ */
+class Probe(
+    val entity: EntityView,
+    val world: ProbeWorld,
+    val other: Other = Other.Nobody,
+    /** The hurt a damage sensor weighs: its cause, and whether it would kill. */
+    val damage: Pair<String, Boolean>? = null,
+) : EventHost {
+    val responses = mutableListOf<Response>()
+    val triggers = mutableListOf<Trigger>()
+
+    override val random: Random get() = world.random
+
+    override fun respond(response: Response) {
+        responses += response
+    }
+
+    override fun trigger(trigger: Trigger) {
+        triggers += trigger
+    }
+
+    /** The entity [subject] means, if it's one run by a definition. */
+    private fun entityOf(subject: Subject): EntityView? = when (subject) {
+        Subject.SELF -> entity
+        Subject.OTHER, Subject.DAMAGER -> (other as? Other.Entity)?.entity
+        else -> null
+    }
+
+    private fun playerOf(subject: Subject): PlayerView? = when (subject) {
+        Subject.OTHER, Subject.DAMAGER, Subject.PLAYER -> (other as? Other.Player)?.player
+        else -> null
+    }
+
+    private fun families(subject: Subject): List<String>? = when (subject) {
+        Subject.SELF -> entity.traits.families
+        Subject.OTHER, Subject.DAMAGER -> when (other) {
+            Other.Nobody -> null
+            is Other.Player -> listOf("player")
+            is Other.Entity -> other.entity.traits.families
+            is Other.Family -> listOf(other.family)
+            is Other.Families -> other.families
+        }
+        else -> null
+    }
+
+    override fun test(test: FilterTest): Boolean? {
+        val op = test.operator
+        fun flag(held: Boolean) = op.compare(held, test.boolValue)
+        fun has(held: Boolean) = op.compare(held, true)
+        val subject = entityOf(test.subject)
+        val player = playerOf(test.subject)
+        return when (test.name) {
+            "is_family" -> families(test.subject)?.let { has(test.textValue in it) }
+            "has_component" -> subject?.let { has(it.traits.hasComponent(test.textValue)) }
+            "has_property" -> subject?.let { has(it.definition.property(test.textValue) != null) }
+            "is_baby" -> subject?.let { flag(it.traits.baby) } ?: player?.let { flag(false) }
+            "in_water" -> subject?.let { flag(it.inWater) } ?: player?.let { flag(it.inWater) }
+            "is_underwater" -> subject?.let { flag(it.underwater) } ?: player?.let { flag(it.underwater) }
+            "is_riding" -> subject?.let { flag(it.riding) } ?: player?.let { flag(it.riding) }
+            "in_lava" -> subject?.let { flag(it.inLava) }
+            "on_fire" -> subject?.let { flag(it.onFire) }
+            "on_ground" -> subject?.let { flag(it.onGround) }
+            "has_target" -> subject?.let { flag(it.hasTarget) }
+            "is_leashed" -> subject?.let { flag(it.leashed) }
+            "is_sneak_held", "is_sneaking" -> player?.let { flag(it.sneaking) } ?: subject?.let { flag(false) }
+            "is_sprinting" -> player?.let { flag(it.sprinting) } ?: subject?.let { flag(false) }
+            "rider_count" -> subject?.let { op.compare(it.riders.toFloat(), test.numberValue(0f)) }
+            // The first rider steers, and only a player's family is known of a rider.
+            "is_controlling_passenger_family" -> subject?.let { has(it.controlledByPlayer && test.textValue == "player") }
+            "actor_health" -> subject?.let { op.compare(it.health, test.numberValue(0f)) }
+            "is_color" -> subject?.let { has(DYE_COLOURS.getOrNull(it.colour) == test.textValue) }
+            "is_variant" -> subject?.let { op.compare((it.traits.variant ?: 0).toFloat(), test.numberValue(0f)) }
+            "is_mark_variant" -> subject?.let { op.compare((it.traits.markVariant ?: 0).toFloat(), test.numberValue(0f)) }
+            "has_tag" -> subject?.let { flag(test.textValue in it.tags) }
+            "has_equipment" -> hasEquipment(test, subject, player)
+            "bool_property" -> property(test, subject, PropertyKind.BOOL)
+            "enum_property" -> property(test, subject, PropertyKind.ENUM)
+            "int_property" -> property(test, subject, PropertyKind.INT)
+            "float_property" -> property(test, subject, PropertyKind.FLOAT)
+            "is_difficulty" -> DIFFICULTIES.indexOf(test.textValue).takeIf { it >= 0 }?.let { op.compare(world.difficulty.toFloat(), it.toFloat()) }
+            "is_daytime" -> flag(world.daytime)
+            "in_nether" -> flag(world.nether)
+            "hourly_clock_time" -> op.compare(world.timeOfDay.toFloat(), test.numberValue(0f))
+            "random_chance" -> has(world.random.nextInt(maxOf(1, test.numberValue(1f).toInt())) == 0)
+            "distance_to_nearest_player" -> world.nearestPlayer(entity)?.let { op.compare(it, test.numberValue(0f)) }
+            "has_biome_tag" -> world.biomeTags(entity)?.let { has(test.textValue in it) }
+            "is_biome" -> world.biomeId(entity)?.let { biome ->
+                val wanted = BIOME_TYPE_NAMES.indexOf(test.textValue)
+                op.compare((BIOME_TYPES[biome] ?: NO_BIOME_TYPE).toFloat(), wanted.toFloat())
+            }
+            // The hurt a damage sensor weighs: fatal, or of a cause. Fire's is fire, standing in it.
+            "has_damage" -> damage?.let { (cause, fatal) -> has(if (test.textValue == "fatal") fatal else cause == test.textValue) }
+            "taking_fire_damage" -> damage?.let { (cause, _) -> op.compare(cause == "fire", test.boolValue) }
+            else -> null
+        }
+    }
+
+    private fun hasEquipment(test: FilterTest, subject: EntityView?, player: PlayerView?): Boolean? {
+        val wanted = itemName(test.textValue)
+        val domain = test.domainText
+        val armourSlot = ARMOUR_DOMAINS.indexOf(domain)
+        val worn = when {
+            domain == "" || domain == "hand" || domain == "main_hand" || domain == "any" -> listOf(subject?.heldItem ?: player?.heldItem ?: return null)
+            domain == "armor" -> subject?.armour ?: player?.armour ?: return null
+            armourSlot >= 0 -> listOf((subject?.armour ?: player?.armour ?: return null).getOrElse(armourSlot) { AIR })
+            else -> return null
+        }
+        return test.operator.compare(worn.any { matches(wanted, it) }, true)
+    }
+
+    private fun property(test: FilterTest, subject: EntityView?, kind: PropertyKind): Boolean? {
+        val holder = subject ?: return null
+        val index = holder.definition.property(test.domainText) ?: return null
+        val values = holder.definition.properties[index].values
+        val value = holder.state.properties.getOrNull(index) ?: return null
+        return when {
+            kind == PropertyKind.ENUM && value is PropValue.Enum -> test.operator.compare(values.getOrNull(value.index) == test.textValue, true)
+            kind == PropertyKind.BOOL && value is PropValue.Number -> test.operator.compare(value.value != 0f, test.boolValue)
+            (kind == PropertyKind.INT || kind == PropertyKind.FLOAT) && value is PropValue.Number -> test.operator.compare(value.value, test.numberValue(0f))
+            else -> null
+        }
+    }
+
+    override fun query(name: String): Float {
+        val traits = entity.traits
+        fun of(held: Boolean) = if (held) 1f else 0f
+        return when (name) {
+            "query.is_baby" -> of(traits.baby)
+            "query.health" -> entity.health
+            "query.max_health" -> traits.maxHealth
+            "query.is_on_fire" -> of(entity.onFire)
+            "query.is_in_water" -> of(entity.inWater)
+            "query.is_on_ground" -> of(entity.onGround)
+            "query.is_riding" -> of(entity.riding)
+            "query.has_rider" -> of(entity.riders > 0)
+            "query.is_saddled" -> of(traits.flag(8))
+            "query.is_sheared" -> of(traits.flag(31))
+            "query.is_tamed" -> of(traits.flag(28))
+            "query.is_leashed" -> of(entity.leashed)
+            "query.variant" -> (traits.variant ?: 0).toFloat()
+            "query.mark_variant" -> (traits.markVariant ?: 0).toFloat()
+            "query.color" -> entity.colour.toFloat()
+            "query.is_daytime" -> of(world.daytime)
+            else -> 0f
+        }
+    }
+
+    override fun query(name: String, args: List<MolangValue>): MolangValue {
+        if (name == "query.property" || name == "query.has_property") {
+            val property = (args.firstOrNull() as? MolangValue.Text)?.text ?: return MolangValue.ZERO
+            val index = entity.definition.property(property)
+            if (name == "query.has_property") return MolangValue.Number(if (index != null) 1f else 0f)
+            index ?: return MolangValue.ZERO
+            val definition = entity.definition.properties[index]
+            return when (val value = entity.state.properties[index]) {
+                is PropValue.Enum -> MolangValue.Text(definition.values.getOrElse(value.index) { "" })
+                is PropValue.Number -> MolangValue.Number(value.value)
+            }
+        }
+        return MolangValue.Number(query(name))
+    }
+
+    companion object {
+        /** Whether an item fits a name as a file wrote it: the same item, or for the old `carpet` any carpet. */
+        fun matches(descriptor: String, item: String) =
+            descriptor == item || descriptor == "minecraft:carpet" && DYE_COLOURS.any { item == "minecraft:${it}_carpet" }
+    }
+}

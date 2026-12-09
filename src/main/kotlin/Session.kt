@@ -280,7 +280,8 @@ import org.koremc.world.ItemUsedOn
 import org.koremc.world.JUMP_EXHAUSTION
 import org.koremc.world.KNOCKBACK_FORCE
 import org.koremc.world.KNOCKBACK_HEIGHT
-import org.koremc.world.KNOCKBACK_PER_LEVEL
+import org.koremc.world.HitPush
+import org.koremc.world.meleePush
 import org.koremc.world.LAUNCH_DRIFT
 import org.koremc.world.LOCATOR
 import org.koremc.world.Liquid
@@ -295,6 +296,10 @@ import org.koremc.world.MULTISHOT_SPREAD
 import org.koremc.world.Machine
 import org.koremc.world.MapData
 import org.koremc.world.Mob
+import org.koremc.entity.Other
+import org.koremc.entity.PlayerView
+import org.koremc.entity.Seen
+import org.koremc.entity.itemName
 import org.koremc.world.MobDoing
 import org.koremc.world.MobKind
 import org.koremc.world.MobNews
@@ -3607,8 +3612,8 @@ class Session(
                 packets += addMob(mob)
                 continue
             }
-            if (mob.moved) packets += MoveActorAbsolute(mob.id, mob.position, mob.onGround, teleport = mob.snapped, yaw = mob.yaw)
-            if (mob.reshaped) packets += SetActorData(mob.id, mobData(flagsOf(mob), mob.scale, mob.width, mob.height, mob.shownColour))
+            if (mob.moved) packets += MoveActorAbsolute(mob.id, mob.position, mob.onGround, teleport = mob.snapped, pitch = mob.pitch, yaw = mob.yaw, headYaw = mob.headYaw)
+            if (mob.reshaped) packets += SetActorData(mob.id, mobData(flagsOf(mob), mob.scale, mob.width, mob.height, mob.shownColour, mob.variant, mob.markVariant, mob.jumpDuration))
         }
         shownMobs.retainAll(ids)
         shownMobs += ids
@@ -3695,11 +3700,11 @@ class Session(
         val flew = projectile.velocity
         val from = Vec3(feet.x - flew.x, feet.y, feet.z - flew.z)
         if (blocks(projectile.position, weapon = null, damage = 0f)) {
-            if (projectile.kind == ProjectileKind.WIND_CHARGE) knockBack(from, extra = 0f)
+            if (projectile.kind == ProjectileKind.WIND_CHARGE) knockBack(from)
             return
         }
         val fresh = !vitals.inGrace
-        if (hurt(projectile.kind.impact, DamageCause.PROJECTILE, by = thrower) && fresh) knockBack(from, extra = 0f)
+        if (hurt(projectile.kind.impact, DamageCause.PROJECTILE, by = thrower) && fresh) knockBack(from)
     }
 
     /**
@@ -3712,7 +3717,7 @@ class Session(
         if (shooter != null && shooter !== this && !world.rules.pvp) return
         if (blocks(at, weapon = null, damage)) return
         val fresh = !vitals.inGrace
-        if (hurt(damage, DamageCause.FIREWORKS, by = shooter) && fresh) knockBack(at, extra = 0f)
+        if (hurt(damage, DamageCause.FIREWORKS, by = shooter) && fresh) knockBack(at)
     }
 
     /**
@@ -3746,7 +3751,7 @@ class Session(
         if (shot.piercing == 0 && blocks(arrow.position, weapon = null, damage)) return false
         val fresh = !vitals.inGrace
         if (!hurt(damage, DamageCause.ARROW, by = shooter)) return false
-        if (fresh) knockBack(Vec3(feet.x - flew.x, feet.y, feet.z - flew.z), extra = shot.punch * PUNCH_PER_LEVEL)
+        if (fresh) knockBack(Vec3(feet.x - flew.x, feet.y, feet.z - flew.z), HitPush(KNOCKBACK_FORCE + shot.punch * PUNCH_PER_LEVEL, KNOCKBACK_HEIGHT))
         if (shot.burns) setOnFire(FLAME_TICKS)
         shot.potion?.let { potion -> potionEffects(potion).forEach { giveEffect(it.level, maxOf(1, it.ticks / TIPPED_SHARE), ambient = false) } }
         if (shooter != null && shooter !== this && !dead) prick(shooter)
@@ -3769,7 +3774,7 @@ class Session(
         val fresh = !vitals.inGrace
         if (!hurt(damage, DamageCause.TRIDENT, by = thrower)) return false
         val flew = trident.velocity
-        if (fresh) knockBack(Vec3(feet.x - flew.x, feet.y, feet.z - flew.z), extra = 0f)
+        if (fresh) knockBack(Vec3(feet.x - flew.x, feet.y, feet.z - flew.z))
         if (thrower != null && thrower !== this && !dead) prick(thrower)
         return true
     }
@@ -3853,6 +3858,12 @@ class Session(
         val shieldUp: Boolean,
         /** Whether they spin, launched by Riptide. */
         val spinning: Boolean,
+    )
+
+    /** The player as mobs' minds see them: where they stand, what they hold, and whether they can be seen. */
+    internal fun seenByMobs() = Seen(
+        entityId, floatArrayOf(feet.x, feet.y, feet.z), held = heldStack?.item?.name ?: AIR, offhand = inventory.offhand[0]?.stack?.item?.name ?: AIR,
+        visible = gameMode != GameMode.SPECTATOR && effects[Effect.INVISIBILITY] == null, health = vitals.health, pitch = pitch, yaw = yaw,
     )
 
     private fun look() = Look(
@@ -4394,7 +4405,7 @@ class Session(
         if (target.blocks(feet, held, if (crit) critical(damage) else damage)) {
             // Fire Aspect sets them burning all the same, and the shield knocks the player back.
             held?.levelOf(FIRE_ASPECT)?.takeIf { it > 0 }?.let { target.setOnFire(it * FIRE_ASPECT_TICKS) }
-            knockBack(target.feet, extra = 0f)
+            knockBack(target.feet)
             log.debug("{}'s shield blocked {}'s hit", target.name, name)
             return
         }
@@ -4409,8 +4420,7 @@ class Session(
         fallen?.let { smash(target, it, held) }
         if (crit) viewers().forEach { it.showHit(target.entityId, Animate.CRITICAL_HIT, CRITICAL_HIT_PARTICLES) }
         if (sharpness > 0) viewers().forEach { it.showHit(target.entityId, Animate.MAGIC_CRITICAL_HIT, ENCHANTED_HIT_PARTICLES) }
-        val knockback = (held?.levelOf(KNOCKBACK) ?: 0) + if (sprinting) 1 else 0
-        if (fresh) target.knockBack(feet, knockback * KNOCKBACK_PER_LEVEL)
+        if (fresh) target.knockBack(feet, meleePush(held?.levelOf(KNOCKBACK) ?: 0, sprinting))
         held?.levelOf(FIRE_ASPECT)?.takeIf { it > 0 }?.let { target.setOnFire(it * FIRE_ASPECT_TICKS) }
         if (!creative && held != null) wearHeld(wearFromHitting(held.item.name), unforeseen = true)
         exhaust(ATTACK_EXHAUSTION)
@@ -4432,15 +4442,14 @@ class Session(
         val damage = withStrength(attackDamage(held), effects.level(Effect.STRENGTH), effects.level(Effect.WEAKNESS)) + sharpness
         val fresh = !mob.inGrace
         val news = mutableListOf<MobNews>()
-        val hurt = mob.hurt(if (crit) critical(damage) else damage, news, byPlayer = true)
+        val hurt = mob.hurt(if (crit) critical(damage) else damage, news, byPlayer = true, attacker = entityId)
         showAround(mob.position.toBlockPos(), LevelSoundEvent(if (hurt) ATTACK_STRONG else ATTACK_NO_DAMAGE, mob.eyes, -1, entityType = PLAYER_ENTITY))
         viewers().showMobNews(news)
         log.debug("{} hit a {} with {}, for {}{}", name, mob.kind.title, held?.item?.name ?: "their hand", damage, if (crit) ", critically" else "")
         if (!hurt) return
         if (crit) viewers().forEach { it.showHit(mob.id, Animate.CRITICAL_HIT, CRITICAL_HIT_PARTICLES) }
         if (sharpness > 0) viewers().forEach { it.showHit(mob.id, Animate.MAGIC_CRITICAL_HIT, ENCHANTED_HIT_PARTICLES) }
-        val knockback = (held?.levelOf(KNOCKBACK) ?: 0) + if (sprinting) 1 else 0
-        if (fresh) mob.knockBack(feet, knockback * KNOCKBACK_PER_LEVEL)
+        if (fresh) mob.pushed(feet, meleePush(held?.levelOf(KNOCKBACK) ?: 0, sprinting))
         held?.levelOf(FIRE_ASPECT)?.takeIf { it > 0 }?.let { mob.setOnFire(it * FIRE_ASPECT_TICKS) }
         if (!creative && held != null) wearHeld(wearFromHitting(held.item.name), unforeseen = true)
         exhaust(ATTACK_EXHAUSTION)
@@ -4448,11 +4457,14 @@ class Session(
 
     /**
      * The player using what they hold on a mob, within reach: a spawn egg of
-     * its kind makes a baby of it, a bucket milks a grown cow, shears shear a
-     * grown sheep's wool, which drops, and dye colours a sheep. What a mob
-     * eats feeds it: a baby grows up a little, and a grown one that can
-     * breed falls in love. Everyone around sees and hears it, and what's
-     * used is used up, outside creative.
+     * its kind makes a baby of it, and then the first of its file's
+     * interactions whose filters pass, as [interactByFile] has it: a bucket
+     * milks a grown cow, shears shear a grown sheep's wool, a bowl takes a
+     * mooshroom's stew. In a world without the game's files, a bucket milks a
+     * cow and shears shear a sheep as Kore always had them. Dye colours a
+     * sheep. What a mob eats feeds it: a baby grows up a little, and a grown
+     * one that can breed falls in love. Everyone around sees and hears it,
+     * and what's used is used up, outside creative.
      */
     private fun interactWith(use: ItemUseOnEntity) {
         if (dead || gameMode == GameMode.SPECTATOR || !world.features.mobs) return
@@ -4469,14 +4481,14 @@ class Session(
                 baby.colour = mob.colour
                 useUpHeld()
             }
-            mob.kind == MobKind.COW && item == BUCKET && mob.grown -> {
+            interactByFile(mob, sounds) -> {}
+            mob.traits.interactions.isEmpty() && mob.kind == MobKind.COW && item == BUCKET && mob.grown -> {
                 val milk = game.items.of(MILK_BUCKET) ?: return
                 if (creative) give(milk) else swapHeld(milk)
                 sounds += MILK
             }
-            mob.kind == MobKind.SHEEP && item == SHEARS && mob.grown && !mob.sheared -> {
-                mob.sheared = true
-                mob.reshaped = true
+            mob.traits.interactions.isEmpty() && mob.kind == MobKind.SHEEP && item == SHEARS && mob.grown && !mob.sheared -> {
+                mob.shear()
                 game.items.of(woolOf(mob.colour), game.random.nextInt(1, 4))?.let { world.spawnItem(it, Vec3(mob.position.x, mob.position.y + mob.height, mob.position.z), Vec3(0f, 0.1f, 0f), pickupDelay = 10) }
                 if (!creative) wearHeld(1, unforeseen = true)
                 sounds += SHEAR
@@ -4488,13 +4500,13 @@ class Session(
                 mob.reshaped = true
                 useUpHeld()
             }
-            item in mob.kind.food && mob.baby -> {
+            item in mob.food && mob.baby -> {
                 mob.feedBaby()
                 viewers().showAround(listOf(mob.position.toBlockPos() to ActorEvent(mob.id, ActorEvent.BABY_AGE, 0)))
                 sounds += EAT
                 useUpHeld()
             }
-            item in mob.kind.food && mob.canFallInLove -> {
+            item in mob.food && mob.canFallInLove -> {
                 mob.fallInLove()
                 news += MobNews(mob, doing = MobDoing.HEARTS)
                 sounds += EAT
@@ -4504,6 +4516,61 @@ class Session(
         }
         viewers().showMobNews(news + sounds.map { MobNews(mob, sound = it) })
         log.debug("{} used {} on a {}", name, held.item.name, mob.kind.title)
+    }
+
+    /** The player as a mob's filters see them, as the other in a use of something on it. */
+    private fun seenAsOther() = Other.Player(object : PlayerView {
+        override val heldItem get() = heldStack?.item?.name ?: AIR
+        override val sneaking get() = this@Session.sneaking
+        override val sprinting get() = this@Session.sprinting
+    })
+
+    /**
+     * The first of [mob]'s file's `minecraft:interact` interactions the
+     * player may run, after Basalt: its cooldown over, and its filters
+     * passing with the player as the other. It fires its event and does its
+     * item work: the items it spawns at the mob and adds to the player, its
+     * [sounds], the wear of what they hold, and what that's used up for or
+     * turns into, as a bucket fills with milk. Returns whether one ran.
+     */
+    private fun interactByFile(mob: Mob, sounds: MutableList<String>): Boolean {
+        val other = seenAsOther()
+        val interaction = mob.traits.interactions.firstOrNull { interaction ->
+            !(interaction.cooldown > 0 && mob.interactCooling) &&
+                !(interaction.afterAttacked > 0 && mob.hurtWithin(interaction.afterAttacked)) &&
+                interaction.onInteract?.let { mob.passes(it, other) } != false
+        } ?: return false
+        // What it hands over is rolled on the mob as it was, before its event changes it.
+        val added = interaction.addItems?.let { world.loot.roll(it, mob.death(byPlayer = false), game.random) }.orEmpty()
+            .mapNotNull { game.items.of(it.name, it.count, it.data) }
+        interaction.onInteract?.let { mob.runTrigger(it, other) }
+        mob.interacted(interaction.cooldown)
+        if (interaction.healthAmount > 0) mob.health = minOf(mob.maxHealth, mob.health + interaction.healthAmount)
+        interaction.spawnItems?.let { table ->
+            for (drop in world.loot.roll(table, mob.death(byPlayer = false), game.random)) {
+                val stack = game.items.of(drop.name, drop.count, drop.data) ?: continue
+                val drift = { game.random.nextFloat() * 0.2f - 0.1f }
+                world.spawnItem(stack, Vec3(mob.position.x, mob.position.y + 0.5f, mob.position.z), Vec3(drift(), 0.2f, drift()), pickupDelay = 10)
+            }
+        }
+        sounds += interaction.sounds
+        if (interaction.hurtItem > 0 && !creative) wearHeld(interaction.hurtItem, unforeseen = true)
+        val transformed = interaction.transformToItem?.let { game.items.of(itemName(it)) }
+        val given = added.toMutableList()
+        when {
+            transformed != null -> if (creative) give(transformed) else swapHeld(transformed)
+            interaction.useItem -> {
+                val first = given.removeFirstOrNull()
+                when {
+                    first == null -> useUpHeld()
+                    creative -> give(first)
+                    else -> swapHeld(first)
+                }
+            }
+        }
+        given.forEach(::give)
+        mob.afterInteraction()
+        return true
     }
 
     /** The kind of mob the spawn egg [use] is made with makes, if it's one of Kore's, in the hotbar slot it names. */
@@ -4581,7 +4648,7 @@ class Session(
             if (worn == null) showAround(feet.toBlockPos(), LevelSoundEvent(LevelSoundEvent.BREAK, position, -1))
             showAround(attacker.feet.toBlockPos(), LevelSoundEvent(LevelSoundEvent.THORNS, attacker.position, -1))
             val fresh = !attacker.vitals.inGrace
-            if (attacker.hurt(damage, DamageCause.THORNS, by = this) && fresh) attacker.knockBack(feet, extra = 0f)
+            if (attacker.hurt(damage, DamageCause.THORNS, by = this) && fresh) attacker.knockBack(feet)
             if (attacker.dead) return
         }
     }
@@ -4681,11 +4748,10 @@ class Session(
 
     /**
      * Knocks the player back from [from], where whoever hit them stood:
-     * away from there and up, the further for each [extra] level, as of
-     * Knockback, and less for the netherite they wear. The client moves its
-     * player by it.
+     * away from there and up, by [push], less for the netherite they wear.
+     * The client moves its player by it.
      */
-    private fun knockBack(from: Vec3, extra: Float) {
+    private fun knockBack(from: Vec3, push: HitPush = HitPush.PLAIN) {
         var dx = feet.x - from.x
         var dz = feet.z - from.z
         val across = sqrt(dx * dx + dz * dz)
@@ -4694,8 +4760,8 @@ class Session(
             dz /= across
         }
         val kept = 1f - knockbackResistance(inventory.armour.contents().map { it?.stack })
-        val force = (KNOCKBACK_FORCE + extra) * kept
-        send(SetActorMotion(entityId, Vec3(dx * force, KNOCKBACK_HEIGHT * kept, dz * force)))
+        val force = push.force * kept
+        send(SetActorMotion(entityId, Vec3(dx * force, push.lift * kept, dz * force)))
     }
 
     /** Sets the player burning for [ticks], as Fire Aspect does, which they and everyone who sees them see at once. */
@@ -5473,7 +5539,7 @@ private fun Collection<Session>.hitMob(hit: ProjectileHit, mob: Mob, thrower: Se
             val shot = projectile.arrow ?: return
             val damage = arrowDamage(shot.damage, sqrt(flew.x * flew.x + flew.y * flew.y + flew.z * flew.z), shot.critical)
             val fresh = !mob.inGrace
-            if (mob.hurt(damage, news, byPlayer)) {
+            if (mob.hurt(damage, news, byPlayer, thrower?.entityId, "projectile")) {
                 if (fresh) mob.knockBack(from, shot.punch * PUNCH_PER_LEVEL)
                 if (shot.burns) mob.setOnFire(FLAME_TICKS)
                 if (projectile.pierced.size < shot.piercing) projectile.pierced += mob.id else game.world.removeProjectile(projectile.id)
@@ -5485,7 +5551,7 @@ private fun Collection<Session>.hitMob(hit: ProjectileHit, mob: Mob, thrower: Se
         projectile.kind == ProjectileKind.TRIDENT -> {
             showAround(listOf(hit.at.toBlockPos() to LevelSoundEvent(LevelSoundEvent.TRIDENT_HIT, hit.at, -1)))
             val fresh = !mob.inGrace
-            if (mob.hurt(TRIDENT_DAMAGE, news, byPlayer)) {
+            if (mob.hurt(TRIDENT_DAMAGE, news, byPlayer, thrower?.entityId, "projectile")) {
                 if (fresh) mob.knockBack(from)
                 projectile.fallAway()
             } else {
@@ -5584,8 +5650,8 @@ internal fun flagsOf(mob: Mob) = setOfNotNull(
 
 /** [mob] appearing to a client: with its climate variant and voice, for a kind that has them, as their place among its properties. */
 internal fun addMob(mob: Mob) = AddMob(
-    mob.id, mob.kind.entity, mob.position, mob.velocity, mob.yaw, mob.health, mob.kind.maxHealth, flagsOf(mob), mob.scale, mob.width, mob.height,
-    mob.shownColour, if (mob.kind.climate) listOf(0 to mob.climate, 1 to mob.voice) else emptyList(),
+    mob.id, mob.kind.entity, mob.position, mob.velocity, mob.yaw, mob.health, mob.maxHealth, flagsOf(mob), mob.scale, mob.width, mob.height,
+    mob.shownColour, mob.shownProperties, mob.variant, mob.markVariant, mob.jumpDuration,
 )
 
 /** What those around see and hear of [news]: each sound as the mob's kind makes it, from its eyes, and its flinch, fall or hearts. */
@@ -5602,6 +5668,7 @@ internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
                         MobDoing.HURT -> ActorEvent.HURT
                         MobDoing.DIED -> ActorEvent.DEATH
                         MobDoing.HEARTS -> ActorEvent.LOVE_HEARTS
+                        MobDoing.EAT_GRASS -> ActorEvent.EAT_GRASS
                     }
                     at to ActorEvent(mob.id, event, 0)
                 },
@@ -5618,7 +5685,10 @@ internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
 internal fun Collection<Session>.tickMobs(game: GameData) {
     val world = game.world
     if (!world.features.mobs) return
-    showMobNews(world.tickMobs(game.items, game.random))
+    val news = world.tickMobs(game.items, game.random, filter { it.isInGame && !it.dead }.map { it.seenByMobs() })
+    showMobNews(news)
+    val eaten = news.mapNotNull { it.changed }
+    if (eaten.isNotEmpty()) showAround(world.packetsFor(Changes(emptyMap(), eaten.distinct())))
     if (world.rules.doMobSpawning) world.spawnAnimals(filter { it.isInGame && !it.dead }.map { it.feet }, game.random)
 }
 

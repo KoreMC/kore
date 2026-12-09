@@ -9,6 +9,8 @@ import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.intOrNull
 import org.cloudburstmc.nbt.NbtMap
+import org.koremc.entity.EntityDefinitions
+import org.koremc.entity.LootTables
 import org.cloudburstmc.nbt.NbtType
 import org.cloudburstmc.nbt.NbtUtils
 import java.nio.file.Path
@@ -27,7 +29,8 @@ private val json = Json { ignoreUnknownKeys = true }
  * of and the enchantments, from PrismarineJS's minecraft-data, and which
  * items each tag takes in from PocketMine's BedrockData, and the colour
  * each block state shows on maps and the light it stops from AllayMC's
- * BedrockData, kept apart from
+ * BedrockData, and every entity's definition from Mojang's own entity
+ * files, kept apart from
  * Kore's code in https://github.com/KoreMC/data, and read once, on start.
  */
 data class VanillaData(
@@ -45,6 +48,10 @@ data class VanillaData(
     val traits: BlockTraits = BlockTraits.NONE,
     /** The collision shapes blocks name in their geometry, which go to every client before `StartGame`. */
     val voxelShapes: List<VoxelShape> = emptyList(),
+    /** The game's own entity files, every entity's components, groups and events, which behaviour packs' add to. */
+    val entities: EntityDefinitions = EntityDefinitions.NONE,
+    /** The game's entity loot tables, by path. */
+    val loot: LootTables = LootTables.NONE,
 ) {
     companion object {
         /**
@@ -73,6 +80,8 @@ data class VanillaData(
                 enchantments = readEnchantments(directory.resolve("enchantments.json").readText(), items),
                 traits = readBlockTraits(directory.resolve("block_states.json").readText(), blocks, directory.resolve("probed_block_states.json").readText()),
                 voxelShapes = readVoxelShapes(directory.resolve("voxel_shapes.json").readText()),
+                entities = EntityDefinitions.read(directory.resolve("entities")),
+                loot = LootTables.read(directory.resolve("entity_loot.json")),
             )
         }
     }

@@ -158,4 +158,17 @@ class CombatTest {
         assertNear(0.2f, knockbackResistance(listOf(item("netherite_helmet"), item("diamond_chestplate"), item("netherite_boots"), null)))
         assertEquals(0f, knockbackResistance(listOf(null, null, null, null)))
     }
+
+    @Test
+    fun `a sprint adds only a little to a hit's knockback, its lift no higher than 0_4, while Knockback adds half a block a level`() {
+        assertEquals(HitPush(0.45f, 0.3608f), meleePush(0, sprinting = false))
+        val sprint = meleePush(0, sprinting = true)
+        assertNear(0.54f, sprint.force)
+        assertNear(0.4f, sprint.lift)
+        val knockback = meleePush(1, sprinting = false)
+        assertNear(0.95f, knockback.force)
+        assertNear(0.8608f, knockback.lift)
+        // Already past the cap, a sprint lifts it no higher, nor lower.
+        assertNear(0.8608f, meleePush(1, sprinting = true).lift)
+    }
 }

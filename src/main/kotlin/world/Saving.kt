@@ -286,15 +286,15 @@ internal fun FlatWorld.savedActors(uniqueId: (Long) -> Long = { it }): Map<Chunk
  */
 private fun savedMob(mob: Mob, id: Long): NbtMap {
     val entity = mob.kind.entity
-    val definitions = listOf("+$entity", "+${entity}_${if (mob.baby) "baby" else "adult"}")
+    val definitions = listOf("+$entity") + mob.savedGroups
     val properties = NbtMap.builder()
     if (mob.kind.climate) {
         properties.putString(CLIMATE_VARIANT, CLIMATE_VARIANTS[mob.climate])
         properties.putString(SOUND_VARIANT, mob.kind.voices[mob.voice])
     }
     val health = NbtMap.builder()
-        .putString("Name", HEALTH).putFloat("Base", mob.kind.maxHealth).putFloat("Current", mob.health)
-        .putFloat("Max", mob.kind.maxHealth).putFloat("Min", 0f)
+        .putString("Name", HEALTH).putFloat("Base", mob.maxHealth).putFloat("Current", mob.health)
+        .putFloat("Max", mob.maxHealth).putFloat("Min", 0f)
         .build()
     return actor(entity, id, mob.position, mob.velocity, mob.onGround)
         .putList("Rotation", NbtType.FLOAT, listOf(mob.yaw, 0f))
@@ -302,6 +302,8 @@ private fun savedMob(mob: Mob, id: Long): NbtMap {
         .putList("definitions", NbtType.STRING, definitions)
         .putCompound("properties", properties.build())
         .putBoolean("IsBaby", mob.baby)
+        .putInt("Variant", mob.variant)
+        .putInt("MarkVariant", mob.markVariant)
         .putInt(GROWING, mob.growingFor)
         .putByte("Color", mob.colour.toByte())
         .putBoolean("Sheared", mob.sheared)
@@ -330,10 +332,11 @@ private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, ve
     val baby = data.getBoolean("IsBaby", false) || "+${kind.entity}_baby" in definitions
     val yaw = data.getList("Rotation", NbtType.FLOAT, emptyList()).firstOrNull() ?: 0f
     val colour = data.getByte("Color", 0).toInt().coerceIn(0, COLOURS.size - 1)
-    val mob = addMob(Mob(newEntityId(), kind, position, yaw, climate, voice, baby, colour))
-    val health = data.getList("Attributes", NbtType.COMPOUND, emptyList()).find { it.getString("Name") == HEALTH }?.getFloat("Current", kind.maxHealth)
+    val mob = addMob(Mob(newEntityId(), kind, position, yaw, climate, voice, baby, colour, mobDefinition(kind)))
+    mob.restoreGroups(definitions.filter { it != "+${kind.entity}" })
+    val health = data.getList("Attributes", NbtType.COMPOUND, emptyList()).find { it.getString("Name") == HEALTH }?.getFloat("Current", mob.maxHealth)
     mob.restore(
-        health ?: kind.maxHealth, data.getInt(GROWING, GROW_UP_TICKS), data.getBoolean("Sheared", false), data.getInt("InLove", 0),
+        health ?: mob.maxHealth, data.getInt(GROWING, GROW_UP_TICKS), data.getBoolean("Sheared", false), data.getInt("InLove", 0),
         data.getInt("BreedCooldown", 0), data.getShort("Fire", 0).toInt(),
     )
     mob.fallDistance = data.getFloat("FallDistance", 0f)

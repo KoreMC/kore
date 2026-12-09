@@ -4,6 +4,35 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Kore reads the game's own entity files, as behaviour packs write theirs, for the mobs to come: each entity's components, the
+  component groups its events add and remove, its events, with their filters, randomize, sequence and first-valid nodes, triggers
+  and properties, its upgrades, and the Molang they're written in, as Basalt runs them. What an entity's components make it is read
+  from them too: its health, size, physics, families, loot, experience, interactions, breeding, growing up, riding, leads, despawning,
+  transformations and goals, and the sensors and timers that fire its events, a baby growing up, a chicken's eggs, the damage
+  sensor lightning turns a pig with, with the filter tests the farm animals ask answered. Nothing runs them yet
+- Mobs to come can move as the game's own do, ported from Basalt: they fall, walk, slide on ice, sink slowly in water and
+  climb out onto its bank, step up slabs and jump onto blocks, at the speeds, step heights, friction and drag their files give
+  them. They turn to where they walk, turn their heads to what they look at with their bodies coming round after, and find their way
+  with the game's own pathfinder: round walls, over a step, out of water they'd rather avoid and off blocks that hurt, giving up a
+  path they're stuck on. Walkers and climbers have theirs now; swimmers, fliers and hoverers come with their mobs
+- Mobs to come think as the game's own do: their behaviour components are goals, which the game's goal selector starts, stops
+  and runs by priority and the controls each needs, ported from Basalt. The farm animals' goals are there: they keep afloat in
+  water, panic and run from whoever hurt them, come together and breed when in love, follow a player holding their food, strolling
+  about, preferring grass, while babies keep near a grown one, look at players near them and about, and sheep eat grass, leaving
+  dirt. Riding goals come with riding
+- A sprinting hit no longer sends players and mobs flying: it knocks them back only a little further than a plain hit, as the
+  game's does, rather than as far as a level of Knockback. A mob is knocked back at the hit's push, whatever speed it had
+- Mooshrooms and rabbits, from spawn eggs, running their entity files. Mooshrooms give stew to a bowl, take on a flower's mark when
+  fed one, and are sheared into cows, dropping mushrooms. Rabbits hop, in their biome's coats, run from players near them, come to
+  a player holding carrots, and eat from ripe carrots, which grow back a stage, unless mobGriefing is off. Both save their groups
+  and coats
+- Mobs drop their loot by the game's own loot tables: what a table gives, how many, cooked if they burned, and a sheep's wool in
+  its colour. Players use things on mobs as their entity files say: milking, shearing, feeding and what each gives back
+- Cows, pigs, sheep and chickens come alive: each runs its entity file, as the game does, so they move with the game's own
+  physics and pathfinding and think with its goals. They stroll about, preferring grass, panic and run from whoever hit them,
+  follow a player holding their food, look at players near them, keep afloat in water, walk to a mate when in love before they
+  breed, and calves keep near a grown cow. Sheep eat grass, leaving dirt unless mobGriefing is off, which grows their wool back.
+  Players see them turn their heads. Their saves are as before
 - Cows, pigs, sheep and chickens, without minds of their own yet: they stand where they are, but fall, are knocked back, hurt by
   hits, arrows, tridents, long falls, lava and burning, and die, dropping their loot, cooked if they burned, and experience if a player
   killed them. They come in their biome's climate, as the game's own do: warm and cold cows, pigs and chickens, and sheep mostly brown
