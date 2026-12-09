@@ -4206,7 +4206,9 @@ class Session(
     internal fun hitByMob(mob: Mob, random: kotlin.random.Random) {
         val attack = mob.traits.attack ?: return
         val (low, high) = attack.damage
-        val base = if (high > low) low + random.nextFloat() * (high - low) else low
+        // A weapon in its hand hits harder by as much as it would for a player.
+        val weapon = mob.mainhand?.let { attackDamage(it) - attackDamage(null) } ?: 0f
+        val base = (if (high > low) low + random.nextFloat() * (high - low) else low) + weapon
         val damage = when (world.difficulty) {
             Difficulty.PEACEFUL -> 0f
             Difficulty.EASY -> minOf(base / 2f + 1f, base)
@@ -6112,6 +6114,9 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
     val news = world.tickMobs(game.items, game.random, filter { it.isInGame && !it.dead }.map { it.seenByMobs() })
     showMobNews(news)
     for (blown in news) blown.blast?.let { explode(it, blown.mob, game) }
+    // An item a mob took goes to it, for everyone who sees it.
+    val taken = news.mapNotNull { told -> told.took?.let { told.mob.position.toBlockPos() to TakeItemActor(it, told.mob.id) } }
+    if (taken.isNotEmpty()) showAround(taken)
     for (hit in news) {
         val target = hit.hit ?: continue
         if (!hit.mob.dead) find { it.entityId == target }?.hitByMob(hit.mob, game.random)

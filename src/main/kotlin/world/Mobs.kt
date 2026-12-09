@@ -70,6 +70,13 @@ private const val GROUND_CONTROLLED_FLAG = 44
 private const val SITTING_FLAG = 24
 private const val DASH_COOLDOWN_FLAG = 108
 private const val AIMING_FLAG = 88
+
+/** The hurts armour softens on a mob. */
+private val ARMOURED_CAUSES = setOf("entity_attack", "projectile", "entity_explosion", "block_explosion", "lightning", "fire", "lava", "thorns")
+
+/** How often a mob drops a piece of gear it came with, and how near an item must be for one that picks things up to take it. */
+private const val GEAR_DROP_CHANCE = 0.085f
+private const val PICKUP_REACH = 1.0f
 private const val IGNITED_FLAG = 10
 
 /** A creeper's hiss as its fuse is lit. */
@@ -380,7 +387,7 @@ enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS, TAME_FAILED, TAMED, SWING }
  * the game gives it for the mob's kind, something to see, a block it
  * [changed], as a sheep eats grass.
  */
-class MobNews(val mob: Mob, val sound: String? = null, val doing: MobDoing? = null, val changed: BlockPos? = null, val hit: Long? = null, val blast: Blast? = null)
+class MobNews(val mob: Mob, val sound: String? = null, val doing: MobDoing? = null, val changed: BlockPos? = null, val hit: Long? = null, val blast: Blast? = null, val took: Long? = null)
 
 /** An explosion a mob set off, as a creeper's: where, how strong, whether it sets fires, and whether it breaks blocks. */
 class Blast(val at: Vec3, val power: Float, val fire: Boolean, val breaks: Boolean)
@@ -834,6 +841,35 @@ class Mob(
 
     override val heldItem get() = mainhand?.item?.name ?: AIR_ITEM
     override val armour get() = worn.map { it?.item?.name ?: AIR_ITEM }
+
+    /** Which of its gear it picked up, hand first then head to feet, which it always drops. */
+    internal val pickedUp = BooleanArray(5)
+
+    /**
+     * Takes up [stack] if it's better than what it has where it would go:
+     * armour with more points, or a weapon that hits harder. Returns what it
+     * let go of, or [stack] itself if it didn't want it, and null if it took
+     * it into an empty place.
+     */
+    internal fun offer(stack: ItemStack): ItemStack? {
+        val slot = armourSlotOf(stack.item.name)
+        if (slot != null) {
+            val old = worn[slot]
+            if (old != null && armourOf(old.item.name).first >= armourOf(stack.item.name).first) return stack
+            worn[slot] = stack
+            pickedUp[slot + 1] = true
+            gearChanged = true
+            return old
+        }
+        // An archer keeps its bow.
+        if (mainhand?.item?.name.let { it == "minecraft:bow" || it == "minecraft:crossbow" }) return stack
+        if (attackDamage(stack) <= attackDamage(mainhand)) return stack
+        val old = mainhand
+        mainhand = stack
+        pickedUp[0] = true
+        gearChanged = true
+        return old
+    }
 
     /** Puts on what its equipment table gave it: a weapon in its hand, armour where it's worn. */
     internal fun equip(stacks: List<ItemStack>) {
@@ -1320,14 +1356,16 @@ class Mob(
      */
     internal fun hurt(damage: Float, news: MutableList<MobNews>, byPlayer: Boolean = false, attacker: Long? = null, cause: String = "entity_attack"): Boolean {
         if (dead || damage <= 0) return false
+        // What it wears softens a blow, an arrow or a blast, as a player's does.
+        val softened = if (cause in ARMOURED_CAUSES && worn.any { it != null }) damageAfter(damage, DamageCause.MOB, worn.toList(), 0) else damage
         val fresh = sinceHurt >= MOB_GRACE
-        val taken = if (fresh) damage else damage - lastDamage
+        val taken = if (fresh) softened else softened - lastDamage
         if (taken <= 0) return false
         if (fresh) {
             sinceHurt = 0
-            lastDamage = damage
+            lastDamage = softened
         } else {
-            lastDamage = damage
+            lastDamage = softened
         }
         if (byPlayer) hitByPlayerAt = age
         brain.hurtAt = now
@@ -1619,6 +1657,7 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, playe
             continue
         }
         for (act in acts) carryOut(mob, act, news, random)
+        if (rules.mobGriefing && mob.traits.behaviors.any { it.name == "pickup_items" } && !mob.baby) pickUp(mob, news)
         if (mob.transformation != null && !mob.dead) transform(mob)
     }
     return news
@@ -1686,6 +1725,12 @@ private fun FlatWorld.dropLoot(mob: Mob, items: ItemStacks, random: Random) {
         spawnItem(stack, mob.position, Vec3(random.nextDouble(-0.1, 0.1).toFloat(), 0.2f, random.nextDouble(-0.1, 0.1).toFloat()), pickupDelay = 10)
     }
     // A chested mount's chest comes off a block up.
+    // Its gear: what it picked up always, what it came with now and then.
+    (listOf(mob.mainhand) + mob.worn.toList()).forEachIndexed { i, stack ->
+        if (stack != null && (mob.pickedUp[i] || random.nextFloat() < GEAR_DROP_CHANCE)) {
+            spawnItem(stack, mob.position, Vec3(random.nextDouble(-0.1, 0.1).toFloat(), 0.2f, random.nextDouble(-0.1, 0.1).toFloat()), pickupDelay = 10)
+        }
+    }
     if (mob.chested) items.of(CHEST)?.let { spawnItem(it, Vec3(mob.position.x, mob.position.y + 1f, mob.position.z), Vec3(random.nextDouble(-0.1, 0.1).toFloat(), 0.2f, random.nextDouble(-0.1, 0.1).toFloat()), pickupDelay = 10) }
     if (mob.baby) return
     val table = mob.traits.loot?.takeIf { loot[it] != null }
@@ -1795,6 +1840,25 @@ private fun despawned(mob: Mob, players: List<Seen>, random: Random): Boolean {
     mob.lonely++
     if (rule.fromInactivity && mob.lonely < rule.inactivity) return false
     return rule.fromChance && random.nextInt(maxOf(1, rule.chance)) == 0
+}
+
+/** [mob] taking up a better weapon or piece of armour lying within reach, letting go of what it had. */
+private fun FlatWorld.pickUp(mob: Mob, news: MutableList<MobNews>) {
+    val box = mob.box
+    for (item in items.toList()) {
+        if (item.pickupDelay > 0) continue
+        val p = item.position
+        if (p.x < box.min[0] - PICKUP_REACH || p.x > box.max[0] + PICKUP_REACH || p.y < box.min[1] - PICKUP_REACH || p.y > box.max[1] + PICKUP_REACH ||
+            p.z < box.min[2] - PICKUP_REACH || p.z > box.max[2] + PICKUP_REACH) continue
+        val stack = item.stack
+        if (stack.count != 1) continue
+        val left = mob.offer(stack)
+        if (left === stack) continue
+        news += MobNews(mob, took = item.id)
+        removeItem(item.id)
+        left?.let { spawnItem(it, mob.position, Vec3(0f, 0.2f, 0f), pickupDelay = 40) }
+        return
+    }
 }
 
 /** How many monsters may be near a player, within [CAP_RANGE] blocks, before no more appear, and how often a pack tries to, in ticks. */

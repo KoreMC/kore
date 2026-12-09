@@ -50,6 +50,10 @@ Each release, newest first, with the client version it's for. What's done since 
   spiders and creepers, in packs, 24 to 44 blocks from a player, on solid ground no block lights and the sky, less night, leaves
   dim, until fifteen are near. A desert's zombies are mostly husks, and a snowy place's skeletons strays. They go when nobody's
   near, at once past 128 blocks, and are saved as able to. Mobs that players spawn, breed or tame stay
+- Mobs' gear counts: a weapon in a zombie's hand hits as much harder as it would for a player, and armour softens hits,
+  arrows and blasts on a mob as on a player. A mob now and then drops what it came with when it dies, and always what it picked
+  up. Zombies, husks, skeletons and strays pick up a better weapon or piece of armour lying beside them, letting go of what they had,
+  unless mobGriefing is off; an archer keeps its bow
 - Picking a mob gives its spawn egg, as picking a block gives the block: from the inventory, or in creative, a new one
 - Mobs' entity files now sense what's around them: how bright it is, their target coming near or getting away, and anger running out
 - Rabbits no longer hop back and forth while fleeing: a hop carried them past the point they aimed for, and they turned back for it

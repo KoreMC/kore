@@ -739,6 +739,23 @@ class MobsTest {
     }
 
     @Test
+    fun `a zombie picks up a better helmet, takes less from a hit wearing it, and drops it when it dies`() {
+        val zombie = world.spawnMob(MobKind.ZOMBIE, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        repeat(2) { world.tickMobs(items, Random(it)) }
+        zombie.restoreGear(null, listOf(null, null, null, null))
+        world.spawnItem(items.of("minecraft:diamond_helmet")!!, Vec3(0.5f, ground, 0.5f), Vec3(0f, 0f, 0f), pickupDelay = 0)
+        repeat(3) { world.tickMobs(items, Random(10 + it)) }
+        assertEquals("minecraft:diamond_helmet", zombie.worn[0]?.item?.name)
+        assertTrue(world.items.none { it.stack.item.name == "minecraft:diamond_helmet" }, "it took it")
+        val before = zombie.health
+        zombie.hurt(10f, mutableListOf())
+        assertTrue(before - zombie.health < 10f, "softened: ${before - zombie.health}")
+        zombie.hurt(1000f, mutableListOf(), cause = "void")
+        repeat(30) { world.tickMobs(items, Random(50 + it)) }
+        assertTrue(world.items.any { it.stack.item.name == "minecraft:diamond_helmet" }, "dropped what it picked up")
+    }
+
+    @Test
     fun `monsters appear in the dark at night, not by day, and only they go when nobody is near`() {
         val player = Vec3(0.5f, ground, 0.5f)
         world.time = 6000
