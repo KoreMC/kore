@@ -9,13 +9,13 @@ Each release, newest first, with the client version it's for. What's done since 
   and properties, its upgrades, and the Molang they're written in, as Basalt runs them. What an entity's components make it is read
   from them too: its health, size, physics, families, loot, experience, interactions, breeding, growing up, riding, leads, despawning,
   transformations and goals, and the sensors and timers that fire its events, a baby growing up, a chicken's eggs, the damage
-  sensor lightning turns a pig with, with the filter tests the farm animals ask answered. Nothing runs them yet
-- Mobs to come can move as the game's own do, ported from Basalt: they fall, walk, slide on ice, sink slowly in water and
+  sensor lightning turns a pig with, with the filter tests the farm animals ask answered
+- Mobs move as the game's own do, ported from Basalt: they fall, walk, slide on ice, sink slowly in water and
   climb out onto its bank, step up slabs and jump onto blocks, at the speeds, step heights, friction and drag their files give
   them. They turn to where they walk, turn their heads to what they look at with their bodies coming round after, and find their way
   with the game's own pathfinder: round walls, over a step, out of water they'd rather avoid and off blocks that hurt, giving up a
   path they're stuck on. Walkers and climbers have theirs now; swimmers, fliers and hoverers come with their mobs
-- Mobs to come think as the game's own do: their behaviour components are goals, which the game's goal selector starts, stops
+- Mobs think as the game's own do: their behaviour components are goals, which the game's goal selector starts, stops
   and runs by priority and the controls each needs, ported from Basalt. The farm animals' goals are there: they keep afloat in
   water, panic and run from whoever hurt them, come together and breed when in love, follow a player holding their food, strolling
   about, preferring grass, while babies keep near a grown one, look at players near them and about, and sheep eat grass, leaving
@@ -36,8 +36,8 @@ Each release, newest first, with the client version it's for. What's done since 
 - Zombies and husks. They go for the nearest player in survival or adventure within 25 blocks whom they can see, and anyone
   who hurts them, chase them and hit them: harder on hard, softer on easy, not at all on peaceful. A husk's hit makes them
   hungry. Players in creative are left be. Grown zombies catch fire in bright daylight under the open sky
-- Skeletons and strays. They appear holding a bow, as their gear table gives them, and now and then armour. They keep their
-  distance, raise their bow and shoot arrows at the player they target, truer the harder the world. A stray's arrows slow.
+- Skeletons and strays. They appear holding a bow, as their gear table gives them, and now and then armour. They close in to
+  about 11 blocks, raise their bow and shoot arrows at the player they target, truer the harder the world. A stray's arrows slow.
   Burning in daylight, they run for shade; a helmet keeps the sun off any undead. Mobs show and keep what they hold and wear
 - Mobs swing their arms as they hit, and a mob that dies goes up in a puff of smoke
 - Rabbits no longer hop back and forth while fleeing: a hop carried them past the point they aimed for, and they turned back for it

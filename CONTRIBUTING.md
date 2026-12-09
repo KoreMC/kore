@@ -132,6 +132,9 @@ Mojang publishes what changes with each release, and these Gradle tasks read it:
 - `gradlew voxelShapes --args="v1.26.70.26-preview"` builds `data/voxel_shapes.json`, the collision shapes blocks name in their geometry,
   from the shapes in bedrock-samples at a tag, or in a copy downloaded with `--samples=`, a folder or a release's zip, and says which differ.
   Add `--write` to replace the file. Kore sends them before `StartGame`; without them the client gives every block no shape.
+- `gradlew packetGen --args="26.70/protocol_docs/metadata"` writes
+  [`GeneratedPackets.kt`](src/main/kotlin/protocol/generated/GeneratedPackets.kt) from a copy of Mojang's protocol docs: a class for
+  every packet the docs lay out fully, and every packet's ID. Run it again for each release rather than editing the file.
 - `gradlew serverInfo --args="127.0.0.1"` asks a server on the local network what it is, as games looking for LAN worlds do: its name,
   protocol and version. Run a new release of Mojang's dedicated server with `enable-lan-visibility=true` to learn the protocol it speaks
   before the docs are out. A running game holds the port the server needs for this, so close the game first.

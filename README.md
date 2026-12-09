@@ -19,7 +19,7 @@
 ---
 
 > [!WARNING]
-> Kore is in early development. Players can join a flat world, build, mine, craft, wire up redstone and pistons, and play together, and the world is saved, but there are no mobs yet.
+> Kore is in early development. Players can join a flat world, build, mine, craft, wire up redstone and pistons, and play together, and the world is saved. Mobs are on their way: farm animals, mounts, zombies and skeletons run from the game's own entity files, from spawn eggs and `/summon`, but nothing spawns on its own yet.
 > Follow the [milestones](#-milestones) to see where things stand.
 
 ## 🧭 Philosophy
@@ -86,7 +86,8 @@ Packages leave out the common root, so `org.koremc.network` lives in `src/main/k
 | [`protocol`](src/main/kotlin/protocol) | Packets and how they're written on the wire |
 | [`auth`](src/main/kotlin/auth) | Login tokens and Minecraft's signing keys |
 | [`registry`](src/main/kotlin/registry) | The game's items, block states, biomes, recipes and enchantments |
-| [`world`](src/main/kotlin/world) | Blocks, items, redstone, pistons and everything else that happens in the world |
+| [`world`](src/main/kotlin/world) | Blocks, items, redstone, pistons, mobs and everything else that happens in the world |
+| [`entity`](src/main/kotlin/entity) | The game's entity files, and how mobs move, find their way and think, by the goals those files give them |
 | [`storage`](src/main/kotlin/storage) | Saving and loading worlds and players as the game does |
 | [`inventory`](src/main/kotlin/inventory) | Players' inventories, item stack requests, crafting and workstations |
 | [`command`](src/main/kotlin/command) | Commands, selectors, operators and the console |
@@ -127,7 +128,7 @@ Packages leave out the common root, so `org.koremc.network` lives in `src/main/k
 - [x] Health, damage and respawning
 - [x] Hunger and eating
 - [x] Players fighting each other
-- [ ] Mobs
+- [ ] Mobs: farm animals, horses and other mounts, zombies and skeletons so far
 - [ ] The rest of the game's commands
 
 ## 🤝 Contributing
