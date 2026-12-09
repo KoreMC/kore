@@ -19,6 +19,8 @@ import org.koremc.entity.EntityDefinitions
 import org.koremc.entity.EntityView
 import org.koremc.entity.GoalAct
 import org.koremc.entity.GoalContext
+import org.koremc.entity.boxDistance
+import org.koremc.entity.canSee
 import org.koremc.entity.GoalMob
 import org.koremc.entity.GoalWorld
 import org.koremc.entity.Kin
@@ -66,6 +68,10 @@ private const val GROUND_CONTROLLED_FLAG = 44
 private const val SITTING_FLAG = 24
 private const val DASH_COOLDOWN_FLAG = 108
 private const val AIMING_FLAG = 88
+private const val IGNITED_FLAG = 10
+
+/** A creeper's hiss as its fuse is lit. */
+private const val FUSE = "fuse"
 
 /** Nothing, as a hand or an armour slot holds it. */
 private const val AIR_ITEM = "minecraft:air"
@@ -340,6 +346,9 @@ enum class MobKind(
     MULE("minecraft:mule", "Mule", 30f, 1.4f, 1.6f, climate = false, voices = emptyList(), food = emptySet(), loot = listOf(Loot("minecraft:leather", 0, 2))),
     LLAMA("minecraft:llama", "Llama", 30f, 0.9f, 1.87f, climate = false, voices = emptyList(), food = emptySet(), loot = listOf(Loot("minecraft:leather", 0, 2))),
     CAMEL("minecraft:camel", "Camel", 32f, 1.7f, 2.375f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    SPIDER("minecraft:spider", "Spider", 16f, 1.4f, 0.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    CAVE_SPIDER("minecraft:cave_spider", "Cave Spider", 12f, 0.7f, 0.5f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    CREEPER("minecraft:creeper", "Creeper", 20f, 0.6f, 1.7f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     SKELETON("minecraft:skeleton", "Skeleton", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     STRAY("minecraft:stray", "Stray", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ZOMBIE("minecraft:zombie", "Zombie", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
@@ -369,7 +378,10 @@ enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS, TAME_FAILED, TAMED, SWING }
  * the game gives it for the mob's kind, something to see, a block it
  * [changed], as a sheep eats grass.
  */
-class MobNews(val mob: Mob, val sound: String? = null, val doing: MobDoing? = null, val changed: BlockPos? = null, val hit: Long? = null)
+class MobNews(val mob: Mob, val sound: String? = null, val doing: MobDoing? = null, val changed: BlockPos? = null, val hit: Long? = null, val blast: Blast? = null)
+
+/** An explosion a mob set off, as a creeper's: where, how strong, whether it sets fires, and whether it breaks blocks. */
+class Blast(val at: Vec3, val power: Float, val fire: Boolean, val breaks: Boolean)
 
 /**
  * What a mob's mind needs of the world this tick, shared by every mob:
@@ -697,7 +709,92 @@ class Mob(
     }
 
     /** The marker flags it shows: its file's, and its sitting and its dash cooling down. */
-    val shownMarkers get() = traits.flags + listOfNotNull(SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming })
+    val shownMarkers get() = traits.flags + listOfNotNull(SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming }, IGNITED_FLAG.takeIf { fuse > 0 })
+
+    /** How bright it is where it stands, 0 to 1, as its file's `is_brightness` tests. */
+    private var light = 1f
+    override val brightness get() = light
+
+    /** How long its fuse has burned, 0 for not lit, and how long it burns to its blast. */
+    private var fuse = 0
+    private var fuseEnd = 0
+    override val fuseLit get() = fuse > 0
+
+    /** Ticks left of `minecraft:angry`, null while it isn't. */
+    private var angryLeft: Int? = null
+
+    /** Who it was after last tick, and what its target sensor last found: seen, inside and outside. */
+    private var hadTarget: Long? = null
+    private var sensed = Triple(false, false, false)
+
+    /** The blast it set off, which ends it. */
+    internal var blast: Blast? = null
+        private set
+
+    /**
+     * Its file's sensors, a tick: `environment_sensor`'s triggers, the
+     * target it took or lost, `target_nearby_sensor`, `angry` running out,
+     * and `explode`'s fuse, lit as it's added and burning to the blast.
+     */
+    private fun sense(world: FlatWorld, cx: GoalContext, news: MutableList<MobNews>) {
+        light = world.internalLightAt(BlockPos(kotlin.math.floor(position.x).toInt(), kotlin.math.floor(position.y + 0.5f).toInt(), kotlin.math.floor(position.z).toInt())) / FULL_SKY_LIGHT.toFloat()
+        if (traits.environmentSensor.isNotEmpty()) {
+            run.senseEnvironment(probe())
+            takeUpTraits()
+        }
+        val target = brain.target
+        if (target != hadTarget) {
+            val trigger = if (target != null && hadTarget == null) traits.onTargetAcquired else if (target == null) traits.onTargetEscape else null
+            hadTarget = target
+            trigger?.let(::runTrigger)
+        }
+        val seen = target?.let { cx.world.find(it) }
+        val sensor = traits.targetSensor
+        if (sensor != null && seen != null) {
+            val d = boxDistance(mover.position, width, height, seen)
+            val sees = sensor.mustSee && canSee(cx, seen)
+            val inside = d < sensor.inside
+            val outside = d > sensor.outside
+            val (wasSeen, wasInside, wasOutside) = sensed
+            val fireInside = if (sensor.mustSee) inside && sees && (!wasInside || !wasSeen) else inside && !wasInside
+            val fireLost = sensor.mustSee && !outside && !sees && wasSeen
+            sensed = Triple(sees, inside, outside)
+            if (fireInside) sensor.onInside?.let(::runTrigger)
+            if (outside && !wasOutside) sensor.onOutside?.let(::runTrigger)
+            if (fireLost) sensor.onVisionLost?.let(::runTrigger)
+        } else if (seen == null) {
+            sensed = Triple(false, false, false)
+        }
+        val angry = traits.angry
+        when {
+            angry == null -> angryLeft = null
+            angryLeft == null -> angryLeft = (angry.duration + if (angry.delta > 0) cx.random.nextInt(-angry.delta, angry.delta + 1) else 0) * 20
+            angry.duration >= 0 -> {
+                val left = angryLeft!! - 1
+                angryLeft = left
+                if (left <= 0) {
+                    angryLeft = null
+                    brain.target = null
+                    angry.calm?.let(::runTrigger)
+                }
+            }
+        }
+        val explode = traits.explode
+        when {
+            explode != null && fuse > 0 -> if (++fuse >= fuseEnd) blast = Blast(Vec3(position.x, position.y + height / 2, position.z), explode.power, explode.causesFire, explode.breaksBlocks)
+            explode != null && explode.lit -> {
+                val (low, high) = explode.fuse
+                fuseEnd = if (high > low) cx.random.nextInt(low, high + 1) else low
+                fuse = 1
+                reshaped = true
+                news += MobNews(this, sound = FUSE)
+            }
+            explode == null && fuse > 0 -> {
+                fuse = 0
+                reshaped = true
+            }
+        }
+    }
 
     /** Whether it's aiming at its target to shoot, a skeleton's bow raised. */
     private var aiming = false
@@ -914,8 +1011,8 @@ class Mob(
 
     /** How big it's drawn, and how wide and tall its box is, as its file has them: a baby's smaller. */
     val scale get() = traits.scale
-    val width get() = mover.width
-    val height get() = mover.height
+    override val width get() = mover.width
+    override val height get() = mover.height
 
     /** Its variant and mark variant, as its file's groups give them: a brown mooshroom's, a rabbit's coat. */
     val variant get() = ownVariant ?: traits.variant ?: 0
@@ -1117,6 +1214,10 @@ class Mob(
             driven = false
             moved = true
         } else live(world, minds, news)
+        blast?.let {
+            news += MobNews(this, blast = it)
+            return null
+        }
         if (dead) return acts
         burnInDaylight(world, minds.random)
         burn(world, news)
@@ -1147,6 +1248,7 @@ class Mob(
         val hops = mover.controls.hopper.hops
         val cx = minds.context()
         val landed = aiTick(cx)
+        sense(world, cx, news)
         if (mover.controls.hopper.hops != hops) reshaped = true
         if (landed != null && !fallsSafely && landed > SAFE_FALL && world.rules.fallDamage) hurt(ceil(landed - SAFE_FALL), news, cause = "fall")
         settle()

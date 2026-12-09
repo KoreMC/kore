@@ -133,6 +133,11 @@ interface GoalMob {
 
     /** Whether it sits, as a camel does, and its sitting down or getting up. */
     val sitting: Boolean get() = false
+    /** Its box's width and height. */
+    val width: Float get() = 0.6f
+    val height: Float get() = 1.8f
+    /** Whether its fuse burns, as a creeper's does. */
+    val fuseLit: Boolean get() = false
     fun sit(on: Boolean) {}
 
     /** Whether it aims at its target to shoot, which shows: a skeleton's bow raised. */

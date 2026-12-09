@@ -27,6 +27,8 @@ interface EntityView {
 
     /** What it holds in its main hand, `minecraft:air` for nothing. */
     val heldItem: String get() = AIR
+    /** How bright it is where it is, 0 to 1. */
+    val brightness: Float get() = 1f
 
     /** What it wears, head, chest, legs, feet and body, `minecraft:air` where nothing. */
     val armour: List<String> get() = emptyList()
@@ -209,6 +211,7 @@ class Probe(
             "has_equipment" -> hasEquipment(test, subject, player)
             "has_equipment_tag" -> hasEquipment(test, subject, player, tagged = true)
             "is_sitting" -> subject?.let { flag(it.sitting) }
+            "is_brightness" -> subject?.let { op.compare(it.brightness, test.numberValue(0f)) }
             "has_ranged_weapon" -> subject?.let { flag(it.heldItem == "minecraft:bow" || it.heldItem == "minecraft:crossbow") }
             "bool_property" -> property(test, subject, PropertyKind.BOOL)
             "enum_property" -> property(test, subject, PropertyKind.ENUM)

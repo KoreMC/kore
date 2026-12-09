@@ -368,3 +368,78 @@ class FleeSunGoal(v: JsonElement?) : Goal(MOVE) {
         const val DAY_DARKNESS = 3
     }
 }
+
+/** How far apart two boxes are, by their nearest sides: nothing if they touch. */
+internal fun boxDistance(feet: FloatArray, width: Float, height: Float, other: Seen): Float {
+    val a = floatArrayOf(feet[0] - width / 2, feet[1], feet[2] - width / 2, feet[0] + width / 2, feet[1] + height, feet[2] + width / 2)
+    val b = floatArrayOf(other.feet[0] - other.width / 2, other.feet[1], other.feet[2] - other.width / 2, other.feet[0] + other.width / 2, other.feet[1] + other.height, other.feet[2] + other.width / 2)
+    var d = 0f
+    for (axis in 0..2) {
+        if (a[axis] > b[axis + 3]) d += (a[axis] - b[axis + 3]).let { it * it }
+        else if (b[axis] > a[axis + 3]) d += (b[axis] - a[axis + 3]).let { it * it }
+    }
+    return kotlin.math.sqrt(d)
+}
+
+/**
+ * `behavior.leap_at_target`, after Basalt's: a mob two to four blocks from
+ * its target now and then leaps at it, up by `yd`, and on the way.
+ */
+class LeapAtTargetGoal(v: JsonElement?) : Goal(MOVE or JUMP) {
+    private val yd = v.at("yd").float(0.2f)
+    private val onGround = v.at("must_be_on_ground").boolean(true)
+    private var target: Long? = null
+
+    override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
+        val them = mob.targetSeen(cx) ?: return false
+        val d2 = dist2(mob.mover.position, them.feet)
+        if (d2 !in MIN2..MAX2 || onGround && !mob.mover.onGround) return false
+        if (cx.random.nextInt(CHANCE) != 0) return false
+        target = them.id
+        return true
+    }
+
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = !mob.mover.onGround
+
+    override fun start(mob: GoalMob, cx: GoalContext) {
+        val them = mob.targetSeen(cx)?.takeIf { it.id == target } ?: return
+        val m = mob.mover
+        val dx = them.feet[0] - m.position[0]
+        val dz = them.feet[2] - m.position[2]
+        val d = kotlin.math.sqrt(dx * dx + dz * dz)
+        if (d > 0f) {
+            m.velocity[0] += dx / d * 0.4f + m.velocity[0] * 0.2f
+            m.velocity[2] += dz / d * 0.4f + m.velocity[2] * 0.2f
+        }
+        m.velocity[1] = yd
+    }
+
+    private companion object {
+        const val MIN2 = 4f
+        const val MAX2 = 16f
+        const val CHANCE = 5
+    }
+}
+
+/**
+ * `behavior.swell`, after Basalt's: a creeper whose target is within
+ * `start_distance` and in sight holds still while its fuse burns, until
+ * they're past `stop_distance`.
+ */
+class SwellGoal(v: JsonElement?) : Goal(MOVE) {
+    private val start = v.at("start_distance").float(10f)
+    private val stop = v.at("stop_distance").float(2f)
+
+    private fun near(mob: GoalMob, cx: GoalContext, within: Float): Boolean {
+        val them = mob.targetSeen(cx) ?: return false
+        return boxDistance(mob.mover.position, mob.width, mob.height, them) < within && mob.canSee(cx, them)
+    }
+
+    override fun canUse(mob: GoalMob, cx: GoalContext) = near(mob, cx, start) || mob.fuseLit && near(mob, cx, stop)
+
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = canUse(mob, cx)
+
+    override fun start(mob: GoalMob, cx: GoalContext) = mob.mover.stopNav()
+
+    override fun tick(mob: GoalMob, cx: GoalContext) = mob.mover.stopNav()
+}

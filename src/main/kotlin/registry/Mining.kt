@@ -17,7 +17,7 @@ enum class ToolKind { PICKAXE, AXE, SHOVEL, HOE, SWORD, SHEARS }
  * wooden and golden, stone and copper, iron, diamond, then netherite. A
  * negative hardness means only creative players break the block.
  */
-data class Mining(val hardness: Double, val tool: ToolKind? = null, val harvestTier: Int? = null) {
+data class Mining(val hardness: Double, val tool: ToolKind? = null, val harvestTier: Int? = null, val resistance: Double = 0.0) {
     val unbreakable get() = hardness < 0
 }
 
@@ -26,6 +26,8 @@ data class Mining(val hardness: Double, val tool: ToolKind? = null, val harvestT
 private class MinecraftDataBlock(
     val name: String,
     val hardness: Double? = null,
+    /** How much it holds back an explosion. */
+    val resistance: Double? = null,
     /** The tool tags the block carries, like `mineable/pickaxe`, joined by semicolons. */
     val material: String? = null,
     /** The tools that harvest the block, by item ID, if only some do. */
@@ -50,7 +52,7 @@ fun readMining(blocks: String): Map<String, Mining> = json.decodeFromString<List
     val hardness = block.hardness ?: error("minecraft-data gives ${block.name} no hardness")
     val tools = block.harvestTools?.size?.takeUnless { hardness < 0 && it == 0 }
     val tier = tools?.let { TIER_BY_HARVEST_TOOLS[it] ?: error("minecraft-data lists $it tools that harvest ${block.name}, which isn't a tier Kore knows") }
-    "minecraft:${block.name}" to Mining(hardness, block.material?.let(::toolFor), tier)
+    "minecraft:${block.name}" to Mining(hardness, block.material?.let(::toolFor), tier, block.resistance ?: 0.0)
 }
 
 /** The tool a block's tags in minecraft-data say digs it quicker. */

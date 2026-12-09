@@ -50,6 +50,8 @@ enum class DamageCause(
     THORNS(18, "death.attack.thorns", armour = true),
     // A mob's hit, which the message names it for.
     MOB(2, "death.attack.mob", armour = true),
+    // An explosion something set off, which the message names it for.
+    EXPLOSION(11, "death.attack.explosion.player", armour = true),
     // Something another player threw or shot, which the message names them for.
     PROJECTILE(3, "death.attack.thrown", armour = true),
     ARROW(3, "death.attack.arrow", armour = true),

@@ -48,6 +48,7 @@ import org.koremc.protocol.BlockAction
 import org.koremc.protocol.BlockActorData
 import org.koremc.protocol.BlockEvent
 import org.koremc.protocol.BlockPick
+import org.koremc.protocol.ActorPick
 import org.koremc.protocol.BookAction
 import org.koremc.protocol.BookEdit
 import org.koremc.protocol.ByteItem
@@ -206,6 +207,11 @@ import org.koremc.registry.worn
 import org.koremc.world.ARROW_DAMAGE
 import org.koremc.world.ATTACK_EXHAUSTION
 import org.koremc.world.ArrowShot
+import org.koremc.world.Blast
+import org.koremc.world.exposure
+import org.koremc.world.awayFrom
+import org.koremc.world.explosionImpact
+import org.koremc.world.explosionBlocks
 import org.koremc.world.BARREL
 import org.koremc.world.BARREL_OPEN
 import org.koremc.world.BEACON_INTERVAL
@@ -1387,6 +1393,7 @@ class Session(
                 is MapInfoRequest -> onMapInfoRequest(packet)
                 is MapCreateLockedCopy -> onLockedCopy(packet)
                 is BlockPick -> onBlockPick(packet)
+                is ActorPick -> onActorPick(packet)
                 is Respawn -> onRespawn(packet)
                 is Text -> onChat(packet)
                 is CommandRequest -> onCommand(packet)
@@ -2216,6 +2223,25 @@ class Session(
         val state = world.stateAt(pos) ?: return
         var picked = pickedItem(state, world.blockEntityAt(pos), game.items) ?: return
         if (packet.withData && creative) picked = world.withBlockData(picked, pos) ?: picked
+        pickInto(picked)
+        log.debug("{} picked {} at {}, into slot {}", player?.displayName, picked.item.name, pos, heldSlot)
+    }
+
+    /** A pick on a mob: its spawn egg, as a block pick gives a block. */
+    private fun onActorPick(packet: ActorPick) {
+        if (gameMode == GameMode.SPECTATOR) return
+        val mob = world.mobWith(packet.actorId)?.takeIf { it.id in shownMobs } ?: return
+        val egg = game.items.of("${mob.kind.entity}_spawn_egg") ?: return
+        pickInto(egg)
+        log.debug("{} picked a {}'s spawn egg, into slot {}", player?.displayName, mob.kind.title, heldSlot)
+    }
+
+    /**
+     * Puts [picked] in the player's hand: the hotbar slot that has it, or
+     * one swapped in from the rest of the inventory, or in creative, a new
+     * one, in the first empty hotbar slot or the one held.
+     */
+    private fun pickInto(picked: ItemStack) {
         val items = inventory.items
         val found = (0 until items.size).firstOrNull { slot ->
             items[slot]?.stack?.let { it.item == picked.item && it.aux == picked.aux && it.nbt == picked.nbt } == true
@@ -2241,7 +2267,6 @@ class Session(
             }
         }
         send(*changed.map(::slotOf).toTypedArray(), ShowEquipment(entityId, items[heldSlot]?.stack, heldSlot))
-        log.debug("{} picked {} at {}, into slot {}", player?.displayName, picked.item.name, pos, heldSlot)
     }
 
     /** The hotbar slot a picked item goes in: the first empty one, from the left, or else the one held. */
@@ -4157,6 +4182,26 @@ class Session(
      * knocking them back from it, with the effect its hit gives, as a
      * husk's hunger.
      */
+    /**
+     * The player caught in [blast], set off by [by]: hurt by how near and
+     * open to it they are, by the world's difficulty, and thrown away from
+     * it.
+     */
+    internal fun blownUpBy(blast: Blast, by: Mob?) {
+        val seen = world.exposure(blast.at, hitbox)
+        val (base, impact) = explosionImpact(blast.power, blast.at.distanceTo(feet), seen) ?: return
+        val damage = when (world.difficulty) {
+            Difficulty.PEACEFUL -> 0f
+            Difficulty.EASY -> minOf(base / 2f + 1f, base)
+            Difficulty.NORMAL -> base
+            Difficulty.HARD -> base * 1.5f
+        }
+        if (damage > 0f) hurt(damage, DamageCause.EXPLOSION, killer = by?.let { "%entity.${it.kind.entity.removePrefix("minecraft:")}.name" })
+        if (flying && gameMode == GameMode.CREATIVE) return
+        val push = awayFrom(eyes(), blast.at, impact)
+        send(SetActorMotion(entityId, Vec3(delta.x + push.x, delta.y + push.y, delta.z + push.z)))
+    }
+
     internal fun hitByMob(mob: Mob, random: kotlin.random.Random) {
         val attack = mob.traits.attack ?: return
         val (low, high) = attack.damage
@@ -4798,7 +4843,11 @@ class Session(
                 baby.colour = mob.colour
                 useUpHeld()
             }
-            interactByFile(mob, sounds) -> {}
+            interactByFile(mob, sounds) -> {
+                // The client leaves a use its file gives to Kore, and doesn't swing for it, so Kore swings the player's arm, for them and everyone around.
+                send(Animate(Animate.SWING_ARM, entityId, swingSource = INTERACT_SWING))
+                viewers().forEach { it.showSwing(entityId, INTERACT_SWING) }
+            }
             mob.traits.interactions.isEmpty() && mob.kind == MobKind.COW && item == BUCKET && mob.grown -> {
                 val milk = game.items.of(MILK_BUCKET) ?: return
                 if (creative) give(milk) else swapHeld(milk)
@@ -6061,6 +6110,7 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
     if (!world.features.mobs) return
     val news = world.tickMobs(game.items, game.random, filter { it.isInGame && !it.dead }.map { it.seenByMobs() })
     showMobNews(news)
+    for (blown in news) blown.blast?.let { explode(it, blown.mob, game) }
     for (hit in news) {
         val target = hit.hit ?: continue
         if (!hit.mob.dead) find { it.entityId == target }?.hitByMob(hit.mob, game.random)
@@ -6076,6 +6126,44 @@ internal fun Collection<Session>.tickClouds(game: GameData) {
         players.find { it.entityId == touch.entityId }?.cloudedBy(touch.cloud.potion, players.find { it.entityId == touch.cloud.owner })
     }
 }
+
+/**
+ * [blast] going off, set off by [by], as the game's explosions do: the
+ * blocks its rays reach break, unless mobGriefing says no, each dropping
+ * one time in its power; the players and mobs near are hurt and thrown;
+ * and everyone around hears and sees it.
+ */
+internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData) {
+    val world = game.world
+    val here = blast.at.toBlockPos()
+    showAround(listOf(here to LevelSoundEvent("explode", blast.at, -1), here to LevelEvent(EXPLOSION_PARTICLES, blast.at, blast.power.toInt())))
+    filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }.forEach { it.blownUpBy(blast, by) }
+    val news = mutableListOf<MobNews>()
+    for (mob in world.mobs.filter { !it.dead && it !== by }) {
+        val seen = world.exposure(blast.at, mob.box)
+        val (damage, impact) = explosionImpact(blast.power, blast.at.distanceTo(mob.position), seen) ?: continue
+        mob.hurt(damage, news, attacker = by?.id, cause = "entity_explosion")
+        val push = awayFrom(mob.eyes, blast.at, impact)
+        mob.knockedTo(Vec3(mob.mover.velocity[0] + push.x, mob.mover.velocity[1] + push.y, mob.mover.velocity[2] + push.z))
+    }
+    showMobNews(news)
+    if (!blast.breaks || !world.rules.mobGriefing) return
+    val broken = linkedMapOf<BlockPos, BrokenBlock>()
+    val reshaped = mutableListOf<BlockPos>()
+    for (pos in world.explosionBlocks(blast.at, blast.power, { game.mining[it]?.resistance ?: 0.0 }, game.random)) {
+        if (game.mining[world.stateAt(pos)?.name]?.unbreakable == true) continue
+        val changes = world.breakBlock(pos)
+        broken += changes.broken
+        reshaped += changes.reshaped
+    }
+    if (broken.isEmpty()) return
+    showAround(world.packetsFor(Changes(emptyMap(), (broken.keys + reshaped).distinct())))
+    forEach { it.containerBroke(broken.keys) }
+    broken.forEach { (pos, block) -> game.dropBroken(pos, block, harvested = game.random.nextFloat() < 1f / blast.power) }
+}
+
+/** The explosion's burst of smoke, as the game shows it. */
+private const val EXPLOSION_PARTICLES = 2025
 
 /**
  * A wind charge bursting at [at], for everyone around to see and hear: the

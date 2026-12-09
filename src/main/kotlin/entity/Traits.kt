@@ -69,6 +69,15 @@ data class Ageable(
     val onReset: Trigger?,
 )
 
+/** `minecraft:explode`: its fuse, in ticks, its blast's power, whether it's lit as it's added, sets fires, and breaks blocks. */
+data class Explode(val fuse: Pair<Int, Int>, val power: Float, val lit: Boolean, val causesFire: Boolean, val breaksBlocks: Boolean)
+
+/** `minecraft:target_nearby_sensor`: its ranges, whether it must see the target, and its events. */
+data class TargetSensor(val inside: Float, val outside: Float, val mustSee: Boolean, val onInside: Trigger?, val onOutside: Trigger?, val onVisionLost: Trigger?)
+
+/** `minecraft:angry`: for how many seconds, give or take [delta], and what it does as it calms. */
+data class Angry(val duration: Int, val delta: Int, val calm: Trigger?)
+
 /** `minecraft:shooter`: the projectile it shoots, the aux value it's shot with, and its power, if it sets one. */
 data class Shooter(val def: String, val aux: Int, val power: Float)
 
@@ -287,6 +296,15 @@ data class Traits(
     val families: List<String> = emptyList(),
     val breathable: Breathable = Breathable(),
     val burnsInDaylight: Boolean = false,
+    /** `minecraft:explode`: a fuse that, lit, ends in its blast, as a creeper's. */
+    val explode: Explode? = null,
+    /** `minecraft:target_nearby_sensor`: events as its target comes near, goes off, or out of sight near. */
+    val targetSensor: TargetSensor? = null,
+    /** `minecraft:on_target_acquired` and `minecraft:on_target_escape`: events as it takes a target and loses it. */
+    val onTargetAcquired: Trigger? = null,
+    val onTargetEscape: Trigger? = null,
+    /** `minecraft:angry`: how long it stays angry, and the event as it calms. */
+    val angry: Angry? = null,
     /** `minecraft:shooter`: what it shoots, as a skeleton its arrows, and the potion a stray's are tipped with, by `aux_val`. */
     val shooter: Shooter? = null,
     /** `minecraft:equipment`'s loot table, which gives it what it holds and wears as it appears. */
@@ -402,6 +420,15 @@ data class Traits(
                 families = get("minecraft:type_family")?.obj?.get("family").strings(),
                 breathable = get("minecraft:breathable")?.obj?.let(::breathable) ?: Breathable(),
                 burnsInDaylight = has("minecraft:burns_in_daylight"),
+                explode = get("minecraft:explode")?.obj?.let { e ->
+                    Explode(e["fuse_length"].secondsRange(0f to 0f), e["power"].float(3f), e["fuse_lit"].boolean(false), e["causes_fire"].boolean(false), e["breaks_blocks"].boolean(true))
+                },
+                targetSensor = get("minecraft:target_nearby_sensor")?.obj?.let { t ->
+                    TargetSensor(t["inside_range"].float(1f), t["outside_range"].float(5f), t["must_see"].boolean(false), Trigger.parse(t["on_inside_range"]), Trigger.parse(t["on_outside_range"]), Trigger.parse(t["on_vision_lost_inside_range"]))
+                },
+                onTargetAcquired = get("minecraft:on_target_acquired")?.let { Trigger.parse(it) },
+                onTargetEscape = get("minecraft:on_target_escape")?.let { Trigger.parse(it) },
+                angry = get("minecraft:angry")?.obj?.let { a -> Angry(a["duration"].int(25), a["duration_delta"].int(0), Trigger.parse(a["calm_event"])) },
                 shooter = get("minecraft:shooter")?.obj?.let { s -> Shooter(s["def"].text?.let(::namespaced) ?: "minecraft:arrow", s["aux_val"].int(-1), s["power"].float(0f)) },
                 equipmentTable = get("minecraft:equipment")?.obj?.get("table").text,
                 attack = get("minecraft:attack")?.obj?.let { a ->

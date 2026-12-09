@@ -739,6 +739,49 @@ class MobsTest {
     }
 
     @Test
+    fun `a creeper near a player hisses, swells and blows up, breaking blocks`() {
+        val creeper = world.spawnMob(MobKind.CREEPER, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        val player = Seen(1001, floatArrayOf(2.5f, ground, 0.5f))
+        world.time = 18000
+        var blast: Blast? = null
+        var hissed = false
+        for (t in 0 until 200) {
+            val news = world.tickMobs(items, Random(t), listOf(player))
+            if (news.any { it.mob === creeper && it.sound == "fuse" }) hissed = true
+            blast = news.firstNotNullOfOrNull { it.blast }
+            if (blast != null) break
+        }
+        assertTrue(hissed, "its fuse hissed")
+        assertNotNull(blast, "it blew up")
+        assertTrue(world.mobs.none { it === creeper }, "it's gone")
+        val broken = world.explosionBlocks(blast.at, blast.power, { 0.5 }, Random(2))
+        assertTrue(broken.isNotEmpty(), "dirt breaks")
+        val stone = world.explosionBlocks(blast.at, blast.power, { 1200.0 }, Random(2))
+        assertTrue(stone.isEmpty(), "obsidian holds: $stone")
+    }
+
+    @Test
+    fun `a spider in the dark turns on a player, and one in daylight leaves them be`() {
+        world.time = 6000
+        val calm = world.spawnMob(MobKind.SPIDER, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        val player = Seen(1001, floatArrayOf(6.5f, ground, 0.5f))
+        repeat(40) { t -> world.tickMobs(items, Random(t), listOf(player)) }
+        assertNull(calm.brain.target, "by day")
+        world.time = 18000
+        repeat(60) { t -> world.tickMobs(items, Random(100 + t), listOf(player)) }
+        assertEquals(1001L, calm.brain.target, "by night")
+    }
+
+    @Test
+    fun `explosions hurt less the further off and not at all past twice their power`() {
+        val (near, push) = explosionImpact(3f, 0f, 1.0)!!
+        assertEquals(43f, near)
+        assertEquals(1f, push)
+        assertTrue(explosionImpact(3f, 5f, 1.0)!!.first < near)
+        assertNull(explosionImpact(3f, 6.1f, 1.0))
+    }
+
+    @Test
     fun `a skeleton gets a bow, aims at a player in range and shoots arrows at them`() {
         val skeleton = world.spawnMob(MobKind.SKELETON, Vec3(0.5f, ground, 0.5f), random = Random(1))
         val player = Seen(1001, floatArrayOf(14.5f, ground, 0.5f))

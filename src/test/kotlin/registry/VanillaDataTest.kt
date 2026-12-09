@@ -224,7 +224,7 @@ class VanillaDataTest {
         // Every block takes to mining somehow, those newer than minecraft-data's table and those defined in data included.
         val unknown = vanilla.blocks.states.map { it.name }.distinct().filter { it !in vanilla.mining }
         assertEquals(emptyList(), unknown)
-        assertEquals(Mining(1.5, ToolKind.PICKAXE, harvestTier = 0), vanilla.mining["minecraft:stone"])
+        assertEquals(Mining(1.5, ToolKind.PICKAXE, harvestTier = 0, resistance = 6.0), vanilla.mining["minecraft:stone"])
         assertEquals(1, vanilla.mining["minecraft:iron_ore"]?.harvestTier)
         assertEquals(2, vanilla.mining["minecraft:diamond_ore"]?.harvestTier)
         assertEquals(3, vanilla.mining["minecraft:obsidian"]?.harvestTier)

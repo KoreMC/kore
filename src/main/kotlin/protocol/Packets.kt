@@ -24,6 +24,7 @@ private const val RESOURCE_PACK_STACK = 7
 private const val RESOURCE_PACK_CLIENT_RESPONSE = 8
 private const val PACKET_VIOLATION_WARNING = 156
 private const val BLOCK_PICK_REQUEST = 34
+private const val ACTOR_PICK_REQUEST = 35
 private const val INTERACT = 33
 private const val CONTAINER_OPEN = 46
 private const val CONTAINER_CLOSE = 47
@@ -200,6 +201,9 @@ data class PacketViolation(val type: Int, val severity: Int, val packetId: Int, 
  * carry what the block keeps too. They held [hotbarSlot] as they picked it.
  */
 data class BlockPick(val position: BlockPos, val withData: Boolean, val hotbarSlot: Int) : ClientPacket
+
+/** A player picking an entity, by its ID, for the item that makes it: a mob's spawn egg. */
+data class ActorPick(val actorId: Long, val withData: Boolean) : ClientPacket
 
 /** A packet Kore doesn't decode yet. */
 class UnhandledPacket(val id: Int, val payload: ByteArray) : ClientPacket {
@@ -572,6 +576,7 @@ fun decodeClientPacket(packet: ByteArray, version: GameVersion = GameVersion.OLD
             RESOURCE_PACK_CLIENT_RESPONSE -> decodeResourcePackClientResponse(buffer)
             PACKET_VIOLATION_WARNING -> PacketViolation(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readString())
             BLOCK_PICK_REQUEST -> BlockPick(buffer.readBlockPos(), buffer.readBoolean(), buffer.readUnsignedByte().toInt())
+            ACTOR_PICK_REQUEST -> ActorPick(buffer.readLongLE().also { buffer.readUnsignedByte() }, buffer.readBoolean())
             SUB_CHUNK_REQUEST -> decodeSubChunkRequest(buffer)
             RESPAWN -> Respawn(buffer.readVec3(), buffer.readUnsignedByte().toInt(), buffer.readVarULong())
             // Whose skin it is, which says whose PlayFab ID it carries, is for the session to check.

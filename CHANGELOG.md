@@ -40,6 +40,14 @@ Each release, newest first, with the client version it's for. What's done since 
   about 11 blocks, raise their bow and shoot arrows at the player they target, truer the harder the world. A stray's arrows slow.
   Burning in daylight, they run for shade; a helmet keeps the sun off any undead. Mobs show and keep what they hold and wear
 - Mobs swing their arms as they hit, and a mob that dies goes up in a puff of smoke
+- Spiders and cave spiders. In the dark they hunt players, leaping at them and climbing walls; in daylight they leave them
+  be unless hurt, and calm down after a while. A cave spider's bite poisons, the longer the harder the world
+- Creepers. Near a player they can see, they hiss and swell, and blow up a second and a half later unless the player gets
+  away. Explosions, as the game's: blocks break by how much they hold back a blast, unless mobGriefing is off, some of them
+  dropping, and players and mobs near are hurt by how near and open to it they are, and thrown. Lightning charges a creeper,
+  doubling its blast
+- Picking a mob gives its spawn egg, as picking a block gives the block: from the inventory, or in creative, a new one
+- Mobs' entity files now sense what's around them: how bright it is, their target coming near or getting away, and anger running out
 - Rabbits no longer hop back and forth while fleeing: a hop carried them past the point they aimed for, and they turned back for it
 - Players ride mobs whose entity files let them, everyone seeing who rides what: a saddled pig takes a player who uses it
   empty handed, walks where they look while they hold a carrot on a stick, and runs faster for a while when they use it, which wears

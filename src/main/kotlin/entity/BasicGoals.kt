@@ -44,12 +44,14 @@ object Goals {
             "melee_box_attack" -> MeleeAttackGoal(v, boxed = true)
             "ranged_attack" -> RangedAttackGoal(v)
             "flee_sun" -> FleeSunGoal(v)
+            "leap_at_target" -> LeapAtTargetGoal(v)
+            "swell" -> SwellGoal(v)
             else -> null
         }
     }
 
     /** Whether Kore runs a behaviour component. */
-    fun runs(name: String) = name in setOf("float", "panic", "breed", "tempt", "follow_parent", "random_stroll", "look_at_player", "random_look_around", "eat_block", "avoid_mob_type", "raid_garden", "controlled_by_player", "run_around_like_crazy", "player_ride_tamed", "random_look_around_and_sit", "nearest_attackable_target", "hurt_by_target", "melee_attack", "melee_box_attack", "ranged_attack", "flee_sun")
+    fun runs(name: String) = name in setOf("float", "panic", "breed", "tempt", "follow_parent", "random_stroll", "look_at_player", "random_look_around", "eat_block", "avoid_mob_type", "raid_garden", "controlled_by_player", "run_around_like_crazy", "player_ride_tamed", "random_look_around_and_sit", "nearest_attackable_target", "hurt_by_target", "melee_attack", "melee_box_attack", "ranged_attack", "flee_sun", "leap_at_target", "swell")
 }
 
 internal fun JsonElement?.at(key: String) = this?.obj?.get(key)
