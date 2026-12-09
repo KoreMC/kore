@@ -195,6 +195,13 @@ data class AddMob(
     val variant: Int = 0,
     val markVariant: Int = 0,
     val jumpDuration: Int = 0,
+    /** Its file's marker components, as saddled or tamed, by their flag numbers. */
+    val markers: Set<Int> = emptySet(),
+    /** Its movement, which a rider's client steers it by, and a horse's jump strength and the most it may be. */
+    val movement: Float? = null,
+    val jump: Pair<Float, Float>? = null,
+    /** More of what's seen of it, as a horse's flags. */
+    val extra: List<DataItem> = emptyList(),
 ) : ServerPacket {
     override val id get() = ADD_ACTOR
 
@@ -208,9 +215,11 @@ data class AddMob(
         out.writeFloatLE(yaw) // Head yaw
         out.writeFloatLE(yaw) // Body yaw
         // Its health, as BDS sends first of a mob's attributes, each its name, least, now and most.
-        out.writeVarUInt(1)
+        out.writeVarUInt(1 + (if (movement != null) 1 else 0) + (if (jump != null) 1 else 0))
         out.writeString(HEALTH_ATTRIBUTE).writeFloatLE(0f).writeFloatLE(health).writeFloatLE(maxHealth)
-        out.writeActorData(mobData(flags, scale, width, height, colour, variant, markVariant, jumpDuration))
+        movement?.let { out.writeString(MOVEMENT_ATTRIBUTE).writeFloatLE(0f).writeFloatLE(it).writeFloatLE(Float.MAX_VALUE) }
+        jump?.let { (strength, most) -> out.writeString(JUMP_ATTRIBUTE).writeFloatLE(0f).writeFloatLE(strength).writeFloatLE(most) }
+        out.writeActorData(mobData(flags, scale, width, height, colour, variant, markVariant, jumpDuration, markers) + extra)
         out.writeVarUInt(properties.size)
         for ((index, value) in properties) out.writeVarUInt(index).writeVarInt(value)
         out.writeVarUInt(0) // Float properties
@@ -219,6 +228,8 @@ data class AddMob(
 
     private companion object {
         const val HEALTH_ATTRIBUTE = "minecraft:health"
+        const val MOVEMENT_ATTRIBUTE = "minecraft:movement"
+        const val JUMP_ATTRIBUTE = "minecraft:horse.jump_strength"
     }
 }
 
@@ -229,8 +240,20 @@ val MOB_FLAGS = setOf(ActorFlag.HAS_GRAVITY, ActorFlag.HAS_COLLISION, ActorFlag.
 private const val MOB_AIR: Short = 300
 
 /** A mob's actor data: its [flags], with every mob's, its air, its size, and a sheep's [colour]. */
-fun mobData(flags: Set<ActorFlag>, scale: Float, width: Float, height: Float, colour: Int?, variant: Int = 0, markVariant: Int = 0, jumpDuration: Int = 0): List<DataItem> = listOfNotNull(
-    flagsItem(MOB_FLAGS + flags),
+fun mobData(
+    flags: Set<ActorFlag>,
+    scale: Float,
+    width: Float,
+    height: Float,
+    colour: Int?,
+    variant: Int = 0,
+    markVariant: Int = 0,
+    jumpDuration: Int = 0,
+    markers: Set<Int> = emptySet(),
+): List<DataItem> = listOfNotNull(
+    // Its file's marker components, as saddled or tamed, are flags by number.
+    LongItem(ActorDataId.FLAGS, flagsItem(MOB_FLAGS + flags).value or bits(markers, from = 0)),
+    bits(markers, from = Long.SIZE_BITS).takeIf { it != 0L }?.let { LongItem(ActorDataId.FLAGS_2, it) },
     ShortItem(ActorDataId.AIR_SUPPLY, MOB_AIR),
     ShortItem(ActorDataId.AIR_SUPPLY_MAX, MOB_AIR),
     FloatItem(ActorDataId.SCALE, scale),
@@ -241,6 +264,34 @@ fun mobData(flags: Set<ActorFlag>, scale: Float, width: Float, height: Float, co
     IntItem(ActorDataId.MARK_VARIANT, markVariant),
     jumpDuration.takeIf { it > 0 }?.let { ByteItem(ActorDataId.JUMP_DURATION, it.toByte()) },
 )
+
+/** The flag numbers among [flags] from [from], for as many as a long holds, as bits. */
+private fun bits(flags: Set<Int>, from: Int) = flags.filter { it - from in 0 until Long.SIZE_BITS }.fold(0L) { all, flag -> all or (1L shl (flag - from)) }
+
+/**
+ * [rider] getting on or off [vehicle], by their unique IDs: as the one
+ * that steers, or a passenger behind them, or off.
+ */
+fun actorLink(vehicle: Long, rider: Long, on: Boolean, passenger: Boolean = false, immediate: Boolean = false) =
+    org.koremc.protocol.SetActorLinkPacket(
+        org.koremc.protocol.ProtocolTypes.ActorLink(
+            org.koremc.protocol.ProtocolTypes.ActorUniqueID(vehicle),
+            org.koremc.protocol.ProtocolTypes.ActorUniqueID(rider),
+            type = when {
+                !on -> LINK_REMOVE
+                passenger -> LINK_PASSENGER
+                else -> LINK_RIDER
+            },
+            immediate = immediate,
+            passengerInitiated = true,
+            vehicleAngularVelocity = 0f,
+        ),
+    )
+
+/** SetActorLink's kinds. */
+private const val LINK_REMOVE = 0
+private const val LINK_RIDER = 1
+private const val LINK_PASSENGER = 2
 
 /** That an entity appearing rides nothing: no entity, nor a block, as someone sitting on one would. */
 internal fun ByteBuf.writeRidesNothing() {
@@ -456,6 +507,10 @@ data class ActorEvent(val entityId: Long, val event: Int, val data: Int) : Serve
 
         /** An arrow quivering as it sticks in a block. The data is for how many ticks. */
         const val ARROW_SHAKE = 39
+
+        /** Smoke from a mount that threw its rider, and hearts from one tamed. */
+        const val TAME_FAIL = 6
+        const val TAME_SUCCESS = 7
 
         /** A sheep bowing its head to eat the grass under it. */
         const val EAT_GRASS = 10

@@ -297,6 +297,18 @@ import org.koremc.world.Machine
 import org.koremc.world.MapData
 import org.koremc.world.Mob
 import org.koremc.entity.Other
+import org.koremc.protocol.ProtocolTypes
+import org.koremc.protocol.UpdateEquipPacket
+import org.koremc.entity.EquipSlot
+import org.koremc.protocol.DataItem
+import org.koremc.protocol.IntItem
+import org.koremc.entity.HORSE_CLASS
+import org.koremc.protocol.actorLink
+import org.koremc.protocol.Vec3Item
+import org.koremc.entity.ridePosition
+import org.koremc.entity.exitPosition
+import org.koremc.entity.Rider
+import org.koremc.entity.PLAYER_RIDER
 import org.koremc.entity.PlayerView
 import org.koremc.entity.Seen
 import org.koremc.entity.itemName
@@ -856,6 +868,47 @@ private const val SHEARS = "minecraft:shears"
 /** The sound of a mob eating what it's fed. */
 private const val EAT = "eat"
 
+/** The container type of a mount's window, and how far off its mob may be before it shuts. */
+private const val HORSE_CONTAINER = "horse"
+private const val MOUNT_WINDOW_REACH = 8f
+
+/**
+ * A mob's inventory, a horse's saddle and armour, as a window shows it:
+ * each slot is what the mob carries, with an ID for the client, and what
+ * the player puts in or takes out goes straight to the mob, running its
+ * equip events.
+ */
+private class MobSlots(private val mob: Mob, private val newId: () -> Int) : Container(mob.inventory.size) {
+    private val shown = arrayOfNulls<SlotStack>(size)
+
+    override fun get(slot: Int): SlotStack? {
+        val now = mob.inventory.getOrNull(slot)
+        if (shown[slot]?.stack != now) shown[slot] = now?.let { SlotStack(it, newId()) }
+        return shown[slot]
+    }
+
+    override fun set(slot: Int, stack: SlotStack?) {
+        shown[slot] = stack
+        mob.putInSlot(slot, stack?.stack)
+    }
+}
+
+/** What `UpdateEquip` tells a client of a mount's equip [slots]: each slot's number, what it takes, and what it shows empty. */
+private fun equipData(slots: List<EquipSlot>): NbtMap {
+    fun descriptor(name: String) = NbtMap.builder().putString("Name", name).putShort("Aux", Short.MAX_VALUE).build()
+    val entries = slots.map { slot ->
+        NbtMap.builder().putInt("slotNumber", slot.slot)
+            .putList("acceptedItems", NbtType.COMPOUND, slot.accepted.map { NbtMap.builder().putCompound("slotItem", descriptor(it)).build() })
+            .apply { slot.item?.let { putCompound("item", descriptor(it)) } }
+            .build()
+    }
+    return NbtMap.builder().putList("slots", NbtType.COMPOUND, entries).build()
+}
+
+/** The sounds of getting on a mob, and of a boost item speeding it up, as mobs make them. */
+private const val MOUNT = "mount"
+private const val BOOST = "boost"
+
 /** The pop of items given to a player by command. */
 private const val GIVEN_POP = "pop"
 
@@ -1044,6 +1097,8 @@ class Session(
         val blocks: List<BlockPos>,
         val view: Container?,
         val machine: Machine? = null,
+        /** The mob whose inventory it shows, a horse's. */
+        val mob: Mob? = null,
     ) {
         /** What the client was last shown of the container: each slot, and each number a machine's screen shows. */
         var shownSlots: List<SlotStack?>? = null
@@ -1306,7 +1361,12 @@ class Session(
                     packet.stackRequest?.let { onStackRequests(listOf(it)) }
                     onBlockActions(packet.blockActions, packet.tick)
                 }
-                is Interact -> if (packet.action == Interact.OPEN_INVENTORY) openInventory()
+                is Interact -> when (packet.action) {
+                    // A rider asking for their inventory gets their mount's window, if it has one.
+                    Interact.OPEN_INVENTORY -> if (riding?.let(world::mobWith)?.let(::openMount) != true) openInventory()
+                    // The client names what it rides; asking to leave anything else, it stays on.
+                    Interact.STOP_RIDING -> if (packet.targetRuntimeId == riding) leaveVehicle(land = true)
+                }
                 is ContainerClose -> onContainerClose(packet)
                 is ItemStackRequest -> onStackRequests(packet.requests)
                 is InventoryTransaction -> onTransaction(packet)
@@ -1486,6 +1546,7 @@ class Session(
             }
             teleportedTo = null
         }
+        if (riding != null) return rideInput(packet)
         val fellFrom = feet.y
         val from = position
         lastFeet = feet
@@ -1857,6 +1918,31 @@ class Session(
         log.debug("{} opened {} at {}", name, world.stateAt(pos)?.name, pos)
     }
 
+    /**
+     * Opens [mob]'s window, a tame horse's, as the game's
+     * Horse::openContainerComponent does: to its rider, or to anyone when
+     * no one rides it. `UpdateEquip` opens it, saying what each equip slot
+     * takes, and its slots follow. Returns whether it opened.
+     */
+    private fun openMount(mob: Mob): Boolean {
+        if (mob.traits.inventory?.container != HORSE_CONTAINER || mob.dead || gameMode == GameMode.SPECTATOR) return false
+        val first = mob.seated.firstOrNull()?.id
+        if (first != null && first != entityId) return false
+        closeWindow(reply = true)
+        val equip = mob.traits.equippable.size
+        val slots = MobSlots(mob, inventory::newStackId)
+        val opened = Window(nextWindowId(), ContainerType.HORSE, mob.position.toBlockPos(), storage = null, blocks = emptyList(), view = slots, mob = mob)
+        window = opened
+        inventory.opened = OpenContainer(slots, mapOf(ContainerName.HORSE_EQUIP to (0 until equip), ContainerName.LEVEL_ENTITY to (equip until slots.size))) { slot, stack ->
+            // An equip slot holds one of what it takes, and nothing else.
+            mob.equipSlot(slot)?.let { if (it.takes(stack.item.name)) 1 else 0 } ?: stack.item.maxStackSize
+        }
+        send(UpdateEquipPacket(opened.id, ContainerType.HORSE, 0, ProtocolTypes.ActorUniqueID(mob.id), equipData(mob.traits.equippable)))
+        syncWindow()
+        log.debug("{} opened a {}'s window", name, mob.kind.title)
+        return true
+    }
+
     /** How much of each stack each of [machine]'s slots holds, as the game's rules for it say. */
     private fun limitsOf(machine: Machine): (Int, ItemStack) -> Int = { slot, stack -> machine.limit(slot, stack, game.recipes, game.fuel) }
 
@@ -1868,6 +1954,10 @@ class Session(
      */
     fun syncWindow() {
         val open = window ?: return
+        // A mount's window shuts once it's gone, dead, or too far off.
+        open.mob?.let { mob ->
+            if (mob.dead || world.mobWith(mob.id) == null || eyes().distanceTo(mob.position) > MOUNT_WINDOW_REACH) return closeWindow(reply = true, byServer = true)
+        }
         val view = open.view ?: return
         val slots = view.contents()
         val shown = open.shownSlots
@@ -2253,6 +2343,7 @@ class Session(
         if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
         val held = inventory.items[heldSlot]?.takeIf { use.hotbarSlot == heldSlot && it.stack.item.runtimeId == use.heldItem } ?: return
         if (gameMode == GameMode.SPECTATOR) return
+        if (boostMount(held.stack.item.name)) return
         armourSlotFor(held.stack.item.name)?.let { return putOn(it, held, legacyRequestId) }
         held.stack.item.food?.let { return eatFrom(held, it, tick ?: aliveTicks.toLong()) }
         ProjectileKind.thrownFrom(held.stack.item.name)?.let { return throwHeld(it) }
@@ -3598,6 +3689,178 @@ class Session(
     /** The mobs the client has been shown, by their entity IDs. */
     private val shownMobs = HashSet<Long>()
 
+    /** The mob the player rides, by its entity ID, if they ride one. */
+    internal var riding: Long? = null
+        private set
+
+    /**
+     * The player getting on [mob], by its file's `minecraft:rideable`, as
+     * the game's RideableComponent seats a player: unless they crouch and it
+     * skips a crouching player, and only into a free seat its families and
+     * width let them have. One riding something else moves straight over.
+     * Its `on_rider_enter_event` runs. Returns whether they got on.
+     */
+    private fun mount(mob: Mob): Boolean {
+        val seats = mob.seats ?: return false
+        if (mob.dead || riding == mob.id || mob.traits.rideable == null) return false
+        if (seats.rules.crouchingSkipInteract && sneaking) return false
+        val rider = Rider(entityId, PLAYER_RIDER, player = true)
+        if (!seats.canAdd(rider)) return false
+        leaveVehicle(land = false)
+        seats.add(rider)
+        riding = mob.id
+        fallDistance = 0f
+        seats.rules.enterEvent?.let(mob::runEvent)
+        followVehicle()
+        log.debug("{} got on a {}", name, mob.kind.title)
+        return true
+    }
+
+    /**
+     * The player getting off what they ride: landing beside it, [land], as
+     * the game's ExitVehicleSystem finds them a place, which their client
+     * finds for itself, or only let go, going somewhere else. Its
+     * `on_rider_exit_event` runs, and those behind them move up a seat.
+     */
+    internal fun leaveVehicle(land: Boolean) {
+        val id = riding ?: return
+        riding = null
+        val mob = world.mobWith(id) ?: return
+        val seats = mob.seats ?: return
+        val seat = ridePosition(mob.mover.position, mob.mover.bodyYaw, seats.seatOffset(entityId))
+        seats.remove(entityId) ?: return
+        seats.rules.exitEvent?.let(mob::runEvent)
+        log.debug("{} got off a {}", name, mob.kind.title)
+        if (!land) return
+        val at = mob.mover.position
+        val exit = world.mobTerrain.exitPosition(PLAYER_RIDER, at, mob.mover.velocity, seat, at[1] + mob.height)
+        position = Vec3(exit[0], exit[1], exit[2])
+        fallDistance = 0f
+    }
+
+    /**
+     * Keeps a riding player on their seat as what they ride moves, as the
+     * game places a rider; one whose mount died is thrown off beside it, and
+     * one whose mount is gone is let go. Run once a tick, once mobs have moved.
+     */
+    fun followVehicle() {
+        val id = riding ?: return
+        val mob = world.mobWith(id)
+        val seats = mob?.seats
+        if (mob == null || seats == null || !seats.has(entityId)) {
+            riding = null
+            // Thrown off, as a horse that won't be tamed throws its rider: they land beside it once they're told they're off.
+            if (mob != null && !mob.dead) {
+                val at = mob.mover.position
+                val exit = world.mobTerrain.exitPosition(PLAYER_RIDER, at, mob.mover.velocity, floatArrayOf(position.x, position.y, position.z), at[1] + mob.height)
+                position = Vec3(exit[0], exit[1], exit[2])
+                landing = position
+            }
+            return
+        }
+        if (mob.dead) return leaveVehicle(land = true)
+        val at = ridePosition(mob.mover.position, mob.mover.bodyYaw, seats.seatOffset(entityId))
+        position = Vec3(at[0], at[1], at[2])
+        fallDistance = 0f
+    }
+
+    /**
+     * A riding player's input: they're on their seat whatever their client
+     * says, as the game has it, and only look and press keys, which a mob
+     * they steer reads.
+     */
+    private fun rideInput(packet: PlayerAuthInput) {
+        // A client predicting its vehicle, a tame saddled horse, sends the vehicle's own place, which it takes.
+        val mob = riding?.let(world::mobWith)
+        if (mob != null && packet.predictedVehicle == mob.id && mob.clientDriven(entityId)) {
+            val vehicleYaw = packet.vehicleRotation?.second ?: packet.yaw
+            mob.drive(packet.position, vehicleYaw)
+            followVehicle()
+        }
+        yaw = packet.yaw
+        pitch = packet.pitch
+        headYaw = packet.headYaw
+        delta = Vec3(0f, 0f, 0f)
+        onInputs(packet)
+    }
+
+    /**
+     * A riding player using [held], a carrot on a stick on a pig: their
+     * mount boosts, if it's `minecraft:boostable` by it, with the boost
+     * sound, and the stick wears by the boost item's damage, becoming its
+     * replacement, a fishing rod, once it breaks. Returns whether it did.
+     */
+    private fun boostMount(held: String): Boolean {
+        val mob = riding?.let(world::mobWith) ?: return false
+        val boosted = mob.boost(held) ?: return false
+        viewers().showMobNews(listOf(MobNews(mob, sound = BOOST)))
+        if (!creative && boosted.damage > 0) {
+            wearHeld(boosted.damage, unforeseen = true)
+            if (heldStack == null) boosted.replace?.let(game.items::of)?.let { replaced ->
+                inventory.items[heldSlot] = SlotStack(replaced, inventory.newStackId())
+                send(slotOf(heldSlot))
+            }
+        }
+        log.debug("{} boosted their {}", name, mob.kind.title)
+        return true
+    }
+
+    /** Where a rider thrown off is put, sent once they're told they're off. */
+    private var landing: Vec3? = null
+
+    /** One rider's link as a client was shown it: what it rides, whether behind the first rider, and where its seat is. */
+    private data class ShownLink(val vehicle: Long, val passenger: Boolean, val seat: Vec3)
+
+    /** The riders the client has been shown on what they ride, by their entity IDs. */
+    private val shownLinks = HashMap<Long, ShownLink>()
+
+    /**
+     * Shows the client who rides the mobs it sees, as the game links them:
+     * players it sees, or this one, getting on, off, or moving to another
+     * seat, each with its seat before its link. A rider or vehicle gone from
+     * view goes without a word. Run once a tick, after mobs and players are
+     * shown.
+     */
+    fun syncLinks() {
+        if (state != State.IN_GAME) return
+        val wanted = HashMap<Long, ShownLink>()
+        for (mob in world.mobs) {
+            if (mob.id !in shownMobs) continue
+            val seats = mob.seats ?: continue
+            for (rider in seats.riders) {
+                if (rider.id != entityId && rider.id !in shownPlayers) continue
+                val o = seats.seatOffset(rider.id)
+                wanted[rider.id] = ShownLink(mob.id, seats.passenger(rider.id), Vec3(o[0], o[1], o[2]))
+            }
+        }
+        val packets = mutableListOf<ServerPacket>()
+        for ((rider, was) in shownLinks) {
+            val now = wanted[rider]
+            val seen = rider == entityId || rider in shownPlayers
+            if (now?.vehicle != was.vehicle && was.vehicle in shownMobs && seen) packets += actorLink(was.vehicle, rider, on = false)
+        }
+        for ((rider, now) in wanted) {
+            if (shownLinks[rider] == now) continue
+            val seat = world.mobWith(now.vehicle)?.seats?.seat(rider)
+            packets += SetActorData(
+                rider,
+                listOf(
+                    Vec3Item(ActorDataId.SEAT_OFFSET, now.seat),
+                    ByteItem(ActorDataId.SEAT_LOCK_ROTATION, if (seat?.lockRotation != null) 1 else 0),
+                    FloatItem(ActorDataId.SEAT_LOCK_DEGREES, seat?.lockRotation ?: 0f),
+                    ByteItem(ActorDataId.SEAT_ROTATION_OFFSET, if (seat != null && seat.rotateBy != 0f) 1 else 0),
+                    FloatItem(ActorDataId.SEAT_ROTATION_DEGREES, seat?.rotateBy ?: 0f),
+                ),
+            )
+            packets += actorLink(now.vehicle, rider, on = true, passenger = now.passenger)
+        }
+        shownLinks.clear()
+        shownLinks.putAll(wanted)
+        landing?.let { packets += MovePlayer(entityId, it, pitch, yaw, yaw, onGround = false, teleport = true) }
+        landing = null
+        if (packets.isNotEmpty()) send(*packets.toTypedArray())
+    }
+
     /**
      * Shows the client the mobs in the chunks it has: those it hasn't seen
      * appear, the rest move, and change as they grow up, are sheared or dyed,
@@ -3611,10 +3874,14 @@ class Session(
         for (mob in inView) {
             if (mob.id !in shownMobs) {
                 packets += addMob(mob)
+                mob.bodyArmour?.let { packets += ShowArmour(mob.id, emptyList(), it) }
                 continue
             }
-            if (mob.moved) packets += MoveActorAbsolute(mob.id, mob.position, mob.onGround, teleport = mob.snapped, pitch = mob.pitch, yaw = mob.yaw, headYaw = mob.headYaw)
-            if (mob.reshaped) packets += SetActorData(mob.id, mobData(flagsOf(mob), mob.scale, mob.width, mob.height, mob.shownColour, mob.variant, mob.markVariant, mob.jumpDuration))
+            // A horse this player's client drives is where their client put it.
+            val drives = riding == mob.id && mob.clientDriven(entityId)
+            if (mob.moved && !drives) packets += MoveActorAbsolute(mob.id, mob.position, mob.onGround, teleport = mob.snapped, pitch = mob.pitch, yaw = mob.yaw, headYaw = mob.headYaw)
+            if (mob.reshaped) packets += SetActorData(mob.id, mobData(flagsOf(mob), mob.scale, mob.width, mob.height, mob.shownColour, mob.variant, mob.markVariant, mob.jumpDuration, mob.traits.flags) + mobExtra(mob))
+            if (mob.armourChanged) packets += ShowArmour(mob.id, emptyList(), mob.bodyArmour)
         }
         shownMobs.retainAll(ids)
         shownMobs += ids
@@ -4279,6 +4546,7 @@ class Session(
      * around them it doesn't have.
      */
     fun teleport(feet: Vec3, yaw: Float, pitch: Float) {
+        leaveVehicle(land = false)
         position = Vec3(feet.x, feet.y + PLAYER_EYE_HEIGHT, feet.z)
         this.yaw = yaw
         this.pitch = pitch
@@ -4472,8 +4740,8 @@ class Session(
         if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
         val mob = world.mobWith(use.target)?.takeIf { !it.dead && it.id in shownMobs } ?: return
         if (eyes().distanceTo(mob.position) > CREATIVE_ATTACK_REACH) return
-        val held = heldStack ?: return
-        val item = held.item.name
+        val held = heldStack
+        val item = held?.item?.name ?: AIR
         val news = mutableListOf<MobNews>()
         val sounds = mutableListOf<String>()
         when {
@@ -4513,10 +4781,20 @@ class Session(
                 sounds += EAT
                 useUpHeld()
             }
+            mob.feedMount(item, news)?.let { fed ->
+                if (fed) {
+                    sounds += EAT
+                    useUpHeld()
+                }
+                true
+            } == true -> {}
+            mount(mob) -> sounds += MOUNT
+            // One crouching by a tame horse, which won't take them so, opens its window.
+            openMount(mob) -> return
             else -> return
         }
         viewers().showMobNews(news + sounds.map { MobNews(mob, sound = it) })
-        log.debug("{} used {} on a {}", name, held.item.name, mob.kind.title)
+        log.debug("{} used {} on a {}", name, item, mob.kind.title)
     }
 
     /** The player as a mob's filters see them, as the other in a use of something on it. */
@@ -4524,6 +4802,7 @@ class Session(
         override val heldItem get() = heldStack?.item?.name ?: AIR
         override val sneaking get() = this@Session.sneaking
         override val sprinting get() = this@Session.sprinting
+        override val riding get() = this@Session.riding != null
     })
 
     /**
@@ -4555,6 +4834,16 @@ class Session(
             }
         }
         sounds += interaction.sounds
+        // An equip slot takes one of what the player holds, as a saddle on a tame horse; a drop slot gives up what's there, as shears take it off.
+        interaction.equipSlot?.toIntOrNull()?.let { slot ->
+            val held = heldStack ?: return@let
+            mob.putInSlot(slot, held.copy(count = 1))?.let(::give)
+            useUpHeld()
+        }
+        interaction.dropSlot?.toIntOrNull()?.let { slot ->
+            val dropped = mob.putInSlot(slot, null) ?: return@let
+            world.spawnItem(dropped, Vec3(mob.position.x, mob.position.y + interaction.dropOffset, mob.position.z), Vec3(0f, 0.2f, 0f), pickupDelay = 10)
+        }
         if (interaction.hurtItem > 0 && !creative) wearHeld(interaction.hurtItem, unforeseen = true)
         val transformed = interaction.transformToItem?.let { game.items.of(itemName(it)) }
         val given = added.toMutableList()
@@ -5031,6 +5320,7 @@ class Session(
     private fun die(cause: String, killer: String? = null, weapon: String? = null) {
         val message = if (killer != null && weapon != null) "$cause.item" else cause
         val parameters = listOfNotNull(name, killer, weapon.takeIf { killer != null })
+        leaveVehicle(land = false)
         dead = true
         eating = null
         drawing = null
@@ -5357,6 +5647,7 @@ class Session(
         val identity = player ?: return
         if (state != State.IN_GAME) return
         closeWindow(reply = false)
+        leaveVehicle(land = false)
         // A player who leaves dead comes back as if they'd respawned.
         if (dead) {
             position = spawnEyes()
@@ -5643,6 +5934,8 @@ internal val Mob.shownColour get() = colour.takeIf { kind == MobKind.SHEEP }
 
 /** The flags of [mob]'s own: a baby's, a sheared sheep's, one in love's and one burning's. */
 internal fun flagsOf(mob: Mob) = setOfNotNull(
+    ActorFlag.SPRINTING.takeIf { mob.sprinting },
+    ActorFlag.STANDING.takeIf { mob.standing },
     ActorFlag.BABY.takeIf { mob.baby },
     ActorFlag.SHEARED.takeIf { mob.sheared },
     ActorFlag.IN_LOVE.takeIf { mob.inLove > 0 },
@@ -5652,8 +5945,23 @@ internal fun flagsOf(mob: Mob) = setOfNotNull(
 /** [mob] appearing to a client: with its climate variant and voice, for a kind that has them, as their place among its properties. */
 internal fun addMob(mob: Mob) = AddMob(
     mob.id, mob.kind.entity, mob.position, mob.velocity, mob.yaw, mob.health, mob.maxHealth, flagsOf(mob), mob.scale, mob.width, mob.height,
-    mob.shownColour, mob.shownProperties, mob.variant, mob.markVariant, mob.jumpDuration,
+    mob.shownColour, mob.shownProperties, mob.variant, mob.markVariant, mob.jumpDuration, mob.traits.flags,
+    movement = mob.movement.takeIf { mob.jumpStrength != null }, jump = mob.jumpStrength, extra = mobExtra(mob),
 )
+
+/** What's seen of [mob] beyond every mob's: a horse's flags. */
+internal fun mobExtra(mob: Mob): List<DataItem> {
+    val horse = IntItem(ActorDataId.HORSE_FLAGS, mob.horseFlags).takeIf { mob.kind.entity in HORSE_CLASS }
+    // A mount's container: its window's type, and its size, which the client's window puts items in by.
+    val container = mob.traits.inventory?.takeIf { it.container == HORSE_CONTAINER }?.let {
+        listOf(
+            ByteItem(ActorDataId.CONTAINER_TYPE, ContainerType.HORSE.toByte()),
+            IntItem(ActorDataId.CONTAINER_SIZE, it.size),
+            IntItem(ActorDataId.CONTAINER_STRENGTH_SLOTS, it.perStrength),
+        )
+    }.orEmpty()
+    return listOfNotNull(horse) + container
+}
 
 /** What those around see and hear of [news]: each sound as the mob's kind makes it, from its eyes, and its flinch, fall or hearts. */
 internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
@@ -5670,6 +5978,8 @@ internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
                         MobDoing.DIED -> ActorEvent.DEATH
                         MobDoing.HEARTS -> ActorEvent.LOVE_HEARTS
                         MobDoing.EAT_GRASS -> ActorEvent.EAT_GRASS
+                        MobDoing.TAME_FAILED -> ActorEvent.TAME_FAIL
+                        MobDoing.TAMED -> ActorEvent.TAME_SUCCESS
                     }
                     at to ActorEvent(mob.id, event, 0)
                 },
@@ -6098,6 +6408,7 @@ class Sessions(
         sessions.values.flyProjectiles(game)
         sessions.values.tickClouds(game)
         sessions.values.tickMobs(game)
+        sessions.values.forEach { it.followVehicle() }
         sessions.values.forEach { it.collectItems() }
         sessions.values.forEach { it.collectProjectiles() }
         sessions.values.forEach { it.collectOrbs() }
@@ -6109,6 +6420,7 @@ class Sessions(
         game.world.mobs.forEach { it.shown() }
         sessions.values.forEach { it.syncWindow() }
         sessions.values.forEach { it.syncPlayers() }
+        sessions.values.forEach { it.syncLinks() }
         sessions.values.forEach { it.drawHeldMaps() }
         sessions.values.syncMaps(game.world)
         // Everyone's been shown where the water inside blocks changed.
@@ -6123,7 +6435,12 @@ class Sessions(
             schedule = { ticks, task -> loop.schedule({ runCatching(task).onFailure { log.error("A scheduled task failed", it) } }, ticks * TICK_MILLIS, TimeUnit.MILLISECONDS) },
             commands = commands,
         ) { message ->
-            connection.send(message)
+            // A connection that's gone takes nothing more, as what a leaving player's window gives back.
+            try {
+                connection.send(message)
+            } catch (gone: IllegalStateException) {
+                log.debug("Dropped a message to network {}, whose connection is gone: {}", connection.networkId, gone.message)
+            }
         }
     }
 

@@ -27,6 +27,8 @@ object ContainerType {
     const val DISPENSER = 6
     const val DROPPER = 7
     const val HOPPER = 8
+    /** A horse's, donkey's or llama's window: its saddle and armour, and any chest it carries. */
+    const val HORSE = 12
     const val BEACON = 13
     const val LOOM = 24
 

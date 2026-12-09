@@ -139,6 +139,8 @@ data class Interaction(
     val interactText: String,
     val equipSlot: String?,
     val dropSlot: String?,
+    /** How far above its feet what [dropSlot] drops comes out. */
+    val dropOffset: Float = 0f,
     val giveItem: Boolean,
     val takeItem: Boolean,
 )
@@ -301,6 +303,12 @@ data class Traits(
     /** `minecraft:item_controllable`'s items, which steer it, and `minecraft:boostable`. */
     val controlItems: List<String> = emptyList(),
     val boostable: Boostable? = null,
+    /** `minecraft:horse.jump_strength`, a range a new horse draws its own from. */
+    val jumpStrength: Pair<Float, Float>? = null,
+    /** `minecraft:equippable`'s slots, the first of its inventory, `minecraft:inventory` and `minecraft:tamemount`. */
+    val equippable: List<EquipSlot> = emptyList(),
+    val inventory: MobInventory? = null,
+    val tamemount: Tamemount? = null,
     val transformation: Transformation? = null,
     val ageable: Ageable? = null,
     val breedable: Breedable? = null,
@@ -396,6 +404,10 @@ data class Traits(
                 rideable = get("minecraft:rideable")?.obj?.let(::rideable),
                 controlItems = get("minecraft:item_controllable")?.obj?.get("control_items").items(),
                 boostable = get("minecraft:boostable")?.obj?.let(::boostable),
+                jumpStrength = get("minecraft:horse.jump_strength")?.valueOf(0.7f),
+                equippable = get("minecraft:equippable")?.obj?.let(EquipSlot::all).orEmpty(),
+                inventory = get("minecraft:inventory")?.obj?.let(MobInventory::of),
+                tamemount = get("minecraft:tamemount")?.obj?.let(Tamemount::of),
                 transformation = get("minecraft:transformation")?.obj?.let(::transformation),
                 ageable = get("minecraft:ageable")?.obj?.let(::ageable),
                 breedable = get("minecraft:breedable")?.obj?.let { breedable(it, get("minecraft:offspring")?.obj) },
@@ -452,6 +464,7 @@ data class Traits(
                 interactText = entry["interact_text"].nonEmptyText() ?: "",
                 equipSlot = entry["equip_item_slot"].text,
                 dropSlot = entry["drop_item_slot"].text,
+                dropOffset = entry["drop_item_y_offset"].float(0f),
                 giveItem = entry["give_item"].boolean(false),
                 takeItem = entry["take_item"].boolean(false),
             )

@@ -1,7 +1,11 @@
 package org.koremc.world
 
 import org.koremc.entity.Death
+import org.koremc.entity.PLAYER_RIDER
+import org.koremc.entity.Rider
 import org.koremc.entity.Seen
+import org.koremc.entity.exitPosition
+import org.koremc.entity.ridePosition
 import org.koremc.registry.BiomeDefinition
 import org.koremc.registry.BlockState
 import org.koremc.registry.ItemStacks
@@ -20,6 +24,14 @@ import kotlin.test.assertTrue
 /** A source of chance that always rolls the least it can, so every chance goal passes. */
 private object Least : Random() {
     override fun nextBits(bitCount: Int) = 0
+}
+
+/** A source of chance that always rolls the most it can. */
+private object Most : Random() {
+    override fun nextBits(bitCount: Int) = (1 shl (bitCount - 1)) - 1
+    override fun nextInt(until: Int) = until - 1
+    override fun nextInt(from: Int, until: Int) = until - 1
+    override fun nextFloat() = 0.999f
 }
 
 /** Cows, pigs, sheep and chickens, running their entity files. */
@@ -398,6 +410,67 @@ class MobsTest {
     }
 
     @Test
+    fun `a pig takes a player once saddled, a player in front of a mob, and only the families its seats let on`() {
+        val pig = world.spawnMob(MobKind.PIG, Vec3(0.5f, ground, 0.5f))
+        val steve = Rider(1000, PLAYER_RIDER, player = true)
+        assertFalse(assertNotNull(pig.seats).canAdd(steve), "unsaddled, only a baby zombie rides it")
+        pig.runEvent("minecraft:on_saddled")
+        val seats = assertNotNull(pig.seats)
+        assertTrue(seats.add(steve))
+        assertFalse(seats.add(Rider(1001, PLAYER_RIDER, player = true)), "it seats one")
+        assertEquals(1, pig.riders)
+        // The seat, 0.63 up, with the player's eyes 1.62 over their feet and sat 0.4 lower.
+        val offset = seats.seatOffset(1000)
+        assertEquals(0.63f + 1.62f - 0.4f, offset[1], 1e-5f)
+        // Turned a quarter, a seat ahead of it is off to its side.
+        val turned = ridePosition(floatArrayOf(0f, 0f, 0f), 90f, floatArrayOf(0f, 0f, 1f))
+        assertEquals(-1f, turned[0], 1e-5f)
+        assertEquals(0f, turned[2], 1e-5f)
+    }
+
+    @Test
+    fun `a rider gets off beside a mob at rest, on the ground`() {
+        val pig = world.spawnMob(MobKind.PIG, Vec3(0.5f, ground, 0.5f))
+        val seat = floatArrayOf(0.5f, ground + 1.85f, 0.5f)
+        val exit = world.mobTerrain.exitPosition(PLAYER_RIDER, pig.mover.position, floatArrayOf(0f, 0f, 0f), seat, ground + pig.height)
+        // At rest it counts as going west, so its right is north: the rider lands a block north, their eyes over the ground.
+        assertEquals(0.5f, exit[0], 1e-5f)
+        assertEquals(-0.5f, exit[2], 1e-5f)
+        assertEquals(ground + 1.62f + 0.001f, exit[1], 1e-4f)
+    }
+
+    @Test
+    fun `a ridden pig walks where its rider looks while they hold a carrot on a stick, and faster boosted`() {
+        val pig = world.spawnMob(MobKind.PIG, Vec3(0.5f, ground, 0.5f))
+        pig.runEvent("minecraft:on_saddled")
+        assertNotNull(pig.seats).add(Rider(1000, PLAYER_RIDER, player = true))
+        // Looking east, a yaw of -90, with nothing in hand, it goes its own way, slowly.
+        val bare = Seen(1000, floatArrayOf(0.5f, ground + 1f, 0.5f), yaw = -90f)
+        repeat(40) { world.tickMobs(items, Least, listOf(bare)) }
+        assertTrue(pig.position.x < 3f, "it went to ${pig.position} by itself")
+
+        val stick = Seen(1000, floatArrayOf(0.5f, ground + 1f, 0.5f), held = "minecraft:carrot_on_a_stick", yaw = -90f)
+        // It turns at most 5 degrees a tick, half the way each time, to face where its rider looks.
+        repeat(30) { world.tickMobs(items, Least, listOf(stick)) }
+        assertEquals(-90f, pig.yaw, 1f)
+        val from = pig.position.x
+        repeat(40) { world.tickMobs(items, Least, listOf(stick)) }
+        val walked = pig.position.x - from
+        assertTrue(walked > 2f, "it went $walked east")
+
+        val boosted = assertNotNull(pig.boost("minecraft:carrot_on_a_stick"))
+        assertEquals(2, boosted.damage)
+        assertEquals("minecraft:fishing_rod", boosted.replace)
+        assertNull(pig.boost("minecraft:carrot_on_a_stick"), "it's boosting already")
+        val start = pig.position.x
+        repeat(40) { world.tickMobs(items, Least, listOf(stick)) }
+        assertTrue(pig.sprinting)
+        assertTrue(pig.position.x - start > walked * 1.5f, "boosted it went ${pig.position.x - start}, against $walked")
+        repeat(30) { world.tickMobs(items, Least, listOf(stick)) }
+        assertFalse(pig.sprinting, "the boost is over")
+    }
+
+    @Test
     fun `lightning turns a mooshroom brown and back unhurt, and hurts and burns a cow`() {
         val mooshroom = world.spawnMob(MobKind.MOOSHROOM, Vec3(0.5f, ground, 0.5f), random = Random(2))
         assertEquals(0, mooshroom.variant, "red")
@@ -434,6 +507,102 @@ class MobsTest {
         assertEquals(4, back.variant)
         assertFalse(back.baby)
         assertEquals(3f, back.maxHealth)
+    }
+
+    @Test
+    fun `a rabbit fleeing a player hops away without turning back for the path points it hops past`() {
+        val rabbit = world.spawnMob(MobKind.RABBIT, Vec3(0.5f, ground, 0.5f), random = Random(4))
+        rabbit.runEvent("grow_up")
+        val player = listOf(Seen(1000, floatArrayOf(4.5f, ground, 0.5f)))
+        var furthest = rabbit.position.x
+        repeat(100) { t ->
+            world.tickMobs(items, Random(t), player)
+            furthest = minOf(furthest, rabbit.position.x)
+            assertTrue(rabbit.position.x - furthest < 0.1f, "at ${t + 1} it went back to ${rabbit.position.x} from $furthest")
+        }
+        assertTrue(furthest < -3f, "it fled to $furthest")
+    }
+
+    @Test
+    fun `a horse draws its own health, speed and jump strength from its file's ranges, and carries a saddle and armour`() {
+        val horse = world.spawnMob(MobKind.HORSE, Vec3(0.5f, ground, 0.5f), random = Random(7))
+        repeat(20) { horse.runEvent("minecraft:spawn_adult") }
+        assertTrue(horse.maxHealth in 15f..30f && horse.health == horse.maxHealth, "health ${horse.health} of ${horse.maxHealth}")
+        assertTrue(horse.movement in 0.1125f..0.3375f, "movement ${horse.movement}")
+        val (jump, most) = assertNotNull(horse.jumpStrength)
+        assertTrue(jump in 0.4f..1f && most == 1f, "jump $jump of $most")
+        assertEquals(2, horse.inventory.size)
+        assertFalse(horse.tamed)
+    }
+
+    @Test
+    fun `a wild horse throws a player who rides it while its temper holds, rearing up, and a fed one is tamed`() {
+        val horse = world.spawnMob(MobKind.HORSE, Vec3(0.5f, ground, 0.5f), random = Most)
+        horse.runEvent("minecraft:spawn_adult")
+        val news = mutableListOf<MobNews>()
+        // A saddle on a wild horse is refused: it rears up.
+        assertEquals(false, horse.feedMount("minecraft:saddle", news))
+        assertTrue(horse.standing)
+        assertTrue(news.any { it.sound == "mad" })
+
+        val steve = Rider(1000, PLAYER_RIDER, player = true)
+        assertTrue(assertNotNull(horse.seats).add(steve))
+        var thrown: List<MobNews> = emptyList()
+        repeat(60) { thrown = world.tickMobs(items, Least) }
+        // The most it draws is 99, its temper too: a draw at the temper throws its rider.
+        assertEquals(0, horse.riders)
+        assertTrue(thrown.any { it.mob == horse && it.doing == MobDoing.TAME_FAILED })
+        assertEquals(99 + 5, horse.temper)
+
+        assertEquals(true, horse.feedMount("minecraft:golden_apple", news))
+        assertEquals(99 + 5 + 10, horse.temper)
+        assertTrue(assertNotNull(horse.seats).add(steve))
+        var tamed: List<MobNews> = emptyList()
+        repeat(60) { tamed = world.tickMobs(items, Least) }
+        assertTrue(tamed.any { it.mob == horse && it.doing == MobDoing.TAMED })
+        assertTrue(horse.tamed)
+        assertEquals(1000L, horse.owner)
+        assertEquals(1, horse.riders, "a tamed horse keeps its rider")
+        assertFalse(horse.clientDriven(1000), "unsaddled, its rider's client doesn't drive it")
+    }
+
+    @Test
+    fun `a tame horse saddled is its rider's client's to drive, and its armour shows on its body`() {
+        val horse = world.spawnMob(MobKind.HORSE, Vec3(0.5f, ground, 0.5f), random = Random(3))
+        horse.runEvent("minecraft:spawn_tame_adult")
+        assertTrue(horse.tamed)
+        assertNull(horse.putInSlot(0, items.of("minecraft:saddle")))
+        assertTrue(horse.traits.flag(8), "saddled")
+        assertTrue("minecraft:saddle" in horse.inventoryItems)
+        horse.putInSlot(1, items.of("minecraft:iron_horse_armor"))
+        assertEquals("minecraft:iron_horse_armor", horse.bodyArmour?.item?.name)
+
+        assertTrue(assertNotNull(horse.seats).add(Rider(1000, PLAYER_RIDER, player = true)))
+        assertTrue(horse.clientDriven(1000))
+        assertFalse(horse.clientDriven(1001))
+        horse.drive(Vec3(4.5f, ground, 2.5f), 30f)
+        world.tickMobs(items, Least)
+        assertEquals(Vec3(4.5f, ground, 2.5f), horse.position, "it stays where its rider's client put it")
+        assertEquals(30f, horse.yaw)
+
+        // Shears take the saddle off: it's unsaddled.
+        assertEquals("minecraft:saddle", horse.putInSlot(0, null)?.item?.name)
+        assertFalse(horse.traits.flag(8))
+        assertFalse(horse.clientDriven(1000))
+    }
+
+    @Test
+    fun `a tame horse shows its window's container, two slots, and a ridden one doesn't turn its head to its rider`() {
+        val horse = world.spawnMob(MobKind.HORSE, Vec3(0.5f, ground, 0.5f), random = Random(3))
+        horse.runEvent("minecraft:spawn_tame_adult")
+        val shown = org.koremc.mobExtra(horse)
+        assertTrue(org.koremc.protocol.ByteItem(org.koremc.protocol.ActorDataId.CONTAINER_TYPE, 12) in shown)
+        assertTrue(org.koremc.protocol.IntItem(org.koremc.protocol.ActorDataId.CONTAINER_SIZE, 2) in shown)
+
+        assertNotNull(horse.seats).add(Rider(1000, PLAYER_RIDER, player = true))
+        val rider = listOf(Seen(1000, floatArrayOf(0.5f, ground + 1.85f, 0.5f), yaw = 90f))
+        repeat(200) { world.tickMobs(items, Least, rider) }
+        assertEquals(horse.yaw, horse.headYaw, 1f)
     }
 
     private companion object {

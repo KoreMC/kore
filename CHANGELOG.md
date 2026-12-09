@@ -20,6 +20,16 @@ Each release, newest first, with the client version it's for. What's done since 
   water, panic and run from whoever hurt them, come together and breed when in love, follow a player holding their food, strolling
   about, preferring grass, while babies keep near a grown one, look at players near them and about, and sheep eat grass, leaving
   dirt. Riding goals come with riding
+- Horses, from their entity file: each draws its own health, speed and jump strength. Riding a wild one tries to tame it every
+  three seconds, by its temper, which feeding it lowers: it throws its rider and rears up, or is tamed. A tame horse takes a saddle
+  and armour by hand, through its window, which a rider opens with their inventory key and anyone crouching beside it does, and
+  shears take them off. Its armour shows, and a saddled one is its rider's client's to drive, jumps and all. Horses keep what they
+  drew and carry when saved, and drop it when they die
+- Rabbits no longer hop back and forth while fleeing: a hop carried them past the point they aimed for, and they turned back for it
+- Players ride mobs whose entity files let them, everyone seeing who rides what: a saddled pig takes a player who uses it
+  empty handed, walks where they look while they hold a carrot on a stick, and runs faster for a while when they use it, which wears
+  the stick into a fishing rod. Players get off as their client asks, landing beside it, and are let off as they die, teleport or
+  leave. Mobs show their file's marks, as a saddle
 - Lightning reaches mobs near where it strikes, hurting them and setting them burning, unless their entity file says otherwise:
   it turns a red mooshroom brown and a brown one red
 - `/summon` takes a spawn event, as Bedrock's does, run from the mob's entity file: `/summon mooshroom ~ ~ ~ minecraft:become_brown_adult`

@@ -296,9 +296,14 @@ private fun savedMob(mob: Mob, id: Long): NbtMap {
         .putString("Name", HEALTH).putFloat("Base", mob.maxHealth).putFloat("Current", mob.health)
         .putFloat("Max", mob.maxHealth).putFloat("Min", 0f)
         .build()
+    // A horse's own speed and jump strength, which it drew, go with its health.
+    val movement = mob.mover.ownSpeed?.let { attribute(MOVEMENT, it, Float.MAX_VALUE) }
+    val jump = mob.jumpStrength?.let { (strength, most) -> attribute(JUMP, strength, most) }
     return actor(entity, id, mob.position, mob.velocity, mob.onGround)
         .putList("Rotation", NbtType.FLOAT, listOf(mob.yaw, 0f))
-        .putList("Attributes", NbtType.COMPOUND, listOf(health))
+        .putList("Attributes", NbtType.COMPOUND, listOfNotNull(health, movement, jump))
+        .putList("ChestItems", NbtType.COMPOUND, mob.inventory.toList().mapIndexedNotNull { slot, stack -> stack?.let { ItemStacks.nbtOf(it, slot) } })
+        .apply { mob.temper?.let { putInt("Temper", it) } }
         .putList("definitions", NbtType.STRING, definitions)
         .putCompound("properties", properties.build())
         .putBoolean("IsBaby", mob.baby)
@@ -315,8 +320,14 @@ private fun savedMob(mob: Mob, id: Long): NbtMap {
         .build()
 }
 
+/** An attribute as the game saves one, at [value] from 0 to [most]. */
+private fun attribute(name: String, value: Float, most: Float) =
+    NbtMap.builder().putString("Name", name).putFloat("Base", value).putFloat("Current", value).putFloat("Max", most).putFloat("Min", 0f).build()
+
 /** The name the game saves health under, among an entity's attributes, and how long Kore's babies have to grow up. */
 private const val HEALTH = "minecraft:health"
+private const val MOVEMENT = "minecraft:movement"
+private const val JUMP = "minecraft:horse.jump_strength"
 private const val GROWING = "KoreGrowingFor"
 
 /**
@@ -324,7 +335,7 @@ private const val GROWING = "KoreGrowingFor"
  * [savedMob] has it, or as the game itself saved it, which says a baby is
  * one by the definitions it has.
  */
-private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, velocity: Vec3) {
+private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, velocity: Vec3, items: ItemStacks) {
     val properties = data.getCompound("properties", NbtMap.EMPTY)
     val climate = CLIMATE_VARIANTS.indexOf(properties.getString(CLIMATE_VARIANT, "")).coerceAtLeast(0)
     val voice = kind.voices.indexOf(properties.getString(SOUND_VARIANT, "")).coerceAtLeast(0)
@@ -332,9 +343,15 @@ private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, ve
     val baby = data.getBoolean("IsBaby", false) || "+${kind.entity}_baby" in definitions
     val yaw = data.getList("Rotation", NbtType.FLOAT, emptyList()).firstOrNull() ?: 0f
     val colour = data.getByte("Color", 0).toInt().coerceIn(0, COLOURS.size - 1)
-    val mob = addMob(Mob(newEntityId(), kind, position, yaw, climate, voice, baby, colour, mobDefinition(kind)))
+    val mob = addMob(Mob(newEntityId(), kind, position, yaw, climate, voice, baby, colour, mobDefinition(kind), itemTags = itemTags))
     mob.restoreGroups(definitions.filter { it != "+${kind.entity}" })
-    val health = data.getList("Attributes", NbtType.COMPOUND, emptyList()).find { it.getString("Name") == HEALTH }?.getFloat("Current", mob.maxHealth)
+    val attributes = data.getList("Attributes", NbtType.COMPOUND, emptyList())
+    fun base(name: String) = attributes.find { it.getString("Name") == name }?.getFloat("Base", Float.NaN)?.takeIf { it.isFinite() }
+    mob.restoreMount(
+        maxHealth = base(HEALTH).takeIf { mob.traits.health.let { (low, high) -> low < high } }, speed = base(MOVEMENT), jump = base(JUMP),
+        carried = data.getList("ChestItems", NbtType.COMPOUND, emptyList()).mapNotNull(items::fromNbt), temper = data.getInt("Temper", Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE },
+    )
+    val health = attributes.find { it.getString("Name") == HEALTH }?.getFloat("Current", mob.maxHealth)
     mob.restore(
         health ?: mob.maxHealth, data.getInt(GROWING, GROW_UP_TICKS), data.getBoolean("Sheared", false), data.getInt("InLove", 0),
         data.getInt("BreedCooldown", 0), data.getShort("Fire", 0).toInt(),
@@ -384,7 +401,7 @@ internal fun FlatWorld.restoreActor(data: NbtMap, items: ItemStacks): Boolean {
         }
         else -> {
             val kind = MobKind.of(data.getString("identifier")) ?: return false
-            restoreMob(kind, data, position, velocity)
+            restoreMob(kind, data, position, velocity, items)
         }
     }
     return true

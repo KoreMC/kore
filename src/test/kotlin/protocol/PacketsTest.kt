@@ -144,7 +144,7 @@ class PacketsTest {
     }
 
     @Test
-    fun `player auth input is read as far as the movement`() {
+    fun `player auth input is read as far as the movement, with the keys pressed and what the player rides`() {
         val packet = Unpooled.buffer()
             .writeVarUInt(144)
             .writeFloatLE(12.5f).writeFloatLE(-90f) // Pitch and yaw
@@ -164,6 +164,7 @@ class PacketsTest {
                 pitch = 12.5f, yaw = -90f, headYaw = -89f, Vec3(16.5f, -58.375f, -3.25f), Vec3(0.25f, 0f, -0.125f), tick = 1234,
                 // Moving forward is a flag Kore doesn't act on, so it's left out.
                 inputs = setOf(InputFlag.SNEAKING, InputFlag.START_SPRINTING),
+                moveVector = 0f to 1f,
             ),
             decodeClientPacket(ByteBufUtil.getBytes(packet)),
         )

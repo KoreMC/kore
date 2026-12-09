@@ -35,6 +35,8 @@ import org.koremc.protocol.RemoveActor
 import org.koremc.protocol.Respawn
 import org.koremc.protocol.SetActorData
 import org.koremc.protocol.SetActorMotion
+import org.koremc.registry.vanillaData
+import org.koremc.protocol.actorLink
 import org.koremc.protocol.ShowArmour
 import org.koremc.protocol.ShowEquipment
 import org.koremc.protocol.Text
@@ -348,6 +350,64 @@ class PlayersTest {
         // Fed again, it's still in love, and eats nothing.
         steve.usesOn(cow.id, held = WHEAT, slot = 2)
         assertEquals(1, steve.session.heldStack?.count)
+    }
+
+    @Test
+    fun `a player gets on a saddled pig empty handed, which everyone sees, sits on it as it goes, and gets off as their client asks`() {
+        world.entities = vanillaData.entities
+        val steve = Client(1, "Steve", "1111")
+        val alex = Client(2, "Alex", "2222")
+        val pig = world.spawnMob(MobKind.PIG, Vec3(1.5f, -63f, 0.5f), random = game.random)
+        pig.runEvent("minecraft:on_saddled")
+        tick()
+        clients.forEach { it.session.syncMobs() }
+        steve.received()
+        alex.received()
+
+        steve.usesOn(pig.id, held = 0)
+        assertEquals(pig.id, steve.session.riding)
+        clients.forEach {
+            it.session.followVehicle()
+            it.session.syncLinks()
+        }
+        val on = actorLink(pig.id, steve.entityId, on = true).encode()
+        assertTrue(steve.received().any { it.contentEquals(on) }, "Steve rides it")
+        assertTrue(alex.received().any { it.contentEquals(on) }, "Alex sees him on it")
+        // Their eyes are on its seat: 0.63 up, sat 0.4 low.
+        assertEquals(-63f + 0.63f + 1.62f - 0.4f, steve.session.position.y, 1e-4f)
+
+        // Once shown, the link isn't sent again.
+        clients.forEach { it.session.syncLinks() }
+        assertTrue(steve.received().none { it.contentEquals(on) })
+
+        steve.sends(ByteBufUtil.getBytes(Unpooled.buffer().writeVarUInt(33).writeByte(3).writeVarULong(pig.id)))
+        assertNull(steve.session.riding)
+        assertEquals(0, pig.riders)
+        clients.forEach { it.session.syncLinks() }
+        val off = actorLink(pig.id, steve.entityId, on = false).encode()
+        assertTrue(steve.received().any { it.contentEquals(off) })
+        assertTrue(alex.received().any { it.contentEquals(off) })
+    }
+
+    @Test
+    fun `a rider asking for their inventory on a tame horse gets its window, saying what its saddle and armour slots take`() {
+        world.entities = vanillaData.entities
+        val steve = Client(1, "Steve", "1111")
+        val horse = world.spawnMob(MobKind.HORSE, Vec3(1.5f, -63f, 0.5f), random = game.random)
+        horse.runEvent("minecraft:spawn_tame_adult")
+        tick()
+        steve.session.syncMobs()
+        steve.received()
+
+        steve.usesOn(horse.id, held = 0)
+        assertEquals(horse.id, steve.session.riding)
+        steve.received()
+        steve.sends(ByteBufUtil.getBytes(Unpooled.buffer().writeVarUInt(33).writeByte(6).writeVarULong(steve.entityId)))
+        // UpdateEquip, packet 81, opens the horse screen, type 12.
+        val equip = steve.received().first { it[0] == 81.toByte() }
+        assertEquals(12, equip[2].toInt())
+        val nbt = String(equip, Charsets.ISO_8859_1)
+        assertTrue("minecraft:saddle" in nbt && "minecraft:iron_horse_armor" in nbt, "it names the slots' items")
     }
 
     @Test

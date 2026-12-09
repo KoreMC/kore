@@ -298,13 +298,13 @@ private const val MOB_ARMOR_EQUIPMENT = 32
  * head down, as the server shows it with `MobArmorEquipment`. A player
  * wears nothing on the body slot, which is for animals' armour.
  */
-data class ShowArmour(val entityId: Long, val armour: List<ItemStack?>) : ServerPacket {
+data class ShowArmour(val entityId: Long, val armour: List<ItemStack?>, val body: ItemStack? = null) : ServerPacket {
     override val id get() = MOB_ARMOR_EQUIPMENT
 
     override fun encodeBody(out: ByteBuf) {
         out.writeVarULong(entityId)
         for (slot in 0 until ARMOUR_SLOTS) out.writeItemInstance(armour.getOrNull(slot))
-        out.writeItemInstance(null) // The body
+        out.writeItemInstance(body) // An animal's armour
     }
 
     private companion object {

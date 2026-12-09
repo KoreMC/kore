@@ -119,7 +119,8 @@ private val INPUT_FLAGS = InputFlag.entries.associateBy(InputFlag::id)
  * now. It arrives every tick once the player is in the world. Some actions
  * ride along with it, so the server sees them in step with the movement:
  * using an item on a block, a request to change items, and the steps of
- * breaking a block. Kore reads as far as those; vehicles come after.
+ * breaking a block. After those, what the player rides: the vehicle's
+ * turn and, for a horse their client drives, which one.
  */
 data class PlayerAuthInput(
     val pitch: Float,
@@ -137,6 +138,12 @@ data class PlayerAuthInput(
     val itemUse: InventoryTransaction? = null,
     val stackRequest: StackRequest? = null,
     val blockActions: List<BlockAction> = emptyList(),
+    /** The keys they press to move, sideways and forwards, -1 to 1. */
+    val moveVector: Pair<Float, Float> = 0f to 0f,
+    /** The pitch and yaw of what they ride, if they ride something. */
+    val vehicleRotation: Pair<Float, Float>? = null,
+    /** The unique ID of the vehicle their client moves, a horse they steer, whose place [position] then is. */
+    val predictedVehicle: Long? = null,
 ) : ClientPacket {
     /** Whether the player only moved this tick, with no action riding along. */
     val onlyMoves get() = itemUse == null && stackRequest == null && blockActions.isEmpty()
@@ -157,6 +164,8 @@ data class LoadingScreen(val type: Int) : ClientPacket {
 data class Interact(val action: Int, val targetRuntimeId: Long) : ClientPacket {
     companion object {
         const val OPEN_INVENTORY = 6
+        /** The player asking to get off what they ride. */
+        const val STOP_RIDING = 3
     }
 }
 
@@ -501,7 +510,7 @@ private fun decodePlayerAuthInput(buffer: ByteBuf): PlayerAuthInput {
     val pitch = buffer.readFloatLE()
     val yaw = buffer.readFloatLE()
     val position = buffer.readVec3()
-    buffer.skipBytes(8) // Move vector
+    val moveVector = buffer.readFloatLE() to buffer.readFloatLE()
     val headYaw = buffer.readFloatLE()
     val inputs = buffer.readList { readVarInt() }.mapNotNullTo(EnumSet.noneOf(InputFlag::class.java)) { INPUT_FLAGS[it] }
     buffer.readVarUInt() // Input mode: mouse, touch, gamepad and so on
@@ -514,7 +523,10 @@ private fun decodePlayerAuthInput(buffer: ByteBuf): PlayerAuthInput {
     val itemUse = if (buffer.readBoolean()) buffer.readPackedItemUse() else null
     val stackRequest = if (buffer.readBoolean()) buffer.readStackRequest() else null
     val blockActions = if (buffer.readBoolean()) buffer.readList { readBlockAction() } else emptyList()
-    return PlayerAuthInput(pitch, yaw, headYaw, position, delta, tick, inputs, itemUse, stackRequest, blockActions)
+    // What follows, the player's vehicle, isn't there in tests' shorter inputs.
+    val vehicleRotation = if (buffer.isReadable && buffer.readBoolean()) buffer.readFloatLE() to buffer.readFloatLE() else null
+    val predictedVehicle = if (buffer.isReadable && buffer.readBoolean()) buffer.readVarLong() else null
+    return PlayerAuthInput(pitch, yaw, headYaw, position, delta, tick, inputs, itemUse, stackRequest, blockActions, moveVector, vehicleRotation, predictedVehicle)
 }
 
 /** Reads [packet] as a client on [version] lays it out. */

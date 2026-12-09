@@ -34,12 +34,15 @@ object Goals {
             "eat_block" -> EatBlockGoal(v)
             "avoid_mob_type" -> AvoidMobTypeGoal(v)
             "raid_garden" -> RaidGardenGoal(v)
+            "controlled_by_player" -> ControlledByPlayerGoal(v)
+            "run_around_like_crazy" -> RunAroundLikeCrazyGoal(v)
+            "player_ride_tamed" -> PlayerRideTamedGoal()
             else -> null
         }
     }
 
     /** Whether Kore runs a behaviour component. */
-    fun runs(name: String) = name in setOf("float", "panic", "breed", "tempt", "follow_parent", "random_stroll", "look_at_player", "random_look_around", "eat_block", "avoid_mob_type", "raid_garden")
+    fun runs(name: String) = name in setOf("float", "panic", "breed", "tempt", "follow_parent", "random_stroll", "look_at_player", "random_look_around", "eat_block", "avoid_mob_type", "raid_garden", "controlled_by_player", "run_around_like_crazy", "player_ride_tamed")
 }
 
 internal fun JsonElement?.at(key: String) = this?.obj?.get(key)
@@ -433,7 +436,8 @@ class LookAtPlayerGoal(v: JsonElement? = null) : Goal(LOOK) {
     }
 
     override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
-        if (cx.random.nextFloat() >= probability) return false
+        // A ridden mob looks where it's going, not round at its rider.
+        if (mob.seated.isNotEmpty() || cx.random.nextFloat() >= probability) return false
         val m = mob.mover
         val b = m.bounds()
         fun inside(p: FloatArray) = (0..2).all { p[it] >= b[it] - distance && p[it] <= b[it + 3] + distance }
@@ -444,6 +448,7 @@ class LookAtPlayerGoal(v: JsonElement? = null) : Goal(LOOK) {
 
     override fun canContinue(mob: GoalMob, cx: GoalContext): Boolean {
         val seen = target?.let { cx.world.find(it) } ?: return false
+        if (mob.seated.isNotEmpty()) return false
         return seen.visible && seen.health > 0f && dist2(mob.mover.position, seen.feet) <= distance * distance && inView(mob.mover, seen) && timer > 0
     }
 
@@ -475,9 +480,9 @@ class RandomLookGoal(v: JsonElement? = null) : Goal(LOOK) {
     private var yaw = 0f
     private var timer = 0
 
-    override fun canUse(mob: GoalMob, cx: GoalContext) = probability > cx.random.nextFloat()
+    override fun canUse(mob: GoalMob, cx: GoalContext) = mob.seated.isEmpty() && probability > cx.random.nextFloat()
 
-    override fun canContinue(mob: GoalMob, cx: GoalContext) = timer >= 0
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = mob.seated.isEmpty() && timer >= 0
 
     override fun start(mob: GoalMob, cx: GoalContext) {
         val (low, high) = angle

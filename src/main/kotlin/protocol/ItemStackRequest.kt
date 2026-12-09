@@ -29,6 +29,8 @@ object ContainerName {
     const val FURNACE_FUEL = 24
     const val FURNACE_INGREDIENT = 25
     const val FURNACE_RESULT = 26
+    /** A mount's saddle and armour slots. */
+    const val HORSE_EQUIP = 27
     const val HOTBAR = 28
     const val INVENTORY = 29
     const val SHULKER_BOX = 30

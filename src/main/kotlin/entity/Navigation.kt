@@ -87,8 +87,13 @@ fun Mover.pathSettings(): PathSettings {
     )
 }
 
-/** Whether the navigation may mark nodes reached: on the ground, in a liquid, or a climber against a wall. */
-private fun Mover.canUpdatePath() = onGround || inWater || inLava || nav.climbs && bumped
+/**
+ * Whether the navigation may mark nodes reached: on the ground, in a
+ * liquid, or a climber against a wall, or a hopper mid-hop. A rabbit's
+ * hop carries it further than a node, so counting only where it lands, it
+ * turned back in the air for nodes it had passed and hopped to and fro.
+ */
+private fun Mover.canUpdatePath() = onGround || inWater || inLava || nav.climbs && bumped || controls.hopper.jumping
 
 /** Whether it could find any way towards a point. */
 fun Mover.canPathTo(finder: PathFinder, at: FloatArray) = nav.kind != NavKind.FLOAT && finder.find(pathSettings(), at) != null

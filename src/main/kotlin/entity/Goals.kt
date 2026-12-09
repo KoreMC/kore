@@ -120,6 +120,8 @@ interface GoalMob {
     /** Something rides it, or it rides something. */
     val ridden: Boolean get() = false
     val riding: Boolean get() = false
+    /** Who rides it, first rider first. */
+    val seated: List<Rider> get() = emptyList()
     /** Fires a trigger of its definition's, such as `on_eat` or `on_tempt_start`. */
     fun runTrigger(trigger: Trigger) {}
     /** Works out a Molang value as it stands. */

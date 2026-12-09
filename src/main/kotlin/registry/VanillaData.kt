@@ -52,6 +52,8 @@ data class VanillaData(
     val entities: EntityDefinitions = EntityDefinitions.NONE,
     /** The game's entity loot tables, by path. */
     val loot: LootTables = LootTables.NONE,
+    /** The items in each item tag. */
+    val itemTags: Map<String, Set<String>> = emptyMap(),
 ) {
     companion object {
         /**
@@ -82,6 +84,7 @@ data class VanillaData(
                 voxelShapes = readVoxelShapes(directory.resolve("voxel_shapes.json").readText()),
                 entities = EntityDefinitions.read(directory.resolve("entities")),
                 loot = LootTables.read(directory.resolve("entity_loot.json")),
+                itemTags = tags,
             )
         }
     }

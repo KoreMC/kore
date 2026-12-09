@@ -26,6 +26,12 @@ enum class ActorDataId(val id: Int) {
     EFFECT_AMBIENCE(9),
     /** The firework a rocket is, as its item's NBT, which the client bursts it into the stars of. */
     DISPLAY_FIREWORK(16),
+    /** A mount's container: its window's type, its slots, and the slots a point of its strength adds. */
+    CONTAINER_TYPE(44),
+    CONTAINER_SIZE(45),
+    CONTAINER_STRENGTH_SLOTS(46),
+    /** A horse's flags, as its mad bit, under the firework's number. */
+    HORSE_FLAGS(16),
     /** What potion a tipped arrow shows it's tipped with, past the plain potions, as its number and 1, as a byte. */
     CUSTOM_DISPLAY(18),
     /** What potion a tipped arrow's tipped with, or a thrown potion is, by its number, as a short. */
@@ -52,6 +58,13 @@ enum class ActorDataId(val id: Int) {
     FLAGS_2(92),
     /** The effects whose particles show around an actor, packed into a long. */
     VISIBLE_MOB_EFFECTS(131),
+    /** Where a rider sits on what it rides, from the vehicle's position, as a vector. */
+    SEAT_OFFSET(56),
+    /** Whether a rider's turning is held, and by how many degrees, and how far the seat turns it. */
+    SEAT_LOCK_ROTATION(57),
+    SEAT_LOCK_DEGREES(58),
+    SEAT_ROTATION_OFFSET(59),
+    SEAT_ROTATION_DEGREES(60),
 }
 
 /** Bits in an actor's [ActorDataId.FLAGS]: what it's doing, and what the game should do with it. */
@@ -59,6 +72,8 @@ enum class ActorFlag(val bit: Int) {
     ON_FIRE(0),
     SNEAKING(1),
     SPRINTING(3),
+    /** A horse rearing up on its back legs. */
+    STANDING(39),
     /** A mob in love, fed, which gives off hearts. */
     IN_LOVE(7),
     /** A young mob, drawn small with a big head. */
@@ -108,6 +123,8 @@ data class FloatItem(override val id: ActorDataId, val value: Float) : DataItem
 
 data class LongItem(override val id: ActorDataId, val value: Long) : DataItem
 
+data class Vec3Item(override val id: ActorDataId, val value: org.koremc.world.Vec3) : DataItem
+
 data class StringItem(override val id: ActorDataId, val value: String) : DataItem
 
 data class NbtItem(override val id: ActorDataId, val value: NbtMap) : DataItem
@@ -147,6 +164,7 @@ private const val FLOAT = 3
 private const val STRING = 4
 private const val COMPOUND = 5
 private const val LONG = 7
+private const val VEC3 = 8
 
 /** [items] as an actor's synced data list, as both `SetActorData` and the packets adding actors carry it. */
 internal fun ByteBuf.writeActorData(items: List<DataItem>): ByteBuf {
@@ -160,6 +178,7 @@ internal fun ByteBuf.writeActorData(items: List<DataItem>): ByteBuf {
             is IntItem -> writeType(INT).writeVarInt(item.value)
             is FloatItem -> writeType(FLOAT).writeFloatLE(item.value)
             is LongItem -> writeType(LONG).writeVarLong(item.value)
+            is Vec3Item -> writeType(VEC3).writeFloatLE(item.value.x).writeFloatLE(item.value.y).writeFloatLE(item.value.z)
             is StringItem -> writeType(STRING).writeString(item.value)
             is NbtItem -> writeType(COMPOUND).writeNbt(item.value)
         }

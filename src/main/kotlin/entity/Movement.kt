@@ -148,8 +148,18 @@ class Mover(traits: Traits, x: Float, y: Float, z: Float, val kind: String = "")
     /** It bumped into something sideways this tick. */
     val bumped get() = horizontal[0] || horizontal[1]
 
-    /** Its movement attribute, at least 0. */
-    fun speed() = max(0f, ownSpeed ?: traits.body.movement)
+    /** Its movement attribute, at least 0, by [speedScale]. */
+    fun speed() = max(0f, ownSpeed ?: traits.body.movement) * speedScale
+
+    /** What a boost multiplies its movement by: 1 when it isn't boosting. */
+    var speedScale = 1f
+
+    /**
+     * The speed setting a mob steered by its rider's control item travels by
+     * on the ground this tick, its movement's base, not the boosted value.
+     * Taken by the move.
+     */
+    var steerGround: Float? = null
 
     /** Gravity as it is now: the float navigation turns it off for good. */
     fun hasGravity() = traits.gravity && nav.kind != NavKind.FLOAT
@@ -234,6 +244,7 @@ class Mover(traits: Traits, x: Float, y: Float, z: Float, val kind: String = "")
         delta.fill(0f)
         senseTravel(terrain)
         setTravelSpeed(terrain)
+        steerGround = null
         travelMove(terrain)
         position.copyInto(prePosition)
         for (axis in 0..2) delta[axis] += velocity[axis]
@@ -273,7 +284,7 @@ class Mover(traits: Traits, x: Float, y: Float, z: Float, val kind: String = "")
         travelSpeed = when (travel) {
             Travel.GROUND -> {
                 val k = AIR_FRICTION / groundFriction(terrain)
-                (controls.walkSpeed ?: speed()) * k * k * k
+                (controls.walkSpeed ?: steerGround ?: speed()) * k * k * k
             }
             Travel.AIR -> body.flying
             Travel.WATER -> body.underwater

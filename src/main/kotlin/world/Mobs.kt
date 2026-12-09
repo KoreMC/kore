@@ -1,6 +1,10 @@
 package org.koremc.world
 
+import org.koremc.entity.BoostItem
 import org.koremc.entity.Brain
+import org.koremc.entity.Vehicle
+import org.koremc.entity.HORSE_CLASS
+import org.koremc.entity.bodyArmour
 import org.koremc.entity.Filter
 import org.koremc.entity.PlayerView
 import org.koremc.entity.Deals
@@ -26,6 +30,7 @@ import org.koremc.entity.Seen
 import org.koremc.entity.Trigger
 import org.koremc.entity.aiTick
 import org.koremc.entity.stopNav
+import org.koremc.registry.ItemStack
 import org.koremc.registry.ItemStacks
 import kotlin.math.ceil
 import kotlin.math.abs
@@ -43,6 +48,22 @@ private const val DYING_TICKS = 20
 
 /** How hard a hit knocks a mob back, across and up, in blocks a tick. */
 private const val MOB_KNOCKBACK = 0.4f
+
+/** How long a player rides an untamed mount before each try, and how long a horse is mad and stands. */
+private const val TAME_RIDE_TICKS = 60
+private const val MAD_TICKS = 30
+private const val STAND_TICKS = 20
+
+/** A horse's mad bit, in its flags, and the marker flags of a tame and a saddled mob. */
+private const val HORSE_MAD = 128
+private const val TAMED_FLAG = 28
+private const val SADDLED_FLAG = 8
+
+/** A horse's sound when it rears up. */
+private const val MAD = "mad"
+
+/** How much faster a sprint makes a boosted mob. */
+private const val SPRINT_BOOST = 1.3f
 
 /** The family lightning is to the damage sensors it reaches, how much it hurts, and how long it sets what it hurts burning, in ticks. */
 private const val LIGHTNING_FAMILY = "lightning"
@@ -180,6 +201,7 @@ enum class MobKind(
         food = setOf("minecraft:golden_carrot", "minecraft:carrot", "minecraft:dandelion"),
         loot = listOf(Loot("minecraft:rabbit_hide", 0, 1), Loot("minecraft:rabbit", 0, 1, "minecraft:cooked_rabbit")),
     ),
+    HORSE("minecraft:horse", "Horse", 30f, 1.4f, 1.6f, climate = false, voices = emptyList(), food = emptySet(), loot = listOf(Loot("minecraft:leather", 0, 2))),
     ;
 
     /** Whether Kore had it before mobs ran their files, so it starts as Kore's always did, grown or a baby, never by chance. */
@@ -198,7 +220,7 @@ enum class MobKind(
 }
 
 /** What happened to a mob that those around it see: hurt, dying, hearts, as one in love or born has, or a sheep bowing its head to eat grass. */
-enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS }
+enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS, TAME_FAILED, TAMED }
 
 /**
  * Something a mob did this tick, for those around: a [sound], by the name
@@ -218,7 +240,9 @@ class Minds(val terrain: MobTerrain, val finder: PathFinder, val world: GoalWorl
 }
 
 /** The world a mob's definition runs its events and tests in. */
-private class MobProbeWorld(override val random: Random) : ProbeWorld
+private class MobProbeWorld(override val random: Random, private val tags: Map<String, Set<String>>) : ProbeWorld {
+    override fun itemTagged(item: String, tag: String) = item in tags[tag].orEmpty()
+}
 
 /**
  * A mob, one of the game's farm animals: of [kind], from its [climate], by
@@ -244,8 +268,10 @@ class Mob(
     override val definition: EntityDefinition = plainDefinition(kind),
     /** The chance its file's events roll by. */
     random: Random = Random.Default,
+    /** The items in each item tag, which its filters ask of, as horse armour. */
+    itemTags: Map<String, Set<String>> = emptyMap(),
 ) : GoalMob, EntityView {
-    private val probeWorld = MobProbeWorld(random)
+    private val probeWorld = MobProbeWorld(random, itemTags)
     private val run = DefinedEntity(definition)
     override val brain = Brain()
 
@@ -265,6 +291,256 @@ class Mob(
         run.init(if (baby) EntityDefinition.BORN else grown, probe())
         mover.traits = run.traits
         if (!kind.original) this.baby = run.traits.baby
+    }
+
+    /** Its own most health, speed and jump strength, as a new mob draws them from its file's ranges, or null for its file's own. */
+    internal var ownMaxHealth: Float? = null
+    internal var ownJump: Float? = null
+
+    /** A new mob's draw of what its file gives as ranges, a horse's health, speed and jump, as the game's spawn does. */
+    private fun drawAttributes(random: Random) {
+        val (low, high) = traits.health
+        if (low < high) ownMaxHealth = low + random.nextInt((high - low).toInt() + 1)
+        val (slow, fast) = traits.speed
+        if (slow < fast) mover.ownSpeed = slow + random.nextFloat() * (fast - slow)
+        traits.jumpStrength?.let { (weak, strong) -> if (weak < strong) ownJump = weak + random.nextFloat() * (strong - weak) }
+        health = maxHealth
+    }
+
+    /** Its movement, as those who see it are told it: its own, or its file's. */
+    val movement get() = mover.ownSpeed ?: traits.body.movement
+
+    /** Its jump strength and the most its file gives, if it's a horse that jumps. */
+    val jumpStrength get() = traits.jumpStrength?.let { (weak, strong) -> (ownJump ?: weak).let { it to maxOf(strong, it) } }
+
+    /** What it carries, `minecraft:equippable`'s slots first, as a saddle and horse armour. */
+    var inventory: Array<ItemStack?> = emptyArray()
+        private set
+
+    private fun inventorySize() = maxOf(traits.equippable.size, traits.inventory?.size ?: 0)
+
+    /** What it carries, by name, as filters ask, with nothing in empty slots. */
+    override val inventoryItems get() = inventory.mapNotNull { it?.item?.name }
+
+    /** The equip slot of [slot] of its inventory, if it's one. */
+    internal fun equipSlot(slot: Int) = traits.equippable.getOrNull(slot)
+
+    /**
+     * Puts [stack] in [slot] of what it carries, or takes it out with null,
+     * running the slot's equip or unequip event as the game does when what's
+     * there changes. Returns what was there.
+     */
+    internal fun putInSlot(slot: Int, stack: ItemStack?): ItemStack? {
+        if (slot !in inventory.indices) return stack
+        val was = inventory[slot]
+        inventory[slot] = stack
+        if (was?.item?.name != stack?.item?.name) {
+            val equip = equipSlot(slot)
+            val trigger = if (stack != null && equip?.takes(stack.item.name) == true) equip.onEquip else equip?.onUnequip
+            trigger?.let { runTrigger(it, Other.Nobody) }
+            reshaped = true
+            // Only body armour shows on it: a saddle shows by its flag.
+            if (listOfNotNull(was, stack).any { bodyArmour(it.item.name) }) armourChanged = true
+        }
+        return was
+    }
+
+    /** Whether what it wears on its body changed, for those who see it. */
+    internal var armourChanged = false
+
+    /** What it wears on its body: horse armour from its equip slots. */
+    val bodyArmour get() = inventory.take(traits.equippable.size).firstOrNull { it != null && bodyArmour(it.item.name) }
+
+    /** A horse's temper, drawn once taming asks, and how long a player has sat on it untamed. */
+    internal var temper: Int? = null
+        private set
+    private var riddenFor = 0
+
+    private fun temper(random: Random): Int {
+        val tame = traits.tamemount ?: return 0
+        return temper ?: (if (tame.minTemper >= tame.maxTemper) tame.minTemper else tame.minTemper + random.nextInt(tame.maxTemper - tame.minTemper)).also { temper = it }
+    }
+
+    /** Puts back what a saved mount drew and carried: its own most health, speed and jump, what's in each slot, and its temper. */
+    internal fun restoreMount(maxHealth: Float?, speed: Float?, jump: Float?, carried: List<Pair<Int, ItemStack>>, temper: Int?) {
+        maxHealth?.let { ownMaxHealth = it }
+        speed?.let { mover.ownSpeed = it }
+        jump?.let { if (traits.jumpStrength != null) ownJump = it }
+        // Straight in, with no equip events: the groups they ran are saved already.
+        for ((slot, stack) in carried) if (slot in inventory.indices) inventory[slot] = stack
+        this.temper = temper
+    }
+
+    /** Whether it's tame, by its file's `minecraft:is_tamed`. */
+    val tamed get() = traits.flag(TAMED_FLAG)
+
+    /**
+     * `minecraft:tamemount`'s feeding, as the game's MountTamingComponent: a
+     * mount no one rides takes [held]'s temper, if it's a feed item, or
+     * refuses it, rearing up, if it's one it rejects. True if fed, false if
+     * refused, null if it's neither.
+     */
+    internal fun feedMount(held: String, news: MutableList<MobNews>): Boolean? {
+        val tame = traits.tamemount ?: return null
+        if (ridden || dead) return null
+        tame.feed[held]?.let { add ->
+            temper = temper(rideRandom) + add
+            return true
+        }
+        if (held !in tame.reject) return null
+        makeMad(news)
+        return false
+    }
+
+    /**
+     * The game's tickMountTamingComponent: a player who has ridden it untamed
+     * for three seconds is thrown off by a draw at or above its temper, which
+     * goes up, and it rears up; a lower draw tames it to them.
+     */
+    private fun tameTick(news: MutableList<MobNews>) {
+        val tame = traits.tamemount ?: return
+        val rider = seats?.riders?.firstOrNull()
+        if (rider == null) {
+            riddenFor = 0
+            return
+        }
+        if (tamed || !rider.player || ++riddenFor < TAME_RIDE_TICKS) return
+        riddenFor = 0
+        val temper = temper(rideRandom)
+        val draw = if (tame.minTemper >= tame.maxTemper) tame.minTemper else tame.minTemper + rideRandom.nextInt(tame.maxTemper - tame.minTemper)
+        if (draw >= temper) {
+            this.temper = temper + tame.attemptTemperMod
+            seats?.remove(rider.id)
+            makeMad(news)
+            news += MobNews(this, doing = MobDoing.TAME_FAILED)
+            return
+        }
+        owner = rider.id
+        news += MobNews(this, doing = MobDoing.TAMED)
+        tame.tameEvent?.let { runTrigger(it, Other.Nobody) }
+    }
+
+    /** Who tamed it, by their entity ID. */
+    var owner: Long? = null
+        internal set
+
+    /** The chance taming draws by. */
+    private val rideRandom = random
+
+    /** A horse's flags, the game's actor data 16, and how long it's been mad and standing. */
+    var horseFlags = 0
+        private set
+    private var mad = 0
+    private var stand = 0
+
+    /** Whether it stands on its back legs, rearing up. */
+    val standing get() = stand > 0
+
+    /**
+     * The game's Horse::makeMad: a horse rears up, mad for a moment-and-a-half,
+     * with its mad sound. Only the horse family rears.
+     */
+    internal fun makeMad(news: MutableList<MobNews>) {
+        if (kind.entity !in HORSE_CLASS) return
+        stand = 1
+        mad = 1
+        horseFlags = horseFlags or HORSE_MAD
+        reshaped = true
+        news += MobNews(this, sound = MAD)
+    }
+
+    /** A horse's mad flag and its rearing count down. */
+    private fun horseTick() {
+        if (mad > 0 && mad++ >= MAD_TICKS) {
+            mad = 0
+            horseFlags = horseFlags and HORSE_MAD.inv()
+            reshaped = true
+        }
+        if (stand > 0 && stand++ >= STAND_TICKS) {
+            stand = 0
+            reshaped = true
+        }
+    }
+
+    /** Whether [player]'s client drives it: a tame, saddled horse with them in its controlling seat, as the game lets a client predict one. */
+    fun clientDriven(player: Long): Boolean {
+        val seats = seats ?: return false
+        if (kind.entity !in HORSE_CLASS || !tamed || !traits.flag(SADDLED_FLAG)) return false
+        return seats.riders.getOrNull(seats.rules.controllingSeat)?.id == player
+    }
+
+    /** Whether its rider's client moved it this tick, so it doesn't move itself. */
+    private var driven = false
+
+    /**
+     * Its rider's client moving it to [at], facing [yaw], as a client drives
+     * a horse it predicts: it takes the place for this tick in place of its
+     * own move.
+     */
+    internal fun drive(at: Vec3, yaw: Float) {
+        if (!at.x.isFinite() || !at.y.isFinite() || !at.z.isFinite()) return
+        mover.position[0] = at.x
+        mover.position[1] = at.y
+        mover.position[2] = at.z
+        mover.velocity.fill(0f)
+        fallDistance = 0f
+        this.yaw = yaw
+        driven = true
+    }
+
+    /** Who rides it, by its file's `minecraft:rideable`, while it has one, or anyone still does. */
+    internal var seats: Vehicle? = null
+        private set
+
+    /** Its seats take up the rules its file gives it now, keeping who rides it. */
+    private fun seatsFromTraits() {
+        val rules = traits.rideable
+        seats = when {
+            rules != null -> seats?.also { it.rules = rules } ?: Vehicle(rules)
+            seats?.riders.isNullOrEmpty() -> null
+            else -> seats
+        }
+    }
+
+    override val seated get() = seats?.riders.orEmpty()
+    override val riders get() = seated.size
+    override val ridden get() = seated.isNotEmpty()
+
+    /** A boost from its rider's boost item, `minecraft:boostable`'s: the ticks so far, its length, and how much faster. */
+    private class Boost(var time: Int, val total: Int, val multiplier: Float)
+
+    private var boost: Boost? = null
+
+    /** It sprints while a boost lasts, as everyone sees. */
+    var sprinting = false
+        private set
+
+    /**
+     * Its rider's use of [held], a carrot on a stick for a pig: a boostable
+     * mob not boosting yet starts, its file's multiplier on its movement
+     * until the boost's length is out. The boost item it took, whose wear
+     * and replacement the rider's stack takes, or null.
+     */
+    internal fun boost(held: String): BoostItem? {
+        val boostable = traits.boostable ?: return null
+        if (boost != null || dead) return null
+        val item = boostable.items.firstOrNull { it.item == held } ?: return null
+        // It first counts the tick after, as the game's system does.
+        boost = Boost(-1, boostable.duration, boostable.multiplier)
+        return item
+    }
+
+    /** The game's BoostableSystem: once the boost has run its length it ends, and it sprints while it lasts, which shows, and is faster still. */
+    private fun boostTick() {
+        val now = boost ?: return
+        val t = now.time++
+        if (t >= now.total) boost = null
+        val running = t in 0 until now.total
+        if (running != sprinting) {
+            sprinting = running
+            reshaped = true
+        }
+        mover.speedScale = boost?.let { (1f + it.multiplier) * if (sprinting) SPRINT_BOOST else 1f } ?: 1f
     }
 
     override val identifier get() = kind.entity
@@ -291,8 +567,8 @@ class Mob(
     val headYaw get() = mover.headYaw
     val pitch get() = mover.pitch
 
-    /** Its most health, as its file has it. */
-    val maxHealth get() = traits.maxHealth
+    /** Its most health, its own draw or its file's. */
+    val maxHealth get() = ownMaxHealth ?: traits.maxHealth
 
     override var health = run.traits.maxHealth
         internal set
@@ -410,6 +686,7 @@ class Mob(
         // New traits may be a new coat or size, which those who see it are shown.
         if (mover.traits !== run.traits) reshaped = true
         mover.traits = run.traits
+        seatsFromTraits()
         if (!kind.original && baby != run.traits.baby) {
             baby = run.traits.baby
             growingFor = if (baby) GROW_UP_TICKS else 0
@@ -488,7 +765,13 @@ class Mob(
         if (dead) return if (++dying < DYING_TICKS) emptyList() else null
         if (position.y < MIN_Y - MOB_VOID_DEPTH) return null
         sinceHurt++
-        val acts = live(world, minds, news)
+        boostTick()
+        horseTick()
+        tameTick(news)
+        val acts = if (driven) emptyList<GoalAct>().also {
+            driven = false
+            moved = true
+        } else live(world, minds, news)
         if (dead) return acts
         burn(world, news)
         if (dead) return acts
@@ -757,6 +1040,14 @@ class Mob(
         moved = false
         snapped = false
         reshaped = false
+        armourChanged = false
+    }
+
+    // Last, once every property has its start: what its file gives it to begin with.
+    init {
+        seatsFromTraits()
+        drawAttributes(random)
+        inventory = arrayOfNulls(inventorySize())
     }
 
     companion object {
@@ -800,7 +1091,7 @@ private val CLIMATE_EGGS = listOf("minecraft:egg", "minecraft:brown_egg", "minec
 fun FlatWorld.spawnMob(kind: MobKind, position: Vec3, yaw: Float = 0f, baby: Boolean = false, random: Random = Random.Default, variant: Int = climate.farmAnimals): Mob {
     val colour = if (kind == MobKind.SHEEP && !baby) weighted(SHEEP_COLOURS[variant], random) else WHITE
     val voice = if (kind.voices.isEmpty()) 0 else random.nextInt(kind.voices.size)
-    return addMob(Mob(newEntityId(), kind, position, yaw, if (kind.climate) variant else 0, voice, baby, colour, mobDefinition(kind), random))
+    return addMob(Mob(newEntityId(), kind, position, yaw, if (kind.climate) variant else 0, voice, baby, colour, mobDefinition(kind), random, itemTags))
 }
 
 private fun weighted(choices: List<Pair<Int, Int>>, random: Random): Int {
@@ -889,7 +1180,12 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
  * it. Babies drop nothing.
  */
 private fun FlatWorld.dropLoot(mob: Mob, items: ItemStacks, random: Random) {
-    if (mob.baby || !rules.doMobLoot) return
+    if (!rules.doMobLoot) return
+    // What it carries, a horse's saddle and armour, comes out where it died, unless it's kept.
+    if (mob.traits.inventory?.private != true) for (stack in mob.inventory.filterNotNull()) {
+        spawnItem(stack, mob.position, Vec3(random.nextDouble(-0.1, 0.1).toFloat(), 0.2f, random.nextDouble(-0.1, 0.1).toFloat()), pickupDelay = 10)
+    }
+    if (mob.baby) return
     val table = mob.traits.loot?.takeIf { loot[it] != null }
     val drops = if (table != null) {
         loot.roll(table, mob.death(), random).map { Triple(it.name, it.count, it.data) }

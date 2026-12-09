@@ -122,6 +122,9 @@ class FlatWorld(
     /** The game's entity loot tables, which its mobs drop by, if the world was given them. */
     var loot: LootTables = LootTables.NONE
 
+    /** The items in each item tag, which mobs' filters ask of, as horse armour. */
+    var itemTags: Map<String, Set<String>> = emptyMap()
+
     /** The blocks as mobs' bodies and pathfinding read them, and the ticks their minds have had, which they time things by. */
     internal val mobTerrain by lazy { MobTerrain(this) }
     internal val mobFinder by lazy { PathFinder(mobTerrain) }

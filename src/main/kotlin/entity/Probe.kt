@@ -31,6 +31,9 @@ interface EntityView {
     /** What it wears, head, chest, legs, feet and body, `minecraft:air` where nothing. */
     val armour: List<String> get() = emptyList()
 
+    /** What its inventory holds, by name, a horse's saddle and armour. */
+    val inventoryItems: List<String> get() = emptyList()
+
     /** Its colour, by its place in [DYE_COLOURS]. */
     val colour: Int get() = traits.colour ?: 0
     val tags: Set<String> get() = emptySet()
@@ -68,6 +71,9 @@ interface ProbeWorld {
 
     /** The time of day, 0 to 23999. */
     val timeOfDay: Int get() = 0
+
+    /** Whether [item] is among the item tag [tag]'s, as `minecraft:horse_armor`. */
+    fun itemTagged(item: String, tag: String): Boolean = false
 
     /** The tags of the biome [entity] is in, or null if it isn't known. */
     fun biomeTags(entity: EntityView): Set<String>? = null
@@ -198,6 +204,7 @@ class Probe(
             "is_mark_variant" -> subject?.let { op.compare((it.traits.markVariant ?: 0).toFloat(), test.numberValue(0f)) }
             "has_tag" -> subject?.let { flag(test.textValue in it.tags) }
             "has_equipment" -> hasEquipment(test, subject, player)
+            "has_equipment_tag" -> hasEquipment(test, subject, player, tagged = true)
             "bool_property" -> property(test, subject, PropertyKind.BOOL)
             "enum_property" -> property(test, subject, PropertyKind.ENUM)
             "int_property" -> property(test, subject, PropertyKind.INT)
@@ -220,17 +227,19 @@ class Probe(
         }
     }
 
-    private fun hasEquipment(test: FilterTest, subject: EntityView?, player: PlayerView?): Boolean? {
-        val wanted = itemName(test.textValue)
+    private fun hasEquipment(test: FilterTest, subject: EntityView?, player: PlayerView?, tagged: Boolean = false): Boolean? {
+        val wanted = if (tagged) test.textValue else itemName(test.textValue)
         val domain = test.domainText
         val armourSlot = ARMOUR_DOMAINS.indexOf(domain)
         val worn = when {
             domain == "" || domain == "hand" || domain == "main_hand" || domain == "any" -> listOf(subject?.heldItem ?: player?.heldItem ?: return null)
             domain == "armor" -> subject?.armour ?: player?.armour ?: return null
             armourSlot >= 0 -> listOf((subject?.armour ?: player?.armour ?: return null).getOrElse(armourSlot) { AIR })
+            domain == "inventory" -> subject?.inventoryItems ?: return null
             else -> return null
         }
-        return test.operator.compare(worn.any { matches(wanted, it) }, true)
+        val has = if (tagged) worn.any { world.itemTagged(it, wanted) } else worn.any { matches(wanted, it) }
+        return test.operator.compare(has, true)
     }
 
     private fun property(test: FilterTest, subject: EntityView?, kind: PropertyKind): Boolean? {

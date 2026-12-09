@@ -330,6 +330,8 @@ class WorldStorage private constructor(
             entities: EntityDefinitions = EntityDefinitions.NONE,
             /** The game's entity loot tables, which the world's mobs drop by. */
             loot: LootTables = LootTables.NONE,
+            /** The items in each item tag, which mobs' filters ask of. */
+            itemTags: Map<String, Set<String>> = emptyMap(),
         ): WorldStorage {
             Files.createDirectories(directory)
             val levelDatFile = directory.resolve("level.dat")
@@ -358,6 +360,7 @@ class WorldStorage private constructor(
             storage.world = FlatWorld(blocks, layers.layers, layers.biome, storage, spawn, traits, climate, levelDat.seed).apply {
                 this.entities = entities
                 this.loot = loot
+                this.itemTags = itemTags
                 time = levelDat.time
                 gameTime = levelDat.gameTime
                 rules = GameRules(levelDat.gameRules)
