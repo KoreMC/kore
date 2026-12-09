@@ -19,7 +19,7 @@
 ---
 
 > [!WARNING]
-> Kore is in early development. Players can join a flat world, build, mine, craft, wire up redstone and pistons, and play together, and the world is saved. Mobs are on their way: farm animals, mounts, zombies and skeletons run from the game's own entity files, from spawn eggs and `/summon`, but nothing spawns on its own yet.
+> Kore is in early development. Players can join a flat world, build, mine, craft, wire up redstone and pistons, and play together, and the world is saved. Mobs are on their way: farm animals, mounts and the first monsters (zombies, husks, drowned, skeletons, strays, spiders and creepers) run from the game's own entity files. Animals and monsters spawn on their own, and leads and llama caravans work.
 > Follow the [milestones](#-milestones) to see where things stand.
 
 ## 🧭 Philosophy
@@ -128,7 +128,7 @@ Packages leave out the common root, so `org.koremc.network` lives in `src/main/k
 - [x] Health, damage and respawning
 - [x] Hunger and eating
 - [x] Players fighting each other
-- [ ] Mobs: farm animals, horses and other mounts, zombies and skeletons so far
+- [ ] Mobs: farm animals, mounts, leads, and the overworld's first monsters so far
 - [ ] The rest of the game's commands
 
 ## 🤝 Contributing
