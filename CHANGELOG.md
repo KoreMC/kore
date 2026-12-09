@@ -59,6 +59,11 @@ Each release, newest first, with the client version it's for. What's done since 
   close; a drowned's trident gives nothing back. A zombie kept under water for 30 seconds shakes and turns into one 15 seconds
   later, keeping what it holds and wears
 - Mobs' timers now run, as their files' `minecraft:timer` says, and a transformation waits out its delay
+- Leads. Used on a mob whose file lets it be led, a lead ties it to the player, who sees it run between them; used again,
+  it comes off and drops. A led mob walks after its holder past 4 blocks, is pulled past 6, and the lead breaks, dropping, past
+  10, or when its holder dies. One whose holder leaves waits for them, across restarts too. Clicking a fence ties the player's led mobs to it, with a knot, which is saved: hitting the
+  knot or breaking the fence lets them go, and using the knot takes them back. A lead drops when its mob dies
+- Llama caravans: a llama joins a led llama, or the last of a caravan, within 9 blocks, following it, up to ten
 - Picking a mob gives its spawn egg, as picking a block gives the block: from the inventory, or in creative, a new one
 - Mobs' entity files now sense what's around them: how bright it is, their target coming near or getting away, and anger running out
 - Rabbits no longer hop back and forth while fleeing: a hop carried them past the point they aimed for, and they turned back for it

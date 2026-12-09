@@ -49,6 +49,7 @@ import org.koremc.protocol.BlockActorData
 import org.koremc.protocol.BlockEvent
 import org.koremc.protocol.BlockPick
 import org.koremc.protocol.ActorPick
+import org.koremc.protocol.AddLeashKnot
 import org.koremc.protocol.BookAction
 import org.koremc.protocol.BookEdit
 import org.koremc.protocol.ByteItem
@@ -208,6 +209,14 @@ import org.koremc.world.ARROW_DAMAGE
 import org.koremc.world.ATTACK_EXHAUSTION
 import org.koremc.world.ArrowShot
 import org.koremc.world.Blast
+import org.koremc.world.LEAD
+import org.koremc.world.breakKnot
+import org.koremc.world.dropLead
+import org.koremc.world.knotAt
+import org.koremc.world.knotOn
+import org.koremc.world.leashedTo
+import org.koremc.world.middleOf
+import org.koremc.world.takesLead
 import org.koremc.world.exposure
 import org.koremc.world.awayFrom
 import org.koremc.world.explosionImpact
@@ -3017,6 +3026,12 @@ class Session(
 
     private fun onClick(use: ItemUse) {
         val clicked = world.stateAt(use.position)
+        // A fence clicked ties the player's leads to it.
+        if (clicked != null && takesLead(clicked.name) && world.features.mobs && !dead && gameMode != GameMode.SPECTATOR && tieLeads(use.position)) {
+            send(Animate(Animate.SWING_ARM, entityId, swingSource = INTERACT_SWING))
+            viewers().forEach { it.showSwing(entityId, INTERACT_SWING) }
+            return
+        }
         // With something in hand, sneaking passes over what a block does when it's clicked, but not what the item does to it.
         val blockFirst = !sneaking || use.heldItem == 0
         if (!use.predictedToWork) {
@@ -3942,6 +3957,20 @@ class Session(
      * has: they appear, in their potion's colour, shrink as they do, and go.
      * Run once a tick.
      */
+    /** The leash knots the client's been shown. */
+    private val shownKnots = HashSet<Long>()
+
+    /** Shows the client the leash knots on fences in the chunks it has: they appear, and go. Run once a tick, before mobs, whose leads they hold. */
+    fun syncKnots() {
+        if (state != State.IN_GAME) return
+        val inView = world.knots.filter { it.value.chunk in sentChunks }
+        val packets = shownKnots.filter { it !in inView }.map(::RemoveActor).toMutableList<ServerPacket>()
+        for ((id, pos) in inView) if (id !in shownKnots) packets += AddLeashKnot(id, knotAt(pos))
+        shownKnots.retainAll(inView.keys)
+        shownKnots += inView.keys
+        if (packets.isNotEmpty()) send(*packets.toTypedArray())
+    }
+
     fun syncClouds() {
         if (state != State.IN_GAME) return
         val inView = world.clouds.filter { it.position.toBlockPos().chunk in sentChunks }
@@ -4227,7 +4256,7 @@ class Session(
     internal fun seenByMobs() = Seen(
         entityId, floatArrayOf(feet.x, feet.y, feet.z), held = heldStack?.item?.name ?: AIR, offhand = inventory.offhand[0]?.stack?.item?.name ?: AIR,
         visible = gameMode != GameMode.SPECTATOR && effects[Effect.INVISIBILITY] == null, health = vitals.health, pitch = pitch, yaw = yaw,
-        creative = gameMode == GameMode.CREATIVE,
+        creative = gameMode == GameMode.CREATIVE, uuid = player?.uuid?.toString().orEmpty(),
     )
 
     private fun look() = Look(
@@ -4732,6 +4761,14 @@ class Session(
         if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
         val reach = if (gameMode == GameMode.CREATIVE) CREATIVE_ATTACK_REACH else ATTACK_REACH
         world.projectiles.find { it.id == use.target }?.let { return deflect(it, reach) }
+        // A knot hit comes off its fence, letting go of the leads tied to it.
+        world.knots[use.target]?.let { pos ->
+            if (eyes().distanceTo(knotAt(pos)) <= KNOT_REACH) {
+                world.breakKnot(use.target, game.items, game.random)
+                showAround(listOf(pos to LevelSoundEvent("leashknot.break", knotAt(pos), -1)))
+            }
+            return
+        }
         world.mobWith(use.target)?.let { mob ->
             if (world.features.mobs && !mob.dead && use.target in shownMobs && eyes().distanceTo(mob.position) <= reach) strikeMob(mob)
             return
@@ -4834,6 +4871,21 @@ class Session(
     private fun interactWith(use: ItemUseOnEntity) {
         if (dead || gameMode == GameMode.SPECTATOR || !world.features.mobs) return
         if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
+        // A knot used hands the leads tied to it to the player, and comes off.
+        world.knots[use.target]?.let { pos ->
+            if (eyes().distanceTo(knotAt(pos)) > KNOT_REACH) return
+            val tied = world.leashedTo(use.target)
+            tied.forEach { it.leashHolder = entityId }
+            // The same click, or holding it, doesn't tie them straight back to the fence.
+            untiedAt = world.mobTicks
+            world.knots.remove(use.target)
+            val sounds = listOf(pos to LevelSoundEvent("leashknot.break", knotAt(pos), -1)) + listOfNotNull((pos to LevelSoundEvent("lead.leash", middleOf(feet, playerHeight()), -1)).takeIf { tied.isNotEmpty() })
+            showAround(sounds)
+            return
+        }
+        world.mobWith(use.target)?.takeIf { !it.dead && it.id in shownMobs && eyes().distanceTo(it.position) <= CREATIVE_ATTACK_REACH }?.let { mob ->
+            if (leash(mob)) return
+        }
         val mob = world.mobWith(use.target)?.takeIf { !it.dead && it.id in shownMobs } ?: return
         if (eyes().distanceTo(mob.position) > CREATIVE_ATTACK_REACH) return
         val held = heldStack
@@ -4895,6 +4947,56 @@ class Session(
         }
         viewers().showMobNews(news + sounds.map { MobNews(mob, sound = it) })
         log.debug("{} used {} on a {}", name, item, mob.kind.title)
+    }
+
+    /**
+     * A lead used on [mob], or the hand on one it holds: a lead in hand ties
+     * a mob that takes one and isn't led to the player, using it up but in
+     * creative, and the player's own takes it off, dropping it. Its file's
+     * leash and unleash events fire. Returns whether either happened.
+     */
+    private fun leash(mob: Mob): Boolean {
+        val leashable = mob.traits.leashable ?: return false
+        val at = middleOf(mob.position, mob.height)
+        when {
+            mob.leashHolder == null && heldStack?.item?.name == LEAD -> {
+                mob.caravanHead = null
+                mob.leashHolder = entityId
+                if (!creative) useUpHeld()
+                leashable.onLeash?.let { mob.runTrigger(it, seenAsOther()) }
+                showAround(listOf(at.toBlockPos() to LevelSoundEvent("lead.leash", at, -1)))
+            }
+            mob.leashHolder == entityId -> {
+                mob.leashHolder = null
+                world.dropLead(mob.position, game.items, game.random)
+                leashable.onUnleash?.let { mob.runTrigger(it, seenAsOther()) }
+                showAround(listOf(at.toBlockPos() to LevelSoundEvent("lead.unleash", at, -1)))
+            }
+            else -> return false
+        }
+        send(Animate(Animate.SWING_ARM, entityId, swingSource = INTERACT_SWING))
+        viewers().forEach { it.showSwing(entityId, INTERACT_SWING) }
+        log.debug("{} {} a {}", name, if (mob.leashHolder == entityId) "leashed" else "unleashed", mob.kind.title)
+        return true
+    }
+
+    /**
+     * The player clicking the fence at [pos]: the mobs they lead within
+     * reach of it are tied there, to a knot, one already there or a new one.
+     * Returns whether any were.
+     */
+    /** When the player last took leads off a knot, by the mobs' tick. */
+    private var untiedAt = Long.MIN_VALUE / 2
+
+    private fun tieLeads(pos: BlockPos): Boolean {
+        if (world.mobTicks - untiedAt < RETIE_WAIT) return false
+        val centre = Vec3(pos.x + 0.5f, pos.y + 0.5f, pos.z + 0.5f)
+        val near = world.leashedTo(entityId).filter { it.position.distanceTo(centre) <= (it.traits.leashable?.presets?.firstOrNull()?.max ?: 10f) }
+        if (near.isEmpty()) return false
+        val knot = world.knotOn(pos)
+        near.forEach { it.leashHolder = knot }
+        showAround(listOf(pos to LevelSoundEvent("leashknot.place", knotAt(pos), -1)))
+        return true
     }
 
     /** The player as a mob's filters see them, as the other in a use of something on it. */
@@ -5422,6 +5524,11 @@ class Session(
         val parameters = listOfNotNull(name, killer, weapon.takeIf { killer != null })
         leaveVehicle(land = false)
         dead = true
+        // The leads they held drop.
+        for (led in world.leashedTo(entityId)) {
+            led.leashHolder = null
+            world.dropLead(led.position, game.items, game.random)
+        }
         eating = null
         drawing = null
         loading = null
@@ -6062,7 +6169,8 @@ internal fun mobExtra(mob: Mob): List<DataItem> {
         )
     }.orEmpty()
     // A llama's strength, which its chest's size goes by.
-    val strength = mob.strength?.let { (value, most) -> listOf(IntItem(ActorDataId.STRENGTH, value), IntItem(ActorDataId.STRENGTH_MAX, most)) }.orEmpty()
+    val strength = mob.strength?.let { (value, most) -> listOf(IntItem(ActorDataId.STRENGTH, value), IntItem(ActorDataId.STRENGTH_MAX, most)) }.orEmpty() +
+        listOfNotNull(LongItem(ActorDataId.LEASH_HOLDER, mob.shownHolder ?: -1L).takeIf { mob.traits.leashable != null || mob.shownHolder != null })
     val target = LongItem(ActorDataId.TARGET, mob.brain.target ?: 0L).takeIf { mob.traits.attack != null || mob.traits.shooter != null }
     return listOfNotNull(horse, target) + container + strength
 }
@@ -6171,6 +6279,12 @@ internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData)
     forEach { it.containerBroke(broken.keys) }
     broken.forEach { (pos, block) -> game.dropBroken(pos, block, harvested = game.random.nextFloat() < 1f / blast.power) }
 }
+
+/** How near a player must be to hit or use a leash knot. */
+private const val KNOT_REACH = 6f
+
+/** How long after taking leads off a knot a fence click doesn't tie them back, in ticks. */
+private const val RETIE_WAIT = 10
 
 /** The explosion's burst of smoke, as the game shows it. */
 private const val EXPLOSION_PARTICLES = 2025
@@ -6581,6 +6695,7 @@ class Sessions(
         sessions.values.forEach { it.syncOrbs() }
         sessions.values.forEach { it.syncProjectiles() }
         sessions.values.forEach { it.syncClouds() }
+        sessions.values.forEach { it.syncKnots() }
         sessions.values.forEach { it.syncMobs() }
         game.world.mobs.forEach { it.shown() }
         sessions.values.forEach { it.syncWindow() }

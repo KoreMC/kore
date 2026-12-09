@@ -229,6 +229,9 @@ class FlatWorld(
     /** An ID for a new entity, unique among players and items alike. */
     fun newEntityId() = nextEntityId++
 
+    /** The leash knots on fences, by entity ID: where each is tied. */
+    val knots = linkedMapOf<Long, BlockPos>()
+
     private var nextStackId = 1
 
     /** An ID for a new stack of items, unique among every player's and every container's, which clients name stacks by. */

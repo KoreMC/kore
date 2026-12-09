@@ -148,6 +148,27 @@ data class AddEffectCloud(val entityId: Long, val position: Vec3, val radius: Fl
 }
 
 /** A lightning bolt striking, as the entity [entityId], which the client draws and flashes from [position] up. */
+/** A leash knot on a fence appearing to the client: the entity [entityId], at [position]. */
+data class AddLeashKnot(val entityId: Long, val position: Vec3) : ServerPacket {
+    override val id get() = ADD_ACTOR
+
+    override fun encodeBody(out: ByteBuf) {
+        out.writeVarLong(entityId)
+        out.writeVarULong(entityId)
+        out.writeString("minecraft:leash_knot")
+        out.writeVec3(position)
+        out.writeVec3(Vec3(0f, 0f, 0f))
+        out.writeFloatLE(0f).writeFloatLE(0f) // Pitch and yaw
+        out.writeFloatLE(0f) // Head yaw
+        out.writeFloatLE(0f) // Body yaw
+        out.writeVarUInt(0) // Attributes
+        out.writeActorData(listOf(flagsItem(emptySet())))
+        out.writeVarUInt(0) // Int properties
+        out.writeVarUInt(0) // Float properties
+        out.writeRidesNothing()
+    }
+}
+
 data class AddLightning(val entityId: Long, val position: Vec3) : ServerPacket {
     override val id get() = ADD_ACTOR
 

@@ -43,6 +43,8 @@ data class Seen(
     val mob: Boolean = false,
     /** A player in creative, whom monsters leave be. */
     val creative: Boolean = false,
+    /** Who they are, across sessions, by their UUID, which a lead they hold is saved by. */
+    val uuid: String = "",
     /** Its families, as `is_family` tests them: a player's is `player`. */
     val families: List<String> = if (mob) emptyList() else listOf("player"),
 ) {

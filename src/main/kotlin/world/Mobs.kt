@@ -78,6 +78,7 @@ private val ARMOURED_CAUSES = setOf("entity_attack", "projectile", "entity_explo
 private const val GEAR_DROP_CHANCE = 0.085f
 private const val PICKUP_REACH = 1.0f
 private const val IGNITED_FLAG = 10
+private const val LEASHED_FLAG = 30
 
 /** A creeper's hiss as its fuse is lit. */
 private const val FUSE = "fuse"
@@ -727,7 +728,7 @@ class Mob(
     }
 
     /** The marker flags it shows: its file's, and its sitting and its dash cooling down. */
-    val shownMarkers get() = traits.flags + listOfNotNull(SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming }, IGNITED_FLAG.takeIf { fuse > 0 })
+    val shownMarkers get() = traits.flags + listOfNotNull(SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming }, IGNITED_FLAG.takeIf { fuse > 0 }, LEASHED_FLAG.takeIf { shownHolder != null })
 
     /** How bright it is where it stands, 0 to 1, as its file's `is_brightness` tests. */
     private var light = 1f
@@ -752,6 +753,38 @@ class Mob(
 
     /** Ticks it's been with no player within its file's least despawn distance. */
     internal var lonely = 0
+
+    /** Who holds its lead: a player, a knot or a mob, by entity ID. */
+    var leashHolder: Long? = null
+        set(value) {
+            if (field != value) reshaped = true
+            // Let go of, it's nobody's to come back to.
+            if (value == null) leashOwner = null
+            field = value
+        }
+
+    /** The llama ahead of it in a caravan, which it follows on an unseen lead. */
+    var caravanHead: Long? = null
+        set(value) {
+            if (field != value) reshaped = true
+            field = value
+        }
+
+    /** The fence it's tied to, if it is, as it's saved. */
+    internal var tiedAt: BlockPos? = null
+
+    /** How fast it follows its caravan, and how long it may hurry to catch up. */
+    internal var caravanSpeed = 0f
+    internal var caravanCatchUp = 0
+
+    /** The fence it was saved tied to, tied again as it's first ticked. */
+    internal var pendingKnot: BlockPos? = null
+
+    /** Who those who see it see holding its lead. */
+    val shownHolder get() = leashHolder
+
+    /** The UUID of the player holding its lead, which it's saved by, and goes back to as they return. */
+    internal var leashOwner: String? = null
 
     /** Ticks its file's transformation has waited. */
     internal var transformingFor = 0
@@ -1664,6 +1697,7 @@ internal fun FlatWorld.mobDefinition(kind: MobKind): EntityDefinition = entities
  */
 fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, players: List<Seen> = emptyList()): List<MobNews> {
     val news = mutableListOf<MobNews>()
+    tickLeads(players, Minds(mobTerrain, mobFinder, GoalWorld(players), random), items, random)
     val darkness = skyDarkening()
     val minds = Minds(mobTerrain, mobFinder, GoalWorld(players, mobs.map { it.kin() }, ++mobTicks, skyDarkness = darkness, mobGriefing = rules.mobGriefing), random)
     val day = (time % DAY_TICKS) !in NIGHT
@@ -1676,6 +1710,8 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, playe
         }
         val acts = mob.tick(this, items, minds, news)
         if (acts == null) {
+            // A lead on one that dies drops where it was held: at the knot, if it was tied.
+            if (mob.dead && mob.leashHolder != null) dropLead(mob.leashHolder?.let { knots[it] }?.let(::knotAt) ?: mob.position, items, random)
             if (mob.dead) dropLoot(mob, items, random)
             removeMob(mob.id)
             continue

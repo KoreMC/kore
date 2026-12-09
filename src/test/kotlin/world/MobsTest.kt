@@ -739,6 +739,64 @@ class MobsTest {
     }
 
     @Test
+    fun `a led cow follows its holder, and the lead breaks and drops when they get too far`() {
+        val cow = world.spawnMob(MobKind.COW, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        cow.leashHolder = 1001
+        var player = Seen(1001, floatArrayOf(7.5f, ground, 0.5f))
+        repeat(100) { world.tickMobs(items, Random(it), listOf(player)) }
+        assertTrue(cow.position.x > 2f, "it came along: ${cow.position}")
+        assertEquals(1001L, cow.leashHolder)
+        player = Seen(1001, floatArrayOf(40.5f, ground, 0.5f))
+        world.tickMobs(items, Random(200), listOf(player))
+        assertNull(cow.leashHolder, "the lead broke")
+        assertTrue(world.items.any { it.stack.item.name == LEAD }, "and dropped")
+    }
+
+    @Test
+    fun `a lead a player holds waits while they're away and goes back to them as they return`() {
+        val cow = world.spawnMob(MobKind.COW, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        cow.leashHolder = 1001
+        world.tickMobs(items, Random(1), listOf(Seen(1001, floatArrayOf(2.5f, ground, 0.5f), uuid = "abc")))
+        repeat(20) { world.tickMobs(items, Random(2 + it)) }
+        assertEquals(1001L, cow.leashHolder, "kept while they're gone")
+        cow.leashHolder = null
+        cow.leashOwner = "abc"
+        world.tickMobs(items, Random(50), listOf(Seen(2002, floatArrayOf(2.5f, ground, 0.5f), uuid = "abc")))
+        assertEquals(2002L, cow.leashHolder, "back to them, by their new ID")
+        assertTrue(org.koremc.mobExtra(cow).none { it is LongItem && it.id == ActorDataId.LEASH_HOLDER && it.value == -1L })
+    }
+
+    @Test
+    fun `a mob tied to a fence stays tied, and goes free when the fence breaks`() {
+        val fence = BlockPos(3, ground.toInt(), 0)
+        world[fence] = world.blocks.defaultOf("minecraft:oak_fence")!!
+        val sheep = world.spawnMob(MobKind.SHEEP, Vec3(1.5f, ground, 0.5f), random = Random(1))
+        sheep.leashHolder = world.knotOn(fence)
+        repeat(40) { world.tickMobs(items, Random(it)) }
+        assertEquals(1, world.knots.size)
+        assertNotNull(sheep.leashHolder)
+        world[fence] = world.blocks.defaultOf("minecraft:air")!!
+        world.tickMobs(items, Random(99))
+        assertNull(sheep.leashHolder)
+        assertTrue(world.knots.isEmpty())
+    }
+
+    @Test
+    fun `llamas near a led one follow it in a caravan`() {
+        val lead = world.spawnMob(MobKind.LLAMA, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        val next = world.spawnMob(MobKind.LLAMA, Vec3(3.5f, ground, 0.5f), random = Random(2))
+        val last = world.spawnMob(MobKind.LLAMA, Vec3(6.5f, ground, 0.5f), random = Random(3))
+        listOf(lead, next, last).forEach { it.runEvent("minecraft:on_tame") }
+        lead.leashHolder = 1001
+        val player = Seen(1001, floatArrayOf(-2.5f, ground, 0.5f))
+        repeat(60) { world.tickMobs(items, Random(it), listOf(player)) }
+        // Whichever looked first joins first: one behind the led llama, the other behind it.
+        val heads = setOf(next.caravanHead, last.caravanHead)
+        assertTrue(lead.id in heads, "one follows the led llama: $heads")
+        assertTrue(next.id in heads || last.id in heads, "and the other follows that one: $heads")
+    }
+
+    @Test
     fun `a zombie kept under water turns into a drowned, keeping its gear`() {
         val water = world.blocks.defaultOf("minecraft:water")!!
         for (x in -2..2) for (z in -2..2) for (y in 0..3) world[BlockPos(x, ground.toInt() + y, z)] = water

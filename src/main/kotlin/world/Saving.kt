@@ -320,6 +320,8 @@ private fun savedMob(mob: Mob, id: Long): NbtMap {
         .putShort("Fire", minOf(mob.fireTicks, Short.MAX_VALUE.toInt()).toShort())
         .putFloat("FallDistance", mob.fallDistance)
         .putBoolean("Persistent", !mob.despawns)
+        .apply { mob.leashOwner?.takeIf { mob.leashHolder != null }?.let { putString("LeasherUUID", it) } }
+        .apply { mob.tiedAt?.takeIf { mob.leashHolder != null }?.let { putList("LeashFence", NbtType.INT, listOf(it.x, it.y, it.z)) } }
         .build()
 }
 
@@ -360,6 +362,8 @@ private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, ve
     for ((slot, stack) in data.getList("Armor", NbtType.COMPOUND, emptyList()).mapNotNull(items::fromNbt)) if (slot in worn.indices) worn[slot] = stack
     mob.restoreGear(held, worn.toList())
     if (data.containsKey("Persistent") && !data.getBoolean("Persistent")) mob.despawns = true
+    data.getString("LeasherUUID", "").takeIf { it.isNotEmpty() }?.let { mob.leashOwner = it }
+    data.getList("LeashFence", NbtType.INT, emptyList()).takeIf { it.size == 3 }?.let { mob.pendingKnot = BlockPos(it[0], it[1], it[2]) }
     mob.restoreLooks(int("Variant"), int("MarkVariant"), int("Strength"))
     val health = attributes.find { it.getString("Name") == HEALTH }?.getFloat("Current", mob.maxHealth)
     mob.restore(
