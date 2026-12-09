@@ -46,6 +46,10 @@ Each release, newest first, with the client version it's for. What's done since 
   away. Explosions, as the game's: blocks break by how much they hold back a blast, unless mobGriefing is off, some of them
   dropping, and players and mobs near are hurt by how near and open to it they are, and thrown. Lightning charges a creeper,
   doubling its blast
+- Monsters appear by themselves in the dark, unless the world's peaceful or doMobSpawning is off: zombies, skeletons,
+  spiders and creepers, in packs, 24 to 44 blocks from a player, on solid ground no block lights and the sky, less night, leaves
+  dim, until fifteen are near. A desert's zombies are mostly husks, and a snowy place's skeletons strays. They go when nobody's
+  near, at once past 128 blocks, and are saved as able to. Mobs that players spawn, breed or tame stay
 - Picking a mob gives its spawn egg, as picking a block gives the block: from the inventory, or in creative, a new one
 - Mobs' entity files now sense what's around them: how bright it is, their target coming near or getting away, and anger running out
 - Rabbits no longer hop back and forth while fleeing: a hop carried them past the point they aimed for, and they turned back for it

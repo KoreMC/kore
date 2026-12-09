@@ -487,6 +487,7 @@ import org.koremc.world.smokeDirection
 import org.koremc.world.snapsUp
 import org.koremc.world.songTitleIn
 import org.koremc.world.spawnAnimals
+import org.koremc.world.spawnMonsters
 import org.koremc.world.spawnMob
 import org.koremc.world.stepOn
 import org.koremc.world.storage
@@ -6117,7 +6118,11 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
     }
     val eaten = news.mapNotNull { it.changed }
     if (eaten.isNotEmpty()) showAround(world.packetsFor(Changes(emptyMap(), eaten.distinct())))
-    if (world.rules.doMobSpawning) world.spawnAnimals(filter { it.isInGame && !it.dead }.map { it.feet }, game.random)
+    if (world.rules.doMobSpawning) {
+        val feet = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }.map { it.feet }
+        world.spawnAnimals(feet, game.random)
+        world.spawnMonsters(feet, game.random)
+    }
 }
 
 internal fun Collection<Session>.tickClouds(game: GameData) {

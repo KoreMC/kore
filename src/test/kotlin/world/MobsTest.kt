@@ -739,6 +739,24 @@ class MobsTest {
     }
 
     @Test
+    fun `monsters appear in the dark at night, not by day, and only they go when nobody is near`() {
+        val player = Vec3(0.5f, ground, 0.5f)
+        world.time = 6000
+        repeat(400) { world.spawnMonsters(listOf(player), Random(it)) }
+        assertTrue(world.mobs.none { it.despawns }, "none by day")
+        world.time = 18000
+        val spawned = (0 until 400).flatMap { world.spawnMonsters(listOf(player), Random(it)) }
+        assertTrue(spawned.isNotEmpty(), "some at night")
+        assertTrue(spawned.all { it.despawns && it.position.distanceTo(player) >= 24f }, "away from the player")
+        assertTrue(world.mobs.count { it.despawns } <= 15 + 4, "up to the cap")
+        val cow = world.spawnMob(MobKind.COW, Vec3(200.5f, ground, 0.5f))
+        val far = Seen(1001, floatArrayOf(400f, ground, 0f))
+        world.tickMobs(items, Random(1), listOf(far))
+        assertTrue(world.mobs.none { it.despawns }, "the monsters went")
+        assertTrue(cow in world.mobs, "the cow stayed")
+    }
+
+    @Test
     fun `a creeper near a player hisses, swells and blows up, breaking blocks`() {
         val creeper = world.spawnMob(MobKind.CREEPER, Vec3(0.5f, ground, 0.5f), random = Random(1))
         val player = Seen(1001, floatArrayOf(2.5f, ground, 0.5f))

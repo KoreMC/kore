@@ -19,6 +19,8 @@ import org.koremc.entity.EntityDefinitions
 import org.koremc.entity.EntityView
 import org.koremc.entity.GoalAct
 import org.koremc.entity.GoalContext
+import org.koremc.entity.dist2
+import org.koremc.protocol.Difficulty
 import org.koremc.entity.boxDistance
 import org.koremc.entity.canSee
 import org.koremc.entity.GoalMob
@@ -719,6 +721,17 @@ class Mob(
     private var fuse = 0
     private var fuseEnd = 0
     override val fuseLit get() = fuse > 0
+
+    /**
+     * Whether it may go by itself, as its file's `minecraft:despawn` says:
+     * a monster that appeared in the dark, until it's tamed or ridden.
+     * Everything else stays.
+     */
+    var despawns = false
+        internal set
+
+    /** Ticks it's been with no player within its file's least despawn distance. */
+    internal var lonely = 0
 
     /** Ticks left of `minecraft:angry`, null while it isn't. */
     private var angryLeft: Int? = null
@@ -1595,6 +1608,10 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, playe
     for (mob in mobs.toList()) {
         mob.sense(difficulty.ordinal, day)
         if (!mob.geared) gear(mob, items, random)
+        if (despawned(mob, players, random)) {
+            removeMob(mob.id)
+            continue
+        }
         val acts = mob.tick(this, items, minds, news)
         if (acts == null) {
             if (mob.dead) dropLoot(mob, items, random)
@@ -1758,6 +1775,90 @@ fun FlatWorld.spawnAnimals(players: List<Vec3>, random: Random = Random.Default)
         }
     }
     return spawned
+}
+
+/**
+ * Whether [mob] goes, by its file's `minecraft:despawn`, as the game's
+ * do: at once past its furthest distance from every player, and past its
+ * least, after a while with nobody near, now and then. Only one that
+ * [Mob.despawns] goes, and nothing goes while nobody's in the world.
+ */
+private fun despawned(mob: Mob, players: List<Seen>, random: Random): Boolean {
+    val rule = mob.traits.despawn ?: return false
+    if (!mob.despawns || mob.tamed || mob.ridden || players.isEmpty()) return false
+    val nearest = players.minOf { kotlin.math.sqrt(dist2(mob.mover.position, it.feet)) }
+    if (rule.fromDistance && nearest > rule.maxDistance) return true
+    if (nearest <= rule.minDistance) {
+        mob.lonely = 0
+        return false
+    }
+    mob.lonely++
+    if (rule.fromInactivity && mob.lonely < rule.inactivity) return false
+    return rule.fromChance && random.nextInt(maxOf(1, rule.chance)) == 0
+}
+
+/** How many monsters may be near a player, within [CAP_RANGE] blocks, before no more appear, and how often a pack tries to, in ticks. */
+private const val MONSTER_CAP = 15
+private const val MONSTER_EVERY = 10
+
+/** How near and far from a player monsters appear. */
+private const val MONSTER_NEAREST = 24
+private const val MONSTER_FURTHEST = 44
+
+/** The darkest a block must be, by the sky less night and its own light, for a monster to appear in it. */
+private const val MONSTER_LIGHT = 7
+
+/** The monsters that appear in the dark, how often each, and how many come together. */
+private val MONSTER_WEIGHTS = listOf(MobKind.ZOMBIE to 100, MobKind.SKELETON to 100, MobKind.SPIDER to 100, MobKind.CREEPER to 100)
+private val PACKS = mapOf(MobKind.ZOMBIE to 2..4, MobKind.SKELETON to 1..3, MobKind.SPIDER to 1..2, MobKind.CREEPER to 1..1)
+
+/**
+ * Monsters appearing in the dark near the players standing at [players],
+ * as the game's spawn rules have them, unless the world's peaceful: now
+ * and then a pack of zombies, skeletons, spiders or a creeper, 24 to 44
+ * blocks from one of them, on solid ground where no block lights them and
+ * the sky, less night, is dim, until fifteen are near. A desert's zombies
+ * are mostly husks, and a snowy place's skeletons strays. They despawn
+ * when nobody's near.
+ */
+fun FlatWorld.spawnMonsters(players: List<Vec3>, random: Random = Random.Default): List<Mob> {
+    if (difficulty == Difficulty.PEACEFUL) return emptyList()
+    val spawned = mutableListOf<Mob>()
+    for (player in players) {
+        if (random.nextInt(MONSTER_EVERY) != 0) continue
+        if (mobs.count { it.despawns && it.position.distanceTo(player) <= CAP_RANGE } >= MONSTER_CAP) continue
+        var kind = MobKind.entries[weighted(MONSTER_WEIGHTS.map { it.first.ordinal to it.second }, random)]
+        if (kind == MobKind.ZOMBIE && !climate.wet && climate.temperature >= 1.5f && random.nextInt(5) != 0) kind = MobKind.HUSK
+        if (kind == MobKind.SKELETON && (climate.snowCover > 0 || climate.temperature < 0.15f) && random.nextInt(5) != 0) kind = MobKind.STRAY
+        val angle = random.nextDouble(0.0, 2 * Math.PI)
+        val distance = random.nextInt(MONSTER_NEAREST, MONSTER_FURTHEST + 1)
+        val centreX = player.x + kotlin.math.cos(angle) * distance
+        val centreZ = player.z + kotlin.math.sin(angle) * distance
+        val pack = PACKS.getValue(MobKind.entries.first { it == kind || it == MobKind.ZOMBIE && kind == MobKind.HUSK || it == MobKind.SKELETON && kind == MobKind.STRAY })
+        repeat(random.nextInt(pack.first, pack.last + 1)) {
+            val x = kotlin.math.floor(centreX).toInt() + random.nextInt(-PACK_SPREAD, PACK_SPREAD + 1)
+            val z = kotlin.math.floor(centreZ).toInt() + random.nextInt(-PACK_SPREAD, PACK_SPREAD + 1)
+            val ground = darkGround(x, kotlin.math.floor(player.y).toInt(), z) ?: return@repeat
+            val at = Vec3(x + 0.5f, ground + 1f, z + 0.5f)
+            if (!isClear(at, kind.width, kind.height) || players.any { it.distanceTo(at) < MONSTER_NEAREST }) return@repeat
+            val mob = spawnMob(kind, at, random.nextFloat() * 360, baby = kind == MobKind.ZOMBIE && random.nextInt(20) == 0, random = random)
+            mob.despawns = true
+            spawned += mob
+        }
+    }
+    return spawned
+}
+
+/** The height of solid ground in the column [x], [z], near [y], dark enough for a monster above it, or null if there's none. */
+private fun FlatWorld.darkGround(x: Int, y: Int, z: Int): Int? {
+    for (height in minOf(MAX_Y, y + GROUND_SEARCH) downTo maxOf(MIN_Y, y - GROUND_SEARCH)) {
+        val pos = BlockPos(x, height, z)
+        if (collisionAt(pos).isEmpty() && liquidAt(pos) == null) continue
+        if (liquidAt(pos) != null || collisionAt(pos).none { it.max[1] >= height + 1.0 }) return null
+        val above = BlockPos(x, height + 1, z)
+        return height.takeIf { blockLightAt(above) == 0 && internalLightAt(above) <= MONSTER_LIGHT }
+    }
+    return null
 }
 
 /** The height of the grass block at the top of the column [x], [z], near [y], with nothing solid or wet over it, or null if there's none. */

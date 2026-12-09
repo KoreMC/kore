@@ -319,7 +319,7 @@ private fun savedMob(mob: Mob, id: Long): NbtMap {
         .putInt("BreedCooldown", mob.breedCooldown)
         .putShort("Fire", minOf(mob.fireTicks, Short.MAX_VALUE.toInt()).toShort())
         .putFloat("FallDistance", mob.fallDistance)
-        .putBoolean("Persistent", true)
+        .putBoolean("Persistent", !mob.despawns)
         .build()
 }
 
@@ -359,6 +359,7 @@ private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, ve
     val worn = arrayOfNulls<org.koremc.registry.ItemStack>(4)
     for ((slot, stack) in data.getList("Armor", NbtType.COMPOUND, emptyList()).mapNotNull(items::fromNbt)) if (slot in worn.indices) worn[slot] = stack
     mob.restoreGear(held, worn.toList())
+    if (data.containsKey("Persistent") && !data.getBoolean("Persistent")) mob.despawns = true
     mob.restoreLooks(int("Variant"), int("MarkVariant"), int("Strength"))
     val health = attributes.find { it.getString("Name") == HEALTH }?.getFloat("Current", mob.maxHealth)
     mob.restore(
