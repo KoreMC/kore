@@ -28,6 +28,7 @@ import org.koremc.entity.aiTick
 import org.koremc.entity.stopNav
 import org.koremc.registry.ItemStacks
 import kotlin.math.ceil
+import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.random.Random
 
@@ -42,6 +43,29 @@ private const val DYING_TICKS = 20
 
 /** How hard a hit knocks a mob back, across and up, in blocks a tick. */
 private const val MOB_KNOCKBACK = 0.4f
+
+/** The family lightning is to the damage sensors it reaches, how much it hurts, and how long it sets what it hurts burning, in ticks. */
+private const val LIGHTNING_FAMILY = "lightning"
+private const val LIGHTNING_HURT = 5f
+private const val LIGHTNING_BURNS = 8 * 20
+
+/** How far lightning reaches mobs from where it struck, across, as it does players, and up. */
+private const val LIGHTNING_REACH = 3f
+
+/**
+ * Lightning that struck at [at] reaching the mobs near it, as it does
+ * players: within three blocks across, and six up. What it did to them, for
+ * those around to see.
+ */
+internal fun FlatWorld.strikeMobs(at: Vec3): List<MobNews> {
+    val news = mutableListOf<MobNews>()
+    for (mob in mobs.toList()) {
+        val p = mob.position
+        if (abs(p.x - at.x) > LIGHTNING_REACH || abs(p.z - at.z) > LIGHTNING_REACH || p.y + mob.height < at.y || p.y > at.y + LIGHTNING_REACH * 2) continue
+        mob.struckByLightning(news)
+    }
+    return news
+}
 
 /** How far a mob falls before landing hurts it, and the damage a tick lava does, as the game's mobs have it. */
 private const val SAFE_FALL = 3f
@@ -383,6 +407,8 @@ class Mob(
 
     /** Takes up what its file's groups now make it: its body's traits, and for a kind new to Kore, whether it's a baby. */
     private fun takeUpTraits() {
+        // New traits may be a new coat or size, which those who see it are shown.
+        if (mover.traits !== run.traits) reshaped = true
         mover.traits = run.traits
         if (!kind.original && baby != run.traits.baby) {
             baby = run.traits.baby
@@ -558,6 +584,27 @@ class Mob(
 
     /** Whether it's still in the grace after its last hurt, when a hit doesn't knock it back. */
     val inGrace get() = sinceHurt < MOB_GRACE
+
+    /**
+     * Lightning reaching it, as the game's bolt does: its damage sensor
+     * weighs the hit first, with the bolt as the other, firing the event of
+     * the trigger that applies, which turns a mooshroom brown or back red,
+     * and its sound. Unless that stops the damage, the bolt hurts it and sets
+     * it burning.
+     */
+    internal fun struckByLightning(news: MutableList<MobNews>) {
+        if (dead) return
+        val probe = Probe(this, probeWorld, Other.Family(LIGHTNING_FAMILY), "entity_attack" to (LIGHTNING_HURT >= health))
+        val trigger = traits.damageSensor.firstOrNull { (it.cause == null || it.cause == "entity_attack") && it.filters?.eval(probe) != false }
+        if (trigger != null) {
+            trigger.onDamage?.let { run.runTrigger(it.copy(filters = null), probe) }
+            takeUpTraits()
+            trigger.sound?.let { news += MobNews(this, sound = it) }
+            if (trigger.deals != Deals.YES) return
+        }
+        setOnFire(LIGHTNING_BURNS)
+        hurt(LIGHTNING_HURT, news, cause = "lightning")
+    }
 
     /** Whether a player hit it lately enough for its death to be theirs. */
     internal val killedByPlayer get() = age - hitByPlayerAt <= PLAYER_KILL_TICKS

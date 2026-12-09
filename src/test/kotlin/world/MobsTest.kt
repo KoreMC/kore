@@ -398,6 +398,28 @@ class MobsTest {
     }
 
     @Test
+    fun `lightning turns a mooshroom brown and back unhurt, and hurts and burns a cow`() {
+        val mooshroom = world.spawnMob(MobKind.MOOSHROOM, Vec3(0.5f, ground, 0.5f), random = Random(2))
+        assertEquals(0, mooshroom.variant, "red")
+        val news = world.strikeMobs(Vec3(1f, ground, 1f))
+        assertEquals(1, mooshroom.variant, "brown")
+        assertEquals(mooshroom.maxHealth, mooshroom.health)
+        assertTrue(news.any { it.sound == "convert_mooshroom" })
+        assertTrue(mooshroom.reshaped, "its new coat is shown")
+        world.strikeMobs(Vec3(1f, ground, 1f))
+        assertEquals(0, mooshroom.variant, "red again")
+
+        val cow = world.spawnMob(MobKind.COW, Vec3(20.5f, ground, 0.5f))
+        world.strikeMobs(Vec3(21f, ground, 1f))
+        assertEquals(10f - 5f, cow.health)
+        assertTrue(cow.fireTicks > 0)
+        // Too far off, it's left alone.
+        val far = world.spawnMob(MobKind.COW, Vec3(40.5f, ground, 0.5f))
+        world.strikeMobs(Vec3(45f, ground, 1f))
+        assertEquals(10f, far.health)
+    }
+
+    @Test
     fun `a rabbit saves its groups and comes back with its coat`() {
         val rabbit = world.spawnMob(MobKind.RABBIT, Vec3(1.5f, ground, 1.5f), random = Random(4))
         rabbit.runEvent("grow_up")

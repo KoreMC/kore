@@ -470,6 +470,7 @@ import org.koremc.world.spawnMob
 import org.koremc.world.stepOn
 import org.koremc.world.storage
 import org.koremc.world.strike
+import org.koremc.world.strikeMobs
 import org.koremc.world.surroundings
 import org.koremc.world.takeFromFrame
 import org.koremc.world.thornsPrick
@@ -5746,6 +5747,7 @@ private fun Collection<Session>.landTrident(hit: ProjectileHit, target: Session?
     showAround(game.world.packetsFor(Changes(emptyMap(), changed.distinct(), events = events)))
     showAround(listOf(hit.at.toBlockPos() to LevelSoundEvent(LevelSoundEvent.TRIDENT_THUNDER, hit.at, -1)))
     forEach { it.struckNear(bolt.position) }
+    showMobNews(game.world.strikeMobs(bolt.position))
 }
 
 /** How long an arrow quivers as it sticks in a block, in ticks. */
@@ -5940,7 +5942,10 @@ internal fun Collection<Session>.tickSky(game: GameData) {
     val changes = Changes(emptyMap(), sky.changed.distinct(), events = sky.events)
     if (!changes.isEmpty) showAround(world.packetsFor(changes))
     forEach { it.showLightning() }
-    for (bolt in sky.strikes) forEach { it.struckNear(bolt.position) }
+    for (bolt in sky.strikes) {
+        forEach { it.struckNear(bolt.position) }
+        showMobNews(world.strikeMobs(bolt.position))
+    }
     if (world.gameTime % TIME_SYNC_TICKS == 0L) forEach { it.showTime() }
 }
 

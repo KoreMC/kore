@@ -48,6 +48,8 @@ data class DamageTrigger(
     val onDamage: Trigger?,
     /** The `on_damage` filters, which decide whether the trigger applies at all. */
     val filters: Filter?,
+    /** The sound it makes when it applies, `on_damage_sound_event`. */
+    val sound: String? = null,
 )
 
 /** One of `minecraft:hurt_on_condition`'s conditions: when, of what cause, and how much a tick. */
@@ -472,6 +474,7 @@ data class Traits(
                 modifier = t["damage_modifier"].float(0f),
                 onDamage = Trigger.parse(onDamage),
                 filters = Filter.of(onDamage.obj?.get("filters")),
+                sound = t["on_damage_sound_event"].text,
             )
         }
 

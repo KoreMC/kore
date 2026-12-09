@@ -20,6 +20,9 @@ Each release, newest first, with the client version it's for. What's done since 
   water, panic and run from whoever hurt them, come together and breed when in love, follow a player holding their food, strolling
   about, preferring grass, while babies keep near a grown one, look at players near them and about, and sheep eat grass, leaving
   dirt. Riding goals come with riding
+- Lightning reaches mobs near where it strikes, hurting them and setting them burning, unless their entity file says otherwise:
+  it turns a red mooshroom brown and a brown one red
+- `/summon` takes a spawn event, as Bedrock's does, run from the mob's entity file: `/summon mooshroom ~ ~ ~ minecraft:become_brown_adult`
 - A sprinting hit no longer sends players and mobs flying: it knocks them back only a little further than a plain hit, as the
   game's does, rather than as far as a level of Knockback. A mob is knocked back at the hit's push, whatever speed it had
 - Mooshrooms and rabbits, from spawn eggs, running their entity files. Mooshrooms give stew to a bowl, take on a flower's mark when
