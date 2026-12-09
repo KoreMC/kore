@@ -21,6 +21,8 @@ enum class ActorDataId(val id: Int) {
     NAME(4),
     /** Whose an actor is, like whoever threw a projectile, by their entity ID. */
     OWNER(5),
+    /** Who an actor's after, by their entity ID, which a skeleton raises its bow at. */
+    TARGET(6),
     /** The colour of the particles an area effect cloud gives off, as ARGB, and whether they're as faint as a beacon's, as a byte. */
     EFFECT_COLOR(8),
     EFFECT_AMBIENCE(9),

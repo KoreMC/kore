@@ -1,5 +1,7 @@
 package org.koremc.world
 
+import org.koremc.protocol.LongItem
+import org.koremc.protocol.ActorDataId
 import org.koremc.entity.Death
 import org.koremc.entity.PLAYER_RIDER
 import org.koremc.entity.Rider
@@ -734,6 +736,29 @@ class MobsTest {
         for (t in 0 until 100) hits += world.tickMobs(items, Random(t), listOf(player)).count { it.hit != null }
         assertTrue(hits >= 4, "$hits hits in five seconds")
         assertTrue(zombie.position.x > 4f, "it walked over, to ${zombie.position}")
+    }
+
+    @Test
+    fun `a skeleton gets a bow, aims at a player in range and shoots arrows at them`() {
+        val skeleton = world.spawnMob(MobKind.SKELETON, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        val player = Seen(1001, floatArrayOf(14.5f, ground, 0.5f))
+        world.time = 18000
+        var shot = false
+        for (t in 0 until 200) {
+            world.tickMobs(items, Random(t), listOf(player))
+            if (world.projectiles.any { it.thrower == skeleton.id }) {
+                shot = true
+                break
+            }
+        }
+        assertEquals("minecraft:bow", skeleton.mainhand?.item?.name)
+        assertTrue(shot, "it shot")
+        val arrow = world.projectiles.first { it.thrower == skeleton.id }
+        assertTrue(arrow.velocity.x > 1f, "toward them: ${arrow.velocity}")
+        assertTrue(88 in skeleton.shownMarkers, "its bow raised")
+        assertTrue(org.koremc.mobExtra(skeleton).any { it is LongItem && it.id == ActorDataId.TARGET && it.value == 1001L }, "its target shown")
+        repeat(80) { t -> world.tickMobs(items, Random(500 + t), listOf(player)) }
+        assertTrue(skeleton.position.x > 2f, "it closed in: ${skeleton.position}")
     }
 
     @Test

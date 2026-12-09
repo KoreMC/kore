@@ -3896,6 +3896,7 @@ class Session(
             if (mob.id !in shownMobs) {
                 packets += addMob(mob)
                 mob.bodyArmour?.let { packets += ShowArmour(mob.id, emptyList(), it) }
+                packets += gearOf(mob)
                 continue
             }
             // A horse this player's client drives is where their client put it.
@@ -3903,6 +3904,7 @@ class Session(
             if (mob.moved && !drives) packets += MoveActorAbsolute(mob.id, mob.position, mob.onGround, teleport = mob.snapped, pitch = mob.pitch, yaw = mob.yaw, headYaw = mob.headYaw)
             if (mob.reshaped) packets += SetActorData(mob.id, mobData(flagsOf(mob), mob.scale, mob.width, mob.height, mob.shownColour, mob.variant, mob.markVariant, mob.jumpDuration, mob.shownMarkers) + mobExtra(mob))
             if (mob.armourChanged) packets += ShowArmour(mob.id, emptyList(), mob.bodyArmour)
+            if (mob.gearChanged) packets += gearOf(mob)
         }
         shownMobs.retainAll(ids)
         shownMobs += ids
@@ -4032,14 +4034,14 @@ class Session(
      * The Thorns on what they wear may prick whoever shot it. Returns
      * whether it hurt them: one that didn't bounces off.
      */
-    internal fun shotBy(arrow: Projectile, shooter: Session?): Boolean {
+    internal fun shotBy(arrow: Projectile, shooter: Session?, killer: String? = null): Boolean {
         val shot = arrow.arrow ?: return false
         if (shooter != null && shooter !== this && !world.rules.pvp) return false
         val flew = arrow.velocity
         val damage = arrowDamage(shot.damage, sqrt(flew.x * flew.x + flew.y * flew.y + flew.z * flew.z), shot.critical)
         if (shot.piercing == 0 && blocks(arrow.position, weapon = null, damage)) return false
         val fresh = !vitals.inGrace
-        if (!hurt(damage, DamageCause.ARROW, by = shooter)) return false
+        if (!hurt(damage, DamageCause.ARROW, by = shooter, killer = killer)) return false
         if (fresh) knockBack(Vec3(feet.x - flew.x, feet.y, feet.z - flew.z), HitPush(KNOCKBACK_FORCE + shot.punch * PUNCH_PER_LEVEL, KNOCKBACK_HEIGHT))
         if (shot.burns) setOnFire(FLAME_TICKS)
         shot.potion?.let { potion -> potionEffects(potion).forEach { giveEffect(it.level, maxOf(1, it.ticks / TIPPED_SHARE), ambient = false) } }
@@ -5819,7 +5821,8 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
         if (projectile.kind == ProjectileKind.ARROW) {
             // An arrow that hurts its target goes, and one that doesn't bounces off. One that hits a block quivers in it.
             if (hit is ProjectileHit.Entity) {
-                val hurt = target?.shotBy(projectile, thrower) == true
+                val archer = mobs.find { it.id == projectile.thrower }?.let { "%entity.${it.kind.entity.removePrefix("minecraft:")}.name" }
+                val hurt = target?.shotBy(projectile, thrower, archer) == true
                 val piercing = projectile.arrow?.piercing ?: 0
                 when {
                     !hurt -> projectile.bounce()
@@ -6008,11 +6011,18 @@ internal fun mobExtra(mob: Mob): List<DataItem> {
     }.orEmpty()
     // A llama's strength, which its chest's size goes by.
     val strength = mob.strength?.let { (value, most) -> listOf(IntItem(ActorDataId.STRENGTH, value), IntItem(ActorDataId.STRENGTH_MAX, most)) }.orEmpty()
-    return listOfNotNull(horse) + container + strength
+    val target = LongItem(ActorDataId.TARGET, mob.brain.target ?: 0L).takeIf { mob.traits.attack != null || mob.traits.shooter != null }
+    return listOfNotNull(horse, target) + container + strength
 }
 
 /** What those around see and hear of [news]: each sound as the mob's kind makes it, from its eyes, and its flinch, fall or hearts. */
 private const val MOB_HEALTH = "minecraft:health"
+
+/** What [mob] holds and wears, for those who see it, if anything. */
+private fun gearOf(mob: Mob): List<ServerPacket> = listOfNotNull(
+    mob.mainhand?.let { ShowEquipment(mob.id, it, 0) },
+    ShowArmour(mob.id, mob.worn.toList(), mob.bodyArmour).takeIf { mob.worn.any { it != null } },
+)
 
 internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
     if (news.isEmpty()) return

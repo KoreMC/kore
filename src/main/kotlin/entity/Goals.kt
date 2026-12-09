@@ -77,6 +77,8 @@ sealed interface GoalAct {
     data class Eat(val x: Int, val y: Int, val z: Int, val replace: String) : GoalAct
     /** `behavior.melee_attack` hits [target]. */
     data class Melee(val target: Long) : GoalAct
+    /** `behavior.ranged_attack` shoots at the point [at], the middle of its target, [target]. */
+    data class Shoot(val at: FloatArray, val target: Long) : GoalAct
     /** A sound event, by name, at the mob. */
     data class Sound(val name: String) : GoalAct
     /** An event of the mob's file, by name, as sitting down runs `minecraft:start_sitting`. */
@@ -132,6 +134,13 @@ interface GoalMob {
     /** Whether it sits, as a camel does, and its sitting down or getting up. */
     val sitting: Boolean get() = false
     fun sit(on: Boolean) {}
+
+    /** Whether it aims at its target to shoot, which shows: a skeleton's bow raised. */
+    fun aim(on: Boolean) {}
+    /** Whether it's burning, which a mob fleeing the sun flees for. */
+    val burning: Boolean get() = false
+    /** Whether something on its head shields it from the sun. */
+    val helmeted: Boolean get() = false
 
     /** Its steering by the keys of a player riding it, as a camel's, between its move control and its move. */
     fun rideSteer() {}

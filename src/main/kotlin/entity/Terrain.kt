@@ -108,6 +108,9 @@ interface Terrain {
     /** How light it is at a position, 0 to 15, as mobs judge where to walk: the block's own light, or the sky's less what night takes off it. */
     fun light(x: Int, y: Int, z: Int): Int = 15
 
+    /** Whether the open sky is above a position, as a mob fleeing the sun looks for shade. */
+    fun seesSky(x: Int, y: Int, z: Int): Boolean = true
+
     /** The lowest height blocks can be at, and the one above the highest. */
     val bottom: Int
     val top: Int

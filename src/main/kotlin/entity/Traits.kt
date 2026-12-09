@@ -69,6 +69,9 @@ data class Ageable(
     val onReset: Trigger?,
 )
 
+/** `minecraft:shooter`: the projectile it shoots, the aux value it's shot with, and its power, if it sets one. */
+data class Shooter(val def: String, val aux: Int, val power: Float)
+
 /** `minecraft:attack`: its damage, a number or a range, and the effect a hit gives for its seconds. */
 data class Attack(val damage: Pair<Float, Float>, val effect: String?, val effectSeconds: Float)
 
@@ -284,6 +287,10 @@ data class Traits(
     val families: List<String> = emptyList(),
     val breathable: Breathable = Breathable(),
     val burnsInDaylight: Boolean = false,
+    /** `minecraft:shooter`: what it shoots, as a skeleton its arrows, and the potion a stray's are tipped with, by `aux_val`. */
+    val shooter: Shooter? = null,
+    /** `minecraft:equipment`'s loot table, which gives it what it holds and wears as it appears. */
+    val equipmentTable: String? = null,
     /** `minecraft:attack`: how hard it hits, and the effect a hit gives, as a husk's hunger. */
     val attack: Attack? = null,
     val fireImmune: Boolean = false,
@@ -395,6 +402,8 @@ data class Traits(
                 families = get("minecraft:type_family")?.obj?.get("family").strings(),
                 breathable = get("minecraft:breathable")?.obj?.let(::breathable) ?: Breathable(),
                 burnsInDaylight = has("minecraft:burns_in_daylight"),
+                shooter = get("minecraft:shooter")?.obj?.let { s -> Shooter(s["def"].text?.let(::namespaced) ?: "minecraft:arrow", s["aux_val"].int(-1), s["power"].float(0f)) },
+                equipmentTable = get("minecraft:equipment")?.obj?.get("table").text,
                 attack = get("minecraft:attack")?.obj?.let { a ->
                     Attack(a["damage"].range(0f to 0f), a["effect_name"].text?.let(::namespaced), a["effect_duration"].float(0f))
                 },

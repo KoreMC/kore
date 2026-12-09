@@ -41,6 +41,8 @@ class MobTerrain(private val world: FlatWorld) : Terrain {
 
     override fun light(x: Int, y: Int, z: Int): Int = if (y !in MIN_Y..MAX_Y) 15 else world.internalLightAt(BlockPos(x, y, z))
 
+    override fun seesSky(x: Int, y: Int, z: Int): Boolean = y > MAX_Y || y >= MIN_Y && world.skyLightAt(BlockPos(x, y, z)) >= 15
+
     override fun fluid(x: Int, y: Int, z: Int): BlockFacts? {
         if (y !in MIN_Y..MAX_Y) return null
         val pos = BlockPos(x, y, z)

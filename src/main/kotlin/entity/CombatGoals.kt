@@ -231,3 +231,140 @@ class MeleeAttackGoal(v: JsonElement?, private val boxed: Boolean) : Goal(MOVE o
         const val FOV_SLACK = 30f
     }
 }
+
+/**
+ * `behavior.ranged_attack`, after Basalt's and the game's: the mob backs off
+ * a target inside `attack_range`'s min, walks to one out of range, and
+ * stands once it has seen them a second within range, aiming; then it
+ * shoots, the wait to the next shot going from `attack_interval`'s min to
+ * its max with the share of its range they are off.
+ */
+class RangedAttackGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
+    private val interval: Pair<Int, Int>
+    private val radiusMin: Float
+    private val radius: Float
+    private val speed = v.at("speed_multiplier").float(1f)
+    private val inSightTime = v.at("target_in_sight_time").seconds(1f)
+    private val yawTurn = v.at("y_max_head_rotation").float(30f)
+    private val pitchTurn = v.at("x_max_rotation").float(30f)
+    private val fov = v.at("ranged_fov").float(90f)
+    private var target: Long? = null
+    private var seen = 0
+    private var timer = 0
+
+    init {
+        val i = v.at("attack_interval")
+        var low = (i as? kotlinx.serialization.json.JsonObject)?.get("min").float(i.float(0f))
+        var high = (i as? kotlinx.serialization.json.JsonObject)?.get("max").float(i.float(0f))
+        low = v.at("attack_interval_min").float(low)
+        high = maxOf(v.at("attack_interval_max").float(high), low)
+        interval = (low * 20).toInt() to (high * 20).toInt()
+        val range = v.at("attack_range")
+        radiusMin = v.at("attack_radius_min").float((range as? kotlinx.serialization.json.JsonObject)?.get("min").float(0f))
+        radius = v.at("attack_radius").float((range as? kotlinx.serialization.json.JsonObject)?.get("max").float(0f))
+    }
+
+    private fun wait(d2: Float) = (interval.first + (interval.second - interval.first) * (kotlin.math.sqrt(d2) / radius)).toInt()
+
+    override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
+        val seen = mob.targetSeen(cx) ?: return false.also { target = null }
+        target = seen.id
+        return true
+    }
+
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = canUse(mob, cx) || !mob.mover.nav.done
+
+    override fun start(mob: GoalMob, cx: GoalContext) {
+        mob.aim(true)
+    }
+
+    override fun stop(mob: GoalMob, cx: GoalContext) {
+        target = null
+        seen = 0
+        mob.aim(false)
+    }
+
+    override fun tick(mob: GoalMob, cx: GoalContext) {
+        val them = mob.targetSeen(cx)?.takeIf { it.id == target } ?: return
+        val m = mob.mover
+        val d2 = dist2(m.position, them.feet)
+        val visible = mob.canSee(cx, them)
+        seen = if (visible) seen + 1 else 0
+        when {
+            d2 < radiusMin * radiusMin -> {
+                // Too near: it backs away.
+                val p = m.position
+                val k = radiusMin - kotlin.math.sqrt(d2) + BACK_OFF
+                val a = kotlin.math.atan2(p[2] - them.feet[2], p[0] - them.feet[0])
+                m.moveToMob(cx.finder, cx.terrain, floatArrayOf(p[0] + kotlin.math.cos(a) * k, p[1], p[2] + kotlin.math.sin(a) * k), speed)
+            }
+            // It walks in to three quarters of its range before it stands to shoot, as it keeps on shooting while it closes in.
+            d2 <= (radius * HOLD) * (radius * HOLD) && seen >= inSightTime -> m.stopNav()
+            else -> m.moveToMob(cx.finder, cx.terrain, them.feet, speed)
+        }
+        m.lookAt(floatArrayOf(them.feet[0], them.feet[1] + them.eyeHeight, them.feet[2]), yawTurn, pitchTurn)
+        val was = timer--
+        if (was > 1) return
+        if (was <= 0) {
+            timer = wait(d2)
+            return
+        }
+        // Its wait is over: it shoots if it can, and waits again either way.
+        timer = wait(d2)
+        if (!visible || d2 > radius * radius || d2 < radiusMin * radiusMin) return
+        val toward = Math.toDegrees(atan2(-(them.feet[0] - m.position[0]).toDouble(), (them.feet[2] - m.position[2]).toDouble())).toFloat()
+        if (abs(wrapDegrees(toward - m.yaw)) > fov / 2f + FOV_SLACK) return
+        cx.acts += GoalAct.Shoot(floatArrayOf(them.feet[0], them.feet[1] + them.height / 2f, them.feet[2]), them.id)
+    }
+
+    private companion object {
+        const val BACK_OFF = 0.5f
+        const val FOV_SLACK = 30f
+        const val HOLD = 0.75f
+    }
+}
+
+/**
+ * `behavior.flee_sun`: a mob burning in daylight under the open sky, with
+ * nothing on its head, runs for the nearest shade it finds within ten
+ * blocks.
+ */
+class FleeSunGoal(v: JsonElement?) : Goal(MOVE) {
+    private val speed = v.at("speed_multiplier").float(1f)
+    private var to: FloatArray? = null
+
+    override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
+        if (!mob.burning || mob.helmeted || cx.world.skyDarkness > DAY_DARKNESS) return false
+        val p = mob.mover.position
+        if (!cx.terrain.seesSky(p[0].toInt(), (p[1] + 1).toInt(), p[2].toInt())) return false
+        to = shade(mob, cx) ?: return false
+        return true
+    }
+
+    private fun shade(mob: GoalMob, cx: GoalContext): FloatArray? {
+        val p = mob.mover.position
+        repeat(TRIES) {
+            val x = kotlin.math.floor(p[0]).toInt() + cx.random.nextInt(-RANGE, RANGE + 1)
+            val y = kotlin.math.floor(p[1]).toInt() + cx.random.nextInt(-HEIGHT, HEIGHT + 1)
+            val z = kotlin.math.floor(p[2]).toInt() + cx.random.nextInt(-RANGE, RANGE + 1)
+            if (!cx.terrain.seesSky(x, y + 1, z)) {
+                val at = floatArrayOf(x + 0.5f, y.toFloat(), z + 0.5f)
+                if (mob.mover.canPathTo(cx.finder, at)) return at
+            }
+        }
+        return null
+    }
+
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = !mob.mover.nav.done
+
+    override fun start(mob: GoalMob, cx: GoalContext) {
+        to?.let { mob.mover.moveTo(cx.finder, cx.terrain, it, speed) }
+    }
+
+    private companion object {
+        const val TRIES = 10
+        const val RANGE = 10
+        const val HEIGHT = 3
+        const val DAY_DARKNESS = 3
+    }
+}

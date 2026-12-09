@@ -304,6 +304,8 @@ private fun savedMob(mob: Mob, id: Long): NbtMap {
         .putList("Attributes", NbtType.COMPOUND, listOfNotNull(health, movement, jump))
         .putList("ChestItems", NbtType.COMPOUND, mob.inventory.toList().mapIndexedNotNull { slot, stack -> stack?.let { ItemStacks.nbtOf(it, slot) } })
         .apply { mob.temper?.let { putInt("Temper", it) } }
+        .putList("Mainhand", NbtType.COMPOUND, listOfNotNull(mob.mainhand?.let { ItemStacks.nbtOf(it, 0) }))
+        .putList("Armor", NbtType.COMPOUND, mob.worn.toList().mapIndexedNotNull { slot, stack -> stack?.let { ItemStacks.nbtOf(it, slot) } })
         .putList("definitions", NbtType.STRING, definitions)
         .putCompound("properties", properties.build())
         .putBoolean("IsBaby", mob.baby)
@@ -353,6 +355,10 @@ private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, ve
         carried = data.getList("ChestItems", NbtType.COMPOUND, emptyList()).mapNotNull(items::fromNbt), temper = data.getInt("Temper", Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE },
     )
     fun int(key: String) = if (data.containsKey(key)) data.getInt(key) else null
+    val held = data.getList("Mainhand", NbtType.COMPOUND, emptyList()).mapNotNull(items::fromNbt).firstOrNull()?.second
+    val worn = arrayOfNulls<org.koremc.registry.ItemStack>(4)
+    for ((slot, stack) in data.getList("Armor", NbtType.COMPOUND, emptyList()).mapNotNull(items::fromNbt)) if (slot in worn.indices) worn[slot] = stack
+    mob.restoreGear(held, worn.toList())
     mob.restoreLooks(int("Variant"), int("MarkVariant"), int("Strength"))
     val health = attributes.find { it.getString("Name") == HEALTH }?.getFloat("Current", mob.maxHealth)
     mob.restore(

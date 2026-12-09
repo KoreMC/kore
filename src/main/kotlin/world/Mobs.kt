@@ -65,6 +65,19 @@ private const val CHESTED_FLAG = 36
 private const val GROUND_CONTROLLED_FLAG = 44
 private const val SITTING_FLAG = 24
 private const val DASH_COOLDOWN_FLAG = 108
+private const val AIMING_FLAG = 88
+
+/** Nothing, as a hand or an armour slot holds it. */
+private const val AIR_ITEM = "minecraft:air"
+
+/** The armour slot, head to feet, that an item's worn in, or null if it's not armour. */
+private fun armourSlotOf(item: String): Int? = when {
+    item.endsWith("_helmet") || item == "minecraft:carved_pumpkin" || item.endsWith("_skull") || item.endsWith("_head") -> 0
+    item.endsWith("_chestplate") || item == "minecraft:elytra" -> 1
+    item.endsWith("_leggings") -> 2
+    item.endsWith("_boots") -> 3
+    else -> null
+}
 
 /** A camel's sound once it can dash again. */
 private const val DASH_READY = "dash_ready"
@@ -115,6 +128,67 @@ private const val FULL_SKY_LIGHT = 15
 
 /** A mob's sound as it hits. */
 private const val ATTACK = "attack"
+
+/** A day's ticks, and the part of it that's night, as the `is_daytime` filter has it. */
+private const val DAY_TICKS = 24000L
+private val NIGHT = 13000L until 23000L
+
+/** Gives [mob] what its file's equipment table rolls, as it first appears. */
+private fun FlatWorld.gear(mob: Mob, items: ItemStacks, random: Random) {
+    val table = mob.traits.equipmentTable?.takeIf { loot[it] != null }
+    if (table == null) {
+        mob.geared = true
+        return
+    }
+    mob.equip(loot.roll(table, mob.death(), random).mapNotNull { items.of(it.name, it.count, it.data) })
+}
+
+/** How fast a mob's arrow leaves its bow, how far off its aim goes at each difficulty, and how hard it hits. */
+private const val MOB_ARROW_SPEED = 1.6f
+private const val MOB_ARROW_GRAVITY = 0.05
+private const val AIM_UNCERTAINTY = 16f
+private const val AIM_PER_DIFFICULTY = 4f
+private const val MOB_ARROW_DAMAGE = 2f
+private const val MOB_ARROW_PER_DIFFICULTY = 0.11f
+
+/**
+ * A mob's shot at [at], after Basalt's and the game's: an arrow from its
+ * eyes, pitched to land there, less true the easier the world, tipped as
+ * its `minecraft:shooter` says, as a stray's with slowness.
+ */
+private fun FlatWorld.mobShoot(mob: Mob, at: FloatArray, random: Random, news: MutableList<MobNews>) {
+    val shooter = mob.traits.shooter
+    if (shooter != null && shooter.def != "minecraft:arrow") return
+    val speed = shooter?.power?.takeIf { it > 0f } ?: MOB_ARROW_SPEED
+    val eye = mob.mover.eye().let { Vec3(it[0], it[1], it[2]) }
+    val dx = at[0] - eye.x
+    val dz = at[2] - eye.z
+    val flat = kotlin.math.hypot(dx, dz)
+    if (flat < 1e-6f) return
+    val dy = (at[1] - eye.y).toDouble()
+    val v2 = (speed * speed).toDouble()
+    val gh = MOB_ARROW_GRAVITY * flat
+    val disc = v2 * v2 - MOB_ARROW_GRAVITY * (2 * dy * v2 + gh * flat)
+    val pitch = if (disc >= 0) {
+        val root = kotlin.math.sqrt(disc)
+        -Math.toDegrees(minOf(kotlin.math.atan2(v2 - root, gh), kotlin.math.atan2(v2 + root, gh))).toFloat()
+    } else {
+        -45f
+    }
+    val yaw = Math.toDegrees(kotlin.math.atan2(-dx, dz).toDouble()).toFloat()
+    val aim = lookVector(yaw, pitch)
+    val spread = maxOf(0f, AIM_UNCERTAINTY - AIM_PER_DIFFICULTY * difficulty.ordinal) * 0.0075f
+    fun off() = (java.util.Random(random.nextLong()).nextGaussian() * spread).toFloat()
+    val velocity = Vec3((aim.x + off()) * speed, (aim.y + off()) * speed, (aim.z + off()) * speed)
+    val start = Vec3(eye.x + dx / flat, eye.y, eye.z + dz / flat)
+    val damage = MOB_ARROW_DAMAGE + MOB_ARROW_PER_DIFFICULTY * difficulty.ordinal
+    val potion = shooter?.aux?.takeIf { it > 0 }?.let { it - 1 }
+    spawnProjectile(ProjectileKind.ARROW, mob.id, start, velocity, ArrowShot(damage, returned = false, potion = potion))
+    news += MobNews(mob, sound = BOW)
+}
+
+/** A mob's sound as it shoots its bow. */
+private const val BOW = "bow"
 
 /** What a chested mount drops of its chest. */
 private const val CHEST = "minecraft:chest"
@@ -266,6 +340,8 @@ enum class MobKind(
     MULE("minecraft:mule", "Mule", 30f, 1.4f, 1.6f, climate = false, voices = emptyList(), food = emptySet(), loot = listOf(Loot("minecraft:leather", 0, 2))),
     LLAMA("minecraft:llama", "Llama", 30f, 0.9f, 1.87f, climate = false, voices = emptyList(), food = emptySet(), loot = listOf(Loot("minecraft:leather", 0, 2))),
     CAMEL("minecraft:camel", "Camel", 32f, 1.7f, 2.375f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    SKELETON("minecraft:skeleton", "Skeleton", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    STRAY("minecraft:stray", "Stray", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ZOMBIE("minecraft:zombie", "Zombie", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     HUSK("minecraft:husk", "Husk", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ;
@@ -308,6 +384,9 @@ class Minds(val terrain: MobTerrain, val finder: PathFinder, val world: GoalWorl
 /** The world a mob's definition runs its events and tests in. */
 private class MobProbeWorld(override val random: Random, private val tags: Map<String, Set<String>>) : ProbeWorld {
     override fun itemTagged(item: String, tag: String) = item in tags[tag].orEmpty()
+    /** The world's difficulty, by its number, and whether it's day, as the world last told it. */
+    override var difficulty = 2
+    override var daytime = true
 }
 
 /**
@@ -618,7 +697,60 @@ class Mob(
     }
 
     /** The marker flags it shows: its file's, and its sitting and its dash cooling down. */
-    val shownMarkers get() = traits.flags + listOfNotNull(SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling })
+    val shownMarkers get() = traits.flags + listOfNotNull(SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming })
+
+    /** Whether it's aiming at its target to shoot, a skeleton's bow raised. */
+    private var aiming = false
+
+    override fun aim(on: Boolean) {
+        if (aiming == on) return
+        aiming = on
+        reshaped = true
+    }
+
+    override val burning get() = fireTicks > 0
+    override val helmeted get() = worn[0] != null
+
+    /** What it holds, as a skeleton its bow, and wears, head to feet, from its file's `minecraft:equipment` or as saved. */
+    var mainhand: ItemStack? = null
+        private set
+    val worn = arrayOfNulls<ItemStack>(4)
+
+    /** Whether it's been given its gear yet: once, the first tick it's in the world, or as it was saved. */
+    internal var geared = false
+
+    /** Whether what it holds or wears changed, which those who see it are shown. */
+    internal var gearChanged = false
+
+    override val heldItem get() = mainhand?.item?.name ?: AIR_ITEM
+    override val armour get() = worn.map { it?.item?.name ?: AIR_ITEM }
+
+    /** Puts on what its equipment table gave it: a weapon in its hand, armour where it's worn. */
+    internal fun equip(stacks: List<ItemStack>) {
+        for (stack in stacks) {
+            val slot = armourSlotOf(stack.item.name)
+            if (slot != null) {
+                if (worn[slot] == null) worn[slot] = stack
+            } else if (mainhand == null) {
+                mainhand = stack
+            }
+        }
+        geared = true
+        gearChanged = true
+    }
+
+    /** Its gear as saved. */
+    internal fun restoreGear(held: ItemStack?, wearing: List<ItemStack?>) {
+        mainhand = held
+        for (i in worn.indices) worn[i] = wearing.getOrNull(i)
+        geared = true
+    }
+
+    /** Tells it the world's difficulty and whether it's day, which its file's filters test. */
+    internal fun sense(difficulty: Int, daytime: Boolean) {
+        probeWorld.difficulty = difficulty
+        probeWorld.daytime = daytime
+    }
 
     /** Whether its rider's client moved it this tick, so it doesn't move itself. */
     private var driven = false
@@ -976,6 +1108,11 @@ class Mob(
         horseTick()
         tameTick(news)
         dashTick(news)
+        // A new target shows: a skeleton raises its bow at it.
+        if (brain.target != shownTarget) {
+            shownTarget = brain.target
+            reshaped = true
+        }
         val acts = if (driven) emptyList<GoalAct>().also {
             driven = false
             moved = true
@@ -1031,7 +1168,7 @@ class Mob(
      * the sooner.
      */
     private fun burnInDaylight(world: FlatWorld, random: Random) {
-        if (!traits.burnsInDaylight || baby || mover.inWater || world.weather.raining) return
+        if (!traits.burnsInDaylight || baby || helmeted || mover.inWater || world.weather.raining) return
         val eyes = BlockPos(kotlin.math.floor(position.x).toInt(), kotlin.math.floor(position.y + height * EYES).toInt(), kotlin.math.floor(position.z).toInt())
         if (world.skyLightAt(eyes) < FULL_SKY_LIGHT) return
         val light = (FULL_SKY_LIGHT - world.skyDarkening()).coerceAtLeast(0) / FULL_SKY_LIGHT.toFloat()
@@ -1268,11 +1405,15 @@ class Mob(
     }
 
     /** Lets the next tick go by without telling anyone it moved or changed. */
+    /** Who it's after, as those who see it were last shown. */
+    internal var shownTarget: Long? = null
+
     internal fun shown() {
         moved = false
         snapped = false
         reshaped = false
         armourChanged = false
+        gearChanged = false
     }
 
     // Last, once every property has its start: what its file gives it to begin with.
@@ -1346,8 +1487,12 @@ internal fun FlatWorld.mobDefinition(kind: MobKind): EntityDefinition = entities
  */
 fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, players: List<Seen> = emptyList()): List<MobNews> {
     val news = mutableListOf<MobNews>()
-    val minds = Minds(mobTerrain, mobFinder, GoalWorld(players, mobs.map { it.kin() }, ++mobTicks, mobGriefing = rules.mobGriefing), random)
+    val darkness = skyDarkening()
+    val minds = Minds(mobTerrain, mobFinder, GoalWorld(players, mobs.map { it.kin() }, ++mobTicks, skyDarkness = darkness, mobGriefing = rules.mobGriefing), random)
+    val day = (time % DAY_TICKS) !in NIGHT
     for (mob in mobs.toList()) {
+        mob.sense(difficulty.ordinal, day)
+        if (!mob.geared) gear(mob, items, random)
         val acts = mob.tick(this, items, minds, news)
         if (acts == null) {
             if (mob.dead) dropLoot(mob, items, random)
@@ -1403,6 +1548,7 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
         is GoalAct.Sound -> news += MobNews(mob, sound = act.name)
         // It swings, sounds its attack and hits.
         is GoalAct.Melee -> news += MobNews(mob, sound = ATTACK, doing = MobDoing.SWING, hit = act.target)
+        is GoalAct.Shoot -> mobShoot(mob, act.at, random, news)
         is GoalAct.Event -> mob.runEvent(act.name)
         is GoalAct.Raid -> raid(mob, BlockPos(act.x, act.y, act.z), news)
     }

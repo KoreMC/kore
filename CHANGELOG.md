@@ -36,6 +36,10 @@ Each release, newest first, with the client version it's for. What's done since 
 - Zombies and husks. They go for the nearest player in survival or adventure within 25 blocks whom they can see, and anyone
   who hurts them, chase them and hit them: harder on hard, softer on easy, not at all on peaceful. A husk's hit makes them
   hungry. Players in creative are left be. Grown zombies catch fire in bright daylight under the open sky
+- Skeletons and strays. They appear holding a bow, as their gear table gives them, and now and then armour. They keep their
+  distance, raise their bow and shoot arrows at the player they target, truer the harder the world. A stray's arrows slow.
+  Burning in daylight, they run for shade; a helmet keeps the sun off any undead. Mobs show and keep what they hold and wear
+- Mobs swing their arms as they hit, and a mob that dies goes up in a puff of smoke
 - Rabbits no longer hop back and forth while fleeing: a hop carried them past the point they aimed for, and they turned back for it
 - Players ride mobs whose entity files let them, everyone seeing who rides what: a saddled pig takes a player who uses it
   empty handed, walks where they look while they hold a carrot on a stick, and runs faster for a while when they use it, which wears

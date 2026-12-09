@@ -209,6 +209,7 @@ class Probe(
             "has_equipment" -> hasEquipment(test, subject, player)
             "has_equipment_tag" -> hasEquipment(test, subject, player, tagged = true)
             "is_sitting" -> subject?.let { flag(it.sitting) }
+            "has_ranged_weapon" -> subject?.let { flag(it.heldItem == "minecraft:bow" || it.heldItem == "minecraft:crossbow") }
             "bool_property" -> property(test, subject, PropertyKind.BOOL)
             "enum_property" -> property(test, subject, PropertyKind.ENUM)
             "int_property" -> property(test, subject, PropertyKind.INT)
