@@ -29,6 +29,13 @@ Each release, newest first, with the client version it's for. What's done since 
   point of a llama's strength. A llama wears any carpet. The chest and what's in it drop when it dies
 - Camels: a saddled one seats two, and the rider in front steers it with their keys. A jump let go makes it dash, the further the
   longer the jump was held, then it cools down. Now and then a camel sits down and looks about
+- Horses, donkeys, mules, llamas and camels breed, the first four only once tame. A horse and a donkey have a mule. A foal's health,
+  speed and jump land about its parents' middle, its coat and markings are one of theirs or now and then a new one, and a young
+  llama takes a parent's strength, sometimes a point more. What it took is kept when saved
+- A baby fed grows by what its file says that food is worth: a hay bale grows a foal far more than wheat
+- Zombies and husks. They go for the nearest player in survival or adventure within 25 blocks whom they can see, and anyone
+  who hurts them, chase them and hit them: harder on hard, softer on easy, not at all on peaceful. A husk's hit makes them
+  hungry. Players in creative are left be. Grown zombies catch fire in bright daylight under the open sky
 - Rabbits no longer hop back and forth while fleeing: a hop carried them past the point they aimed for, and they turned back for it
 - Players ride mobs whose entity files let them, everyone seeing who rides what: a saddled pig takes a player who uses it
   empty handed, walks where they look while they hold a carrot on a stick, and runs faster for a while when they use it, which wears

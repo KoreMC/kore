@@ -178,6 +178,6 @@ class SavingTest {
         assertEquals(Vec3(20.5f, -63f, 3.5f), loaded.items.single().position)
         assertEquals(100, loaded.items.single().age)
         assertEquals(3, loaded.orbs.single().value)
-        assertEquals(false, loaded.restoreActor(NbtMap.builder().putString("identifier", "minecraft:zombie").putList("Pos", org.cloudburstmc.nbt.NbtType.FLOAT, listOf(0f, 0f, 0f)).build(), items))
+        assertEquals(false, loaded.restoreActor(NbtMap.builder().putString("identifier", "minecraft:warden").putList("Pos", org.cloudburstmc.nbt.NbtType.FLOAT, listOf(0f, 0f, 0f)).build(), items))
     }
 }

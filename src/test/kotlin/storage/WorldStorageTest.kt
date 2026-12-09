@@ -229,8 +229,8 @@ class WorldStorageTest {
             world.spawnItem(ItemStack(coal, 3), Vec3(5.5f, -60f, 5.5f), Vec3(0f, 0f, 0f), pickupDelay = 10)
             world.spawnOrb(7, Vec3(6f, -60f, 6f), Vec3(0f, 0f, 0f))
         }
-        // The game left something Kore doesn't have, say a zombie, in the same chunk.
-        val pig = NbtMap.builder().putString("identifier", "minecraft:zombie").putLong("UniqueID", -99).putList("Pos", NbtType.FLOAT, listOf(5f, -60f, 5f)).build()
+        // The game left something Kore doesn't have, say a warden, in the same chunk.
+        val pig = NbtMap.builder().putString("identifier", "minecraft:warden").putLong("UniqueID", -99).putList("Pos", NbtType.FLOAT, listOf(5f, -60f, 5f)).build()
         WorldDatabase.open(directory.resolve("db")).use { db ->
             val listed = db[entityListKey(ChunkPos(0, 0))]!!
             db.write {
@@ -249,7 +249,7 @@ class WorldStorageTest {
         }
         WorldDatabase.open(directory.resolve("db")).use { db ->
             val ids = ByteBuffer.wrap(db[entityListKey(ChunkPos(0, 0))]!!).order(ByteOrder.LITTLE_ENDIAN).let { list -> List(list.remaining() / 8) { list.getLong() } }
-            assertEquals(2, ids.size, "the orb and the zombie, the item gone")
+            assertEquals(2, ids.size, "the orb and the warden, the item gone")
             assertTrue(-99L in ids)
             assertNotNull(db[entityKey(-99)])
         }

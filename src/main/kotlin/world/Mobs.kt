@@ -69,6 +69,53 @@ private const val DASH_COOLDOWN_FLAG = 108
 /** A camel's sound once it can dash again. */
 private const val DASH_READY = "dash_ready"
 
+/** The attributes a baby blends from its parents, in the order [Mob.inherit] takes them. */
+private val BLENDED = listOf("minecraft:health", "minecraft:movement", "minecraft:horse.jump_strength")
+
+/** How much of an attribute's range a parent-centric blend may stray, and the chance a llama's strength goes up a point. */
+private const val BLEND_SPREAD = 0.15f
+private const val STRENGTH_UP = 0.03f
+
+/** Whether a baby follows a parent's look past `mutation_factor`, the chance it mutates instead. */
+private fun inherits(random: Random, factor: Float) = factor < 1f && (factor <= -1e-6f || random.nextFloat() > factor)
+
+/** A draw in `[low, high)`, as `random_variant_mutation_interval` gives one. */
+private fun drawBetween(random: Random, range: Pair<Int, Int>) = if (range.first < range.second - 1) range.first + random.nextInt(range.second - range.first) else range.first
+
+/**
+ * A baby's [name]d attribute from its parents' [a] and [b]: a plain blend
+ * averages them with its own [baby]'s draw; a parent-centric one lands
+ * about their middle, straying by a share of the file's [range] and their
+ * difference, reflected back into the range.
+ */
+internal fun blendAttribute(name: String, baby: Float, a: Float?, b: Float?, range: Pair<Float, Float>, parentCentric: List<String>, random: Random): Float {
+    if (name !in parentCentric) return when {
+        a != null && b != null -> (a + b + baby) / 3f
+        a != null || b != null -> ((a ?: b)!! + baby) * 0.5f
+        else -> baby
+    }
+    val first = a ?: b ?: return baby
+    val second = b ?: a ?: return baby
+    val (low, high) = if (range.first > range.second) range.second to range.first else range
+    if (high - low <= 1e-6f) return baby
+    val (x, y) = first.coerceIn(low, high) to second.coerceIn(low, high)
+    val spread = (high - low) * BLEND_SPREAD
+    val draws = (0 until 3).sumOf { random.nextFloat().toDouble() }
+    val value = ((draws / 3.0).toFloat() - 0.5f) * (spread + spread + abs(x - y)) + (x + y) * 0.5f
+    return when {
+        value > high -> high - (value - high)
+        value < low -> low + (low - value)
+        else -> value
+    }
+}
+
+/** How long the sun sets an undead mob burning, and the brightest light. */
+private const val DAYLIGHT_BURN_TICKS = 160
+private const val FULL_SKY_LIGHT = 15
+
+/** A mob's sound as it hits. */
+private const val ATTACK = "attack"
+
 /** What a chested mount drops of its chest. */
 private const val CHEST = "minecraft:chest"
 
@@ -219,6 +266,8 @@ enum class MobKind(
     MULE("minecraft:mule", "Mule", 30f, 1.4f, 1.6f, climate = false, voices = emptyList(), food = emptySet(), loot = listOf(Loot("minecraft:leather", 0, 2))),
     LLAMA("minecraft:llama", "Llama", 30f, 0.9f, 1.87f, climate = false, voices = emptyList(), food = emptySet(), loot = listOf(Loot("minecraft:leather", 0, 2))),
     CAMEL("minecraft:camel", "Camel", 32f, 1.7f, 2.375f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    ZOMBIE("minecraft:zombie", "Zombie", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    HUSK("minecraft:husk", "Husk", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ;
 
     /** Whether Kore had it before mobs ran their files, so it starts as Kore's always did, grown or a baby, never by chance. */
@@ -237,14 +286,14 @@ enum class MobKind(
 }
 
 /** What happened to a mob that those around it see: hurt, dying, hearts, as one in love or born has, or a sheep bowing its head to eat grass. */
-enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS, TAME_FAILED, TAMED }
+enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS, TAME_FAILED, TAMED, SWING }
 
 /**
  * Something a mob did this tick, for those around: a [sound], by the name
  * the game gives it for the mob's kind, something to see, a block it
  * [changed], as a sheep eats grass.
  */
-class MobNews(val mob: Mob, val sound: String? = null, val doing: MobDoing? = null, val changed: BlockPos? = null)
+class MobNews(val mob: Mob, val sound: String? = null, val doing: MobDoing? = null, val changed: BlockPos? = null, val hit: Long? = null)
 
 /**
  * What a mob's mind needs of the world this tick, shared by every mob:
@@ -372,7 +421,7 @@ class Mob(
     val chested get() = traits.flag(CHESTED_FLAG)
 
     /** How many of its slots its window shows: its equip slots, and a chest's while it has one. */
-    val windowSlots get() = traits.inventory?.let { mountSlots(traits.equippable.size, it.size, it.perStrength, traits.strength?.first ?: 0, chested) }?.coerceAtMost(inventory.size) ?: 0
+    val windowSlots get() = traits.inventory?.let { mountSlots(traits.equippable.size, it.size, it.perStrength, strength?.first ?: 0, chested) }?.coerceAtMost(inventory.size) ?: 0
 
     /** A horse's temper, drawn once taming asks, and how long a player has sat on it untamed. */
     internal var temper: Int? = null
@@ -737,8 +786,62 @@ class Mob(
     val height get() = mover.height
 
     /** Its variant and mark variant, as its file's groups give them: a brown mooshroom's, a rabbit's coat. */
-    val variant get() = traits.variant ?: 0
-    val markVariant get() = traits.markVariant ?: 0
+    val variant get() = ownVariant ?: traits.variant ?: 0
+    val markVariant get() = ownMark ?: traits.markVariant ?: 0
+
+    /** The coat and markings it took from its parents, over its file's. */
+    private var ownVariant: Int? = null
+    private var ownMark: Int? = null
+
+    /** Its strength, a llama's, as it took it from a parent or its file gave it, and the most it may be. */
+    val strength get() = traits.strength?.let { (value, most) -> (ownStrength ?: value) to most }
+    private var ownStrength: Int? = null
+
+    /**
+     * Takes after its [parent], whose `minecraft:offspring` it follows, and
+     * their [partner], after Basalt's: its health, speed and jump blend
+     * theirs, its coat and markings are one of theirs or mutate, and its
+     * strength is one of theirs, sometimes a point more.
+     */
+    internal fun inherit(parent: Mob, partner: Mob, random: Random) {
+        val offspring = parent.traits.offspring?.takeIf { it.blend } ?: return
+        val ranges = listOf(traits.health, traits.speed, traits.jumpStrength ?: (0f to 0f))
+        fun blended(mob: Mob) = listOf(mob.maxHealth, mob.movement, mob.jumpStrength?.first)
+        val (mine, theirs, others) = Triple(blended(this), blended(parent), blended(partner))
+        for (i in 0..2) {
+            val baby = mine[i] ?: continue
+            val value = blendAttribute(BLENDED[i], baby, theirs[i], others[i], ranges[i], offspring.parentCentric, random)
+            if (value == baby) continue
+            when (i) {
+                0 -> { ownMaxHealth = value; health = value }
+                1 -> mover.ownSpeed = value
+                else -> ownJump = value
+            }
+        }
+        fun pick() = if (random.nextFloat() < 0.5f) parent else partner
+        // A newborn's file gives it no coat yet: of its parent's kind, it takes one as they have them.
+        val coated = { own: Int?, theirs: Int? -> own != null || theirs != null && kind == parent.kind }
+        if (coated(traits.variant, parent.traits.variant)) {
+            if (inherits(random, offspring.mutation[0])) ownVariant = pick().variant
+            else if (offspring.random) ownVariant = drawBetween(random, offspring.variants)
+        }
+        if (coated(traits.markVariant, parent.traits.markVariant)) {
+            if (inherits(random, offspring.mutation[1])) ownMark = pick().markVariant
+            else if (offspring.random) ownMark = drawBetween(random, offspring.extraVariants)
+        }
+        if (parent.strength != null && traits.strength != null) {
+            val (value, most) = pick().strength ?: (0 to 0)
+            ownStrength = minOf(value + if (random.nextFloat() < STRENGTH_UP) 1 else 0, most)
+        }
+        reshaped = true
+    }
+
+    /** Its coat, markings and strength as saved, where they differ from its file's. */
+    internal fun restoreLooks(variant: Int?, mark: Int?, strength: Int?) {
+        if (variant != null && variant != (traits.variant ?: 0)) ownVariant = variant
+        if (mark != null && mark != (traits.markVariant ?: 0)) ownMark = mark
+        if (traits.strength != null && strength != null && strength != traits.strength?.first) ownStrength = strength
+    }
 
     /** What it eats, to breed if it's grown or grow if it's a baby. */
     val food: Set<String>
@@ -760,7 +863,7 @@ class Mob(
     val grown get() = !baby
 
     /** Whether it can be fed to fall in love: grown, alive, not in love already, and not waiting to breed again. */
-    val canFallInLove get() = grown && !dead && inLove == 0 && breedCooldown == 0
+    val canFallInLove get() = grown && !dead && inLove == 0 && breedCooldown == 0 && (traits.breedable?.requireTame != true || tamed)
 
     private fun probe() = Probe(this, probeWorld)
 
@@ -878,6 +981,7 @@ class Mob(
             moved = true
         } else live(world, minds, news)
         if (dead) return acts
+        burnInDaylight(world, minds.random)
         burn(world, news)
         if (dead) return acts
         if (inLove > 0 && --inLove == 0) reshaped = true
@@ -918,6 +1022,23 @@ class Mob(
         val v = mover.velocity
         if (kotlin.math.abs(v[0]) < 0.003f) v[0] = 0f
         if (kotlin.math.abs(v[2]) < 0.003f) v[2] = 0f
+    }
+
+    /**
+     * `minecraft:burns_in_daylight`, as the game's undead burn: in daylight
+     * bright enough, under the open sky and out of the rain and water, a
+     * grown one now and then catches fire for eight seconds, the brighter
+     * the sooner.
+     */
+    private fun burnInDaylight(world: FlatWorld, random: Random) {
+        if (!traits.burnsInDaylight || baby || mover.inWater || world.weather.raining) return
+        val eyes = BlockPos(kotlin.math.floor(position.x).toInt(), kotlin.math.floor(position.y + height * EYES).toInt(), kotlin.math.floor(position.z).toInt())
+        if (world.skyLightAt(eyes) < FULL_SKY_LIGHT) return
+        val light = (FULL_SKY_LIGHT - world.skyDarkening()).coerceAtLeast(0) / FULL_SKY_LIGHT.toFloat()
+        val brightness = light / (4f - 3f * light)
+        if (brightness <= 0.5f || random.nextFloat() * 30f >= (brightness - 0.4f) * 2f) return
+        if (fireTicks < DAYLIGHT_BURN_TICKS) reshaped = true
+        fireTicks = maxOf(fireTicks, DAYLIGHT_BURN_TICKS)
     }
 
     /** Lava hurts it and sets it burning, and fire sets it burning, which hurts it a point a second, unless it's in water. */
@@ -1076,9 +1197,15 @@ class Mob(
         reshaped = true
     }
 
-    /** Feeds a baby, which grows a tenth of the way up. */
-    internal fun feedBaby() {
-        growingFor -= FED_GROWTH
+    /**
+     * Feeds a baby [item], which grows it the share of the way up its file's
+     * `feed_items` give it, as a hay bale grows a foal far more than wheat;
+     * a tenth without one.
+     */
+    internal fun feedBaby(item: String? = null) {
+        val ageable = traits.ageable
+        val share = ageable?.feedItems?.indexOf(item)?.takeIf { it >= 0 }?.let { ageable.feedGrowth.getOrNull(it) }
+        growingFor -= share?.let { (it * GROW_UP_TICKS).toInt() } ?: FED_GROWTH
         if (growingFor <= 0) growUp()
     }
 
@@ -1274,6 +1401,8 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
             mob.ateGrass()
         }
         is GoalAct.Sound -> news += MobNews(mob, sound = act.name)
+        // It swings, sounds its attack and hits.
+        is GoalAct.Melee -> news += MobNews(mob, sound = ATTACK, doing = MobDoing.SWING, hit = act.target)
         is GoalAct.Event -> mob.runEvent(act.name)
         is GoalAct.Raid -> raid(mob, BlockPos(act.x, act.y, act.z), news)
     }
@@ -1320,7 +1449,11 @@ fun woolOf(colour: Int) = "minecraft:${COLOURS.getOrElse(colour) { COLOURS[WHITE
  * out for whoever fed them.
  */
 private fun FlatWorld.breed(mob: Mob, mate: Mob, news: MutableList<MobNews>, random: Random) {
-    if (mob.kind != mate.kind || mob.inLove == 0 || mate.inLove == 0 || mob.dead || mate.dead || mob.baby || mate.baby) return
+    // Its file names who it breeds with and what they have: a horse and a donkey, a mule.
+    val type = mob.traits.breedable?.breedType(mate.kind.entity)
+    if (mob.kind != mate.kind && type == null) return
+    if (mob.inLove == 0 || mate.inLove == 0 || mob.dead || mate.dead || mob.baby || mate.baby) return
+    val kind = type?.baby?.takeIf { it.isNotEmpty() }?.let { baby -> MobKind.entries.find { it.entity == baby } } ?: mob.kind
     for (parent in listOf(mob, mate)) {
         parent.inLove = 0
         parent.breedCooldown = BREED_COOLDOWN
@@ -1328,8 +1461,9 @@ private fun FlatWorld.breed(mob: Mob, mate: Mob, news: MutableList<MobNews>, ran
     }
     val between = Vec3((mob.position.x + mate.position.x) / 2, maxOf(mob.position.y, mate.position.y), (mob.position.z + mate.position.z) / 2)
     val parent = if (random.nextBoolean()) mob else mate
-    val baby = spawnMob(mob.kind, between, mob.yaw, baby = true, random = random, variant = parent.climate)
+    val baby = spawnMob(kind, between, mob.yaw, baby = true, random = random, variant = parent.climate)
     baby.colour = (if (random.nextBoolean()) mob else mate).colour
+    baby.inherit(mob, mate, random)
     news += MobNews(baby, doing = MobDoing.HEARTS)
     dropExperience(between, random.nextInt(1, 8))
 }

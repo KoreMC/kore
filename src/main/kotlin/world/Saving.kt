@@ -309,6 +309,7 @@ private fun savedMob(mob: Mob, id: Long): NbtMap {
         .putBoolean("IsBaby", mob.baby)
         .putInt("Variant", mob.variant)
         .putInt("MarkVariant", mob.markVariant)
+        .apply { mob.strength?.let { putInt("Strength", it.first) } }
         .putInt(GROWING, mob.growingFor)
         .putByte("Color", mob.colour.toByte())
         .putBoolean("Sheared", mob.sheared)
@@ -351,6 +352,8 @@ private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, ve
         maxHealth = base(HEALTH).takeIf { mob.traits.health.let { (low, high) -> low < high } }, speed = base(MOVEMENT), jump = base(JUMP),
         carried = data.getList("ChestItems", NbtType.COMPOUND, emptyList()).mapNotNull(items::fromNbt), temper = data.getInt("Temper", Int.MIN_VALUE).takeIf { it != Int.MIN_VALUE },
     )
+    fun int(key: String) = if (data.containsKey(key)) data.getInt(key) else null
+    mob.restoreLooks(int("Variant"), int("MarkVariant"), int("Strength"))
     val health = attributes.find { it.getString("Name") == HEALTH }?.getFloat("Current", mob.maxHealth)
     mob.restore(
         health ?: mob.maxHealth, data.getInt(GROWING, GROW_UP_TICKS), data.getBoolean("Sheared", false), data.getInt("InLove", 0),

@@ -499,6 +499,9 @@ data class ActorEvent(val entityId: Long, val event: Int, val data: Int) : Serve
         /** An entity dying: it falls over, tinted red. */
         const val DEATH = 3
 
+        /** A mob's attack: it swings its arms. */
+        const val SWING = 4
+
         /** An entity that died coming back to life, as a player respawning does: it stands up again, whole. */
         const val SPAWN_ALIVE = 18
 

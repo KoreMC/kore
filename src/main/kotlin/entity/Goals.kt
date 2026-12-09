@@ -41,6 +41,8 @@ data class Seen(
     val yaw: Float = 0f,
     /** A mob, not a player. */
     val mob: Boolean = false,
+    /** A player in creative, whom monsters leave be. */
+    val creative: Boolean = false,
     /** Its families, as `is_family` tests them: a player's is `player`. */
     val families: List<String> = if (mob) emptyList() else listOf("player"),
 ) {
@@ -73,6 +75,8 @@ sealed interface GoalAct {
     data object EatGrass : GoalAct
     /** `behavior.eat_block` eats a block, leaving [replace] in its place. */
     data class Eat(val x: Int, val y: Int, val z: Int, val replace: String) : GoalAct
+    /** `behavior.melee_attack` hits [target]. */
+    data class Melee(val target: Long) : GoalAct
     /** A sound event, by name, at the mob. */
     data class Sound(val name: String) : GoalAct
     /** An event of the mob's file, by name, as sitting down runs `minecraft:start_sitting`. */
@@ -151,6 +155,8 @@ class Brain {
     var panicking = false
     /** `behavior.tempt` is following a player. */
     var tempted = false
+    /** Who it means to attack, by entity ID, as its target goals chose. */
+    var target: Long? = null
     internal var goals: List<GoalEntry> = emptyList()
     /** The behaviours its goals were made from, to tell when its components change. */
     internal var madeFrom: List<Behavior>? = null

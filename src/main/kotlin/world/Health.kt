@@ -48,6 +48,8 @@ enum class DamageCause(
     // A hit from another player, and a prick from the Thorns of one hit, whose name the message has too.
     ATTACK(2, "death.attack.player", armour = true),
     THORNS(18, "death.attack.thorns", armour = true),
+    // A mob's hit, which the message names it for.
+    MOB(2, "death.attack.mob", armour = true),
     // Something another player threw or shot, which the message names them for.
     PROJECTILE(3, "death.attack.thrown", armour = true),
     ARROW(3, "death.attack.arrow", armour = true),

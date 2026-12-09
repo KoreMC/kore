@@ -69,6 +69,9 @@ data class Ageable(
     val onReset: Trigger?,
 )
 
+/** `minecraft:attack`: its damage, a number or a range, and the effect a hit gives for its seconds. */
+data class Attack(val damage: Pair<Float, Float>, val effect: String?, val effectSeconds: Float)
+
 /** One of breedable's mates: the baby they make, and the event the parent runs for it. */
 data class BreedType(val mate: String, val baby: String, val event: Trigger?)
 
@@ -281,6 +284,8 @@ data class Traits(
     val families: List<String> = emptyList(),
     val breathable: Breathable = Breathable(),
     val burnsInDaylight: Boolean = false,
+    /** `minecraft:attack`: how hard it hits, and the effect a hit gives, as a husk's hunger. */
+    val attack: Attack? = null,
     val fireImmune: Boolean = false,
     val knockbackResistance: Float = 0f,
     /** Far players are sent fewer of its moves. */
@@ -390,6 +395,9 @@ data class Traits(
                 families = get("minecraft:type_family")?.obj?.get("family").strings(),
                 breathable = get("minecraft:breathable")?.obj?.let(::breathable) ?: Breathable(),
                 burnsInDaylight = has("minecraft:burns_in_daylight"),
+                attack = get("minecraft:attack")?.obj?.let { a ->
+                    Attack(a["damage"].range(0f to 0f), a["effect_name"].text?.let(::namespaced), a["effect_duration"].float(0f))
+                },
                 fireImmune = has("minecraft:fire_immune"),
                 knockbackResistance = get("minecraft:knockback_resistance")?.unwrapped().float(0f),
                 bandwidthOptimized = has("minecraft:conditional_bandwidth_optimization"),

@@ -224,6 +224,77 @@ class MobsTest {
     }
 
     @Test
+    fun `a tame horse and donkey in love have a mule, which takes after them`() {
+        val horse = world.spawnMob(MobKind.HORSE, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        horse.runEvent("minecraft:spawn_tame_adult")
+        horse.runEvent("minecraft:ageable_grow_up")
+        val donkey = world.spawnMob(MobKind.DONKEY, Vec3(4.5f, ground, 0.5f), random = Random(2))
+        donkey.runEvent("minecraft:spawn_adult")
+        donkey.runEvent("minecraft:ageable_grow_up")
+        assertFalse("minecraft:golden_carrot" in donkey.food, "a wild donkey isn't fed to breed")
+        donkey.runEvent("minecraft:spawn_tame_adult")
+        donkey.runEvent("minecraft:ageable_grow_up")
+        assertTrue(horse.canFallInLove && donkey.canFallInLove)
+        horse.fallInLove()
+        donkey.fallInLove()
+        for (t in 1..400) {
+            world.tickMobs(items, Random(t))
+            if (world.mobs.any { it.baby }) break
+        }
+        val mule = world.mobs.single { it.baby }
+        assertEquals(MobKind.MULE, mule.kind)
+        assertFalse(mule.tamed)
+        // Health is parent-centric for both: it lands within the file's range.
+        assertTrue(mule.maxHealth in 15f..30f, "${mule.maxHealth}")
+    }
+
+    @Test
+    fun `a foal grows by what it's fed, a hay bale far more than wheat`() {
+        val foal = world.spawnMob(MobKind.HORSE, Vec3(0.5f, ground, 0.5f), baby = true, random = Random(1))
+        assertTrue(foal.baby)
+        repeat(6) { foal.feedBaby("minecraft:hay_block") }
+        assertTrue(foal.baby, "six hay bales are 0.9 of the way")
+        foal.feedBaby("minecraft:hay_block")
+        assertFalse(foal.baby)
+        val other = world.spawnMob(MobKind.HORSE, Vec3(3.5f, ground, 0.5f), baby = true, random = Random(2))
+        repeat(50) { other.feedBaby("minecraft:wheat") }
+        assertTrue(other.baby, "50 wheat are under the whole way")
+    }
+
+    @Test
+    fun `a parent-centric attribute lands about the parents' middle, inside its range`() {
+        val half = object : Random() {
+            override fun nextBits(bitCount: Int) = 0
+            override fun nextFloat() = 0.5f
+        }
+        assertEquals(25f, blendAttribute("minecraft:health", 15f, 20f, 30f, 15f to 30f, listOf("minecraft:health"), half))
+        assertEquals((20f + 30f + 15f) / 3f, blendAttribute("minecraft:movement", 15f, 20f, 30f, 15f to 30f, listOf("minecraft:health"), half))
+        val high = object : Random() {
+            override fun nextBits(bitCount: Int) = 0
+            override fun nextFloat() = 0.99f
+        }
+        assertTrue(blendAttribute("minecraft:health", 15f, 29f, 30f, 15f to 30f, listOf("minecraft:health"), high) <= 30f)
+    }
+
+    @Test
+    fun `a foal's coat is a parent's, or now and then a new one`() {
+        val a = world.spawnMob(MobKind.HORSE, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        a.runEvent("minecraft:spawn_tame_adult")
+        val b = world.spawnMob(MobKind.HORSE, Vec3(2.5f, ground, 0.5f), random = Random(5))
+        b.runEvent("minecraft:spawn_tame_adult")
+        val coats = (0 until 200).map { seed ->
+            val foal = world.spawnMob(MobKind.HORSE, Vec3(4.5f, ground, 0.5f), baby = true, random = Random(seed))
+            foal.inherit(a, b, Random(seed))
+            world.removeMob(foal.id)
+            foal.variant
+        }
+        val parents = setOf(a.variant, b.variant)
+        val followed = coats.count { it in parents }
+        assertTrue(followed > 150, "most follow a parent: $followed of 200")
+        assertTrue(coats.all { it in 0..6 })
+    }
+
+    @Test
     fun `an egg hatches a chick an eighth of the time, of the egg's climate`() {
         var hatched = 0
         repeat(400) { seed ->
@@ -271,7 +342,7 @@ class MobsTest {
         assertTrue(lambBack.baby)
         assertEquals(3, lambBack.colour)
         assertNotNull(MobKind.of("minecraft:chicken"))
-        assertNull(MobKind.of("minecraft:zombie"))
+        assertNull(MobKind.of("minecraft:warden"))
         assertEquals(MobKind.PIG, MobKind.hatchedFrom("minecraft:pig_spawn_egg"))
     }
 
@@ -638,6 +709,31 @@ class MobsTest {
         camel.runEvent("minecraft:start_sitting")
         world.tickMobs(items, Least)
         assertSame(goals, camel.brain.goals)
+    }
+
+    @Test
+    fun `a zombie goes for a player in survival and hits them, but leaves one in creative be`() {
+        val zombie = world.spawnMob(MobKind.ZOMBIE, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        zombie.runEvent("minecraft:as_adult")
+        assertNotNull(zombie.traits.attack)
+        val creative = Seen(1000, floatArrayOf(6.5f, ground, 0.5f), creative = true)
+        repeat(60) { assertTrue(world.tickMobs(items, Random(it), listOf(creative)).none { n -> n.hit != null }) }
+        assertNull(zombie.brain.target)
+
+        val player = Seen(1001, floatArrayOf(6.5f, ground, 0.5f))
+        var hit: MobNews? = null
+        for (t in 0 until 400) {
+            hit = world.tickMobs(items, Random(t), listOf(player)).firstOrNull { it.hit != null }
+            if (hit != null) break
+        }
+        assertEquals(1001L, assertNotNull(hit).hit)
+        assertEquals(MobDoing.SWING, hit.doing, "it swings its arms")
+        // At their feet, it keeps hitting a second apart.
+        zombie.teleport(Vec3(6.5f, ground, 0.9f))
+        var hits = 0
+        for (t in 0 until 100) hits += world.tickMobs(items, Random(t), listOf(player)).count { it.hit != null }
+        assertTrue(hits >= 4, "$hits hits in five seconds")
+        assertTrue(zombie.position.x > 4f, "it walked over, to ${zombie.position}")
     }
 
     @Test

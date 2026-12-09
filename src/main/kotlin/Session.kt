@@ -4149,10 +4149,35 @@ class Session(
         val spinning: Boolean,
     )
 
+    /**
+     * A mob's melee hit, by its `minecraft:attack`: its damage, less on easy
+     * and more on hard as the game scales a monster's, none on peaceful,
+     * knocking them back from it, with the effect its hit gives, as a
+     * husk's hunger.
+     */
+    internal fun hitByMob(mob: Mob, random: kotlin.random.Random) {
+        val attack = mob.traits.attack ?: return
+        val (low, high) = attack.damage
+        val base = if (high > low) low + random.nextFloat() * (high - low) else low
+        val damage = when (world.difficulty) {
+            Difficulty.PEACEFUL -> 0f
+            Difficulty.EASY -> minOf(base / 2f + 1f, base)
+            Difficulty.NORMAL -> base
+            Difficulty.HARD -> base * 1.5f
+        }
+        if (damage <= 0f) return
+        val fresh = !vitals.inGrace
+        if (!hurt(damage, DamageCause.MOB, killer = "%entity.${mob.kind.entity.removePrefix("minecraft:")}.name")) return
+        if (fresh) knockBack(mob.position)
+        val effect = attack.effect?.removePrefix("minecraft:")?.let { name -> EFFECT_KINDS.find { it.name == name } } ?: return
+        if (attack.effectSeconds > 0f) giveEffect(EffectLevel(effect.id), (attack.effectSeconds * TICKS_PER_SECOND).toInt(), ambient = false)
+    }
+
     /** The player as mobs' minds see them: where they stand, what they hold, and whether they can be seen. */
     internal fun seenByMobs() = Seen(
         entityId, floatArrayOf(feet.x, feet.y, feet.z), held = heldStack?.item?.name ?: AIR, offhand = inventory.offhand[0]?.stack?.item?.name ?: AIR,
         visible = gameMode != GameMode.SPECTATOR && effects[Effect.INVISIBILITY] == null, health = vitals.health, pitch = pitch, yaw = yaw,
+        creative = gameMode == GameMode.CREATIVE,
     )
 
     private fun look() = Look(
@@ -4593,7 +4618,7 @@ class Session(
      * [weapon], unless a Totem of Undying saves them, as anything but the
      * void can be saved from. Returns whether it hurt them.
      */
-    fun hurt(amount: Float, cause: DamageCause, by: Session? = null, weapon: ItemStack? = null): Boolean {
+    fun hurt(amount: Float, cause: DamageCause, by: Session? = null, weapon: ItemStack? = null, killer: String? = null): Boolean {
         if (!isInGame || dead || !hurtable) return false
         val damage = damageAfter(amount, cause, inventory.armour.contents().map { it?.stack }, effects.level(Effect.RESISTANCE), breach = weapon?.levelOf(BREACH) ?: 0)
         val fresh = !vitals.inGrace
@@ -4608,7 +4633,7 @@ class Session(
         if (!vitals.isDead) return true
         // The void takes a player whatever they hold.
         if (!cause.void && useTotem()) return true
-        die(cause.message, killer = by?.name, weapon = weapon?.customName)
+        die(cause.message, killer = by?.name ?: killer, weapon = weapon?.customName)
         return true
     }
 
@@ -4791,7 +4816,7 @@ class Session(
                 useUpHeld()
             }
             item in mob.food && mob.baby -> {
-                mob.feedBaby()
+                mob.feedBaby(item)
                 viewers().showAround(listOf(mob.position.toBlockPos() to ActorEvent(mob.id, ActorEvent.BABY_AGE, 0)))
                 sounds += EAT
                 useUpHeld()
@@ -5982,11 +6007,13 @@ internal fun mobExtra(mob: Mob): List<DataItem> {
         )
     }.orEmpty()
     // A llama's strength, which its chest's size goes by.
-    val strength = mob.traits.strength?.let { (value, most) -> listOf(IntItem(ActorDataId.STRENGTH, value), IntItem(ActorDataId.STRENGTH_MAX, most)) }.orEmpty()
+    val strength = mob.strength?.let { (value, most) -> listOf(IntItem(ActorDataId.STRENGTH, value), IntItem(ActorDataId.STRENGTH_MAX, most)) }.orEmpty()
     return listOfNotNull(horse) + container + strength
 }
 
 /** What those around see and hear of [news]: each sound as the mob's kind makes it, from its eyes, and its flinch, fall or hearts. */
+private const val MOB_HEALTH = "minecraft:health"
+
 internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
     if (news.isEmpty()) return
     showAround(
@@ -6003,9 +6030,12 @@ internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
                         MobDoing.EAT_GRASS -> ActorEvent.EAT_GRASS
                         MobDoing.TAME_FAILED -> ActorEvent.TAME_FAIL
                         MobDoing.TAMED -> ActorEvent.TAME_SUCCESS
+                        MobDoing.SWING -> ActorEvent.SWING
                     }
                     at to ActorEvent(mob.id, event, 0)
                 },
+                // Its health shown at none, the client sees it dead, and once it's gone it goes up in a puff of smoke.
+                (at to UpdateAttributes(mob.id, listOf(Attribute(MOB_HEALTH, 0f, mob.maxHealth, 0f, mob.maxHealth)))).takeIf { told.doing == MobDoing.DIED },
             )
         },
     )
@@ -6021,6 +6051,10 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
     if (!world.features.mobs) return
     val news = world.tickMobs(game.items, game.random, filter { it.isInGame && !it.dead }.map { it.seenByMobs() })
     showMobNews(news)
+    for (hit in news) {
+        val target = hit.hit ?: continue
+        if (!hit.mob.dead) find { it.entityId == target }?.hitByMob(hit.mob, game.random)
+    }
     val eaten = news.mapNotNull { it.changed }
     if (eaten.isNotEmpty()) showAround(world.packetsFor(Changes(emptyMap(), eaten.distinct())))
     if (world.rules.doMobSpawning) world.spawnAnimals(filter { it.isInGame && !it.dead }.map { it.feet }, game.random)
