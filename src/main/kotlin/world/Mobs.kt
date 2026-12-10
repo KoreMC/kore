@@ -1065,6 +1065,14 @@ class Mob(
     var despawns = false
         internal set
 
+    /** The name it was given, by a name tag or a renamed spawn egg, which shows over it and keeps it from despawning. */
+    var nameTag: String? = null
+        set(value) {
+            field = value?.takeIf { it.isNotEmpty() }
+            if (field != null) despawns = false
+            reshaped = true
+        }
+
     /** Ticks it's been with no player within its file's least despawn distance. */
     internal var lonely = 0
 
@@ -2962,6 +2970,7 @@ fun FlatWorld.transform(mob: Mob): Mob? {
     into.into.substringAfter('<', "").removeSuffix(">").takeIf { it.isNotEmpty() }?.let(made::runEvent)
     made.health = minOf(made.maxHealth, mob.health)
     made.despawns = mob.despawns
+    made.nameTag = mob.nameTag
     if (into.preserveEquipment) made.restoreGear(mob.mainhand, mob.worn.toList())
     return made
 }

@@ -316,6 +316,7 @@ import org.koremc.world.Machine
 import org.koremc.world.MapData
 import org.koremc.world.Mob
 import org.koremc.entity.Other
+import org.koremc.entity.EntityDefinition
 import org.koremc.entity.jumpScale
 import org.koremc.entity.jumpCharge
 import org.koremc.entity.RideInput
@@ -608,6 +609,10 @@ private const val CURSE_TICKS = 6000
 private const val CURSE_KEPT = 1200
 private const val ELDER_CURSE_REACH = 50f
 private const val ELDER_CURSE_EVENT = 35
+
+/** The name tag, and the component that lets a mob take its own kind's spawn egg for a baby. */
+private const val NAME_TAG = "minecraft:name_tag"
+private const val SPAWN_EGG_INTERACTION = "minecraft:spawn_egg_interaction"
 
 private const val COMPRESSION_THRESHOLD = 256
 
@@ -5170,10 +5175,19 @@ class Session(
         val news = mutableListOf<MobNews>()
         val sounds = mutableListOf<String>()
         when {
-            MobKind.hatchedFrom(item) == mob.kind -> {
-                val baby = world.spawnMob(mob.kind, mob.position, mob.yaw, baby = true, random = game.random, variant = mob.climate)
+            // A mob with spawn_egg_interaction takes its own kind's egg: a baby of it comes by its born event, half a block over its feet, unturned.
+            MobKind.hatchedFrom(item) == mob.kind && SPAWN_EGG_INTERACTION in mob.traits.components -> {
+                val at = Vec3(mob.position.x, mob.position.y + 0.5f, mob.position.z)
+                val baby = world.spawnMob(mob.kind, at, 0f, baby = true, random = game.random, variant = mob.climate, spawnEvent = EntityDefinition.BORN)
                 baby.colour = mob.colour
                 useUpHeld()
+                send(Animate(Animate.SWING_ARM, entityId, swingSource = INTERACT_SWING))
+                viewers().forEach { it.showSwing(entityId, INTERACT_SWING) }
+            }
+            item == NAME_TAG && nameMob(mob, held!!) -> {
+                useUpHeld()
+                send(Animate(Animate.SWING_ARM, entityId, swingSource = INTERACT_SWING))
+                viewers().forEach { it.showSwing(entityId, INTERACT_SWING) }
             }
             interactByFile(mob, sounds) -> {
                 // The client leaves a use its file gives to Kore, and doesn't swing for it, so Kore swings the player's arm, for them and everyone around.
@@ -5383,6 +5397,22 @@ class Session(
         return MobKind.hatchedFrom(held.item.name)
     }
 
+    /**
+     * A renamed name tag on [mob], as the game's NameableComponent: one its
+     * file lets be renamed takes the name, keeps from despawning, and runs
+     * what its file says for that name, or its default. Returns whether it
+     * was named: not by a tag with no name, or the one it has.
+     */
+    private fun nameMob(mob: Mob, tag: ItemStack): Boolean {
+        val nameable = mob.traits.nameable?.takeIf { it.renames } ?: return false
+        val name = tag.customName?.takeIf { it.isNotEmpty() && it != mob.nameTag } ?: return false
+        mob.nameTag = name
+        val trigger = nameable.actions.firstOrNull { (names, _) -> name in names }?.second ?: nameable.defaultTrigger
+        trigger?.let(mob::runTrigger)
+        log.debug("{} named a {} {}", this.name, mob.kind.title, name)
+        return true
+    }
+
     /** Uses up one of what the player holds, outside creative, telling their client. */
     private fun useUpHeld() {
         if (creative) return
@@ -5399,9 +5429,13 @@ class Session(
     private fun useSpawnEgg(use: ItemUse, face: Face, kind: MobKind) {
         // Only the first click: the client tries again every frame the button's held.
         if (use.repeated || !world.features.mobs || !inReach(use.position)) return
+        // Only survival and creative players hatch eggs, as in BDS, whatever CanPlaceOn says.
+        if (gameMode != GameMode.SURVIVAL && gameMode != GameMode.CREATIVE) return
         val at = use.position.side(face)
         val ground = world.collisionAt(at).maxOfOrNull { it.max[1] }?.toFloat() ?: at.y.toFloat()
-        val mob = world.spawnMob(kind, Vec3(at.x + 0.5f, ground, at.z + 0.5f), (yaw + 180) % 360, random = game.random)
+        // It faces any way, as BDS turns it, and wears the name the egg was given.
+        val mob = world.spawnMob(kind, Vec3(at.x + 0.5f, ground, at.z + 0.5f), game.random.nextFloat() * 360f, random = game.random)
+        heldStack?.customName?.let { mob.nameTag = it }
         useUpHeld()
         log.debug("{} made a {} at {}", name, kind.title, mob.position)
     }
@@ -6568,7 +6602,9 @@ internal fun mobExtra(mob: Mob): List<DataItem> {
     // A pet's owner, and a goat's horns.
     val owner = mob.owner?.let { LongItem(ActorDataId.OWNER, it) }
     val horns = IntItem(ActorDataId.GOAT_HORN_COUNT, mob.horns).takeIf { mob.kind == MobKind.GOAT }
-    return listOfNotNull(horse, target, effects, carried, slime, colour2, owner, horns) + container + strength
+    // The name it was given, which shows over it as a player looks at it.
+    val name = mob.nameTag?.let { StringItem(ActorDataId.NAME, it) }
+    return listOfNotNull(horse, target, effects, carried, slime, colour2, owner, horns, name) + container + strength
 }
 
 /** What those around see and hear of [news]: each sound as the mob's kind makes it, from its eyes, and its flinch, fall or hearts. */

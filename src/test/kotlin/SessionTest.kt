@@ -1,5 +1,11 @@
 package org.koremc
 
+import org.koremc.registry.withCustomName
+import org.koremc.protocol.StringItem
+import org.koremc.world.savedMob
+import org.koremc.registry.assumeGameData
+import org.koremc.registry.vanillaData
+import org.koremc.world.spawnMob
 import ch.qos.logback.classic.Logger
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.read.ListAppender
@@ -168,6 +174,7 @@ private const val CANDLE_ITEM = 662
 private const val SWORD_ITEM = 320
 private const val TOTEM_ITEM = 568
 private const val COW_EGG_ITEM = 450
+private const val NAME_TAG_ITEM = 451
 
 /** The PlayerAction for breaking a block in creative. */
 private const val CREATIVE_DESTROY_BLOCK = 13
@@ -279,6 +286,7 @@ class SessionTest {
     private val sword = ItemDefinition("minecraft:iron_sword", SWORD_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1, maxDurability = 250)
     private val totem = ItemDefinition("minecraft:totem_of_undying", TOTEM_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
     private val cowEgg = ItemDefinition("minecraft:cow_spawn_egg", COW_EGG_ITEM, componentBased = false, ItemVersion.NONE)
+    private val nameTag = ItemDefinition("minecraft:name_tag", NAME_TAG_ITEM, componentBased = false, ItemVersion.NONE)
 
     private val sent = mutableListOf<ByteArray>()
 
@@ -289,7 +297,7 @@ class SessionTest {
     private val mining = mapOf(stone.name to Mining(1.5, ToolKind.PICKAXE, harvestTier = 0))
     private val game = GameData(
         world, listOf(itemRegistry, biomes), blockDefinitions, creative, mining, Drops(creative.items.map { it.stack.item }, creative, palette),
-        ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg, creative, palette),
+        ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg + nameTag, creative, palette),
     )
     private val session: Session by lazy {
         // The only player, so the only one to see what they change.
@@ -990,6 +998,57 @@ class SessionTest {
         assertEquals(Vec3(1.5f, -63f, 0.5f), cow.position)
         session.syncMobs()
         assertTrue(receivedPackets().any { it.contentEquals(addMob(cow).encode()) })
+    }
+
+    @Test
+    fun `a renamed spawn egg names its mob, which keeps the name when saved, and an adventure player hatches nothing`() {
+        spawn()
+        session.give(ItemStack(cowEgg, 1).withCustomName("Daisy"))
+        clientSends(placeBlock(against = BlockPos(1, -64, 0), face = 1, slot = 0, held = COW_EGG_ITEM))
+        val cow = world.mobs.single()
+        assertEquals("Daisy", cow.nameTag)
+        assertFalse(cow.despawns)
+        assertTrue(mobExtra(cow).contains(StringItem(ActorDataId.NAME, "Daisy")))
+        assertEquals("Daisy", savedMob(cow, 1).getString("CustomName"))
+
+        world.removeMob(cow.id)
+        session.changeGameMode(GameMode.ADVENTURE)
+        session.give(ItemStack(cowEgg, 1))
+        clientSends(placeBlock(against = BlockPos(1, -64, 0), face = 1, slot = 0, held = COW_EGG_ITEM))
+        assertTrue(world.mobs.isEmpty())
+    }
+
+    @Test
+    fun `a renamed name tag names a mob and is used up, but one with no name does nothing`() {
+        assumeGameData()
+        world.entities = vanillaData.entities
+        spawn()
+        val cow = world.spawnMob(MobKind.COW, Vec3(1.5f, -63f, 0.5f), random = kotlin.random.Random(1))
+        session.syncMobs()
+        session.give(ItemStack(nameTag, 1))
+        clientSends(useOn(cow.id, NAME_TAG_ITEM))
+        assertNull(cow.nameTag)
+        assertEquals(1, session.heldStack?.count)
+
+        session.give(ItemStack(nameTag, 1).withCustomName("Bessie"))
+        clientSends(useOn(cow.id, NAME_TAG_ITEM, slot = 1))
+        assertEquals("Bessie", cow.nameTag)
+        assertNull(session.heldStack, "used up")
+    }
+
+    @Test
+    fun `a cow's own egg used on it brings a calf over its feet`() {
+        assumeGameData()
+        world.entities = vanillaData.entities
+        spawn()
+        val cow = world.spawnMob(MobKind.COW, Vec3(1.5f, -63f, 0.5f), random = kotlin.random.Random(1))
+        session.syncMobs()
+        session.give(ItemStack(cowEgg, 2))
+        clientSends(useOn(cow.id, COW_EGG_ITEM))
+        val calf = world.mobs.single { it !== cow }
+        assertTrue(calf.baby)
+        assertEquals(Vec3(1.5f, -62.5f, 0.5f), calf.position)
+        assertEquals(1, session.heldStack?.count)
     }
 
     @Test
@@ -2036,6 +2095,14 @@ class SessionTest {
     }
 
     private val standing = Vec3(0.5f, -61.38f, 0.5f)
+
+    /** Uses the item [held], in hotbar [slot], on the mob [target], as a right click does. */
+    private fun useOn(target: Long, held: Int, slot: Int = 0) = ByteBufUtil.getBytes(
+        Unpooled.buffer().writeVarUInt(30).writeVarInt(0).writeBoolean(false).writeVarUInt(3).writeVarUInt(0)
+            .writeVarULong(target).writeVarInt(0).writeVarInt(slot).writeByte(0)
+            .writeShortLE(held).writeShortLE(1).writeVarUInt(0).writeBoolean(false).writeVarUInt(0).writeByteArray(ByteArray(0))
+            .writeZero(24),
+    )
 
     private fun interact(action: Int, target: Long) =
         ByteBufUtil.getBytes(Unpooled.buffer().writeVarUInt(33).writeByte(action).writeVarULong(target).writeBoolean(false))

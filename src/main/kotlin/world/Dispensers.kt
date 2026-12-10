@@ -53,7 +53,7 @@ data class Fired(val pos: BlockPos, val facing: Face, val dispensed: Boolean, va
  * Items a dispenser does more with than drop, which wait in it until Kore
  * does that too: what it shoots, like arrows and potions, places, like TNT
  * and shulker boxes, or uses on what's in front of it, like bone meal and
- * shears. Spawn eggs and full buckets wait too.
+ * shears. Full buckets wait too; spawn eggs hatch.
  */
 private val HELD = setOf(
     "arrow", "egg", "snowball", "experience_bottle", "splash_potion", "lingering_potion", "firework_rocket", "fire_charge",
@@ -90,6 +90,12 @@ internal fun FlatWorld.fire(pos: BlockPos, dispenser: Dispenser, recipes: Recipe
         if (grew.dropped.isNotEmpty()) dropFromBlock(grew.dropAt ?: front, grew.dropped)
         return Fired(pos, facing, dispensed = true, grew = grew)
     }
+    // A spawn egg's mob comes out in front of a dispenser, as BDS's does.
+    if (dispenser.kind == DispenserKind.DISPENSER) MobKind.hatchedFrom(there.stack.item.name)?.let { kind ->
+        dispenser.slots[slot] = there.less(1)
+        spawnMob(kind, eggFeet(pos, front, kind.height), spawnEvent = org.koremc.entity.EntityDefinition.SPAWNED)
+        return Fired(pos, facing, dispensed = true)
+    }
     if (dispenser.kind == DispenserKind.DROPPER) {
         val target = hopperReach(front, facing.opposite, recipes, fuel)
         if (target != null) {
@@ -102,6 +108,26 @@ internal fun FlatWorld.fire(pos: BlockPos, dispenser: Dispenser, recipes: Recipe
     dispenser.slots[slot] = there.less(1)
     dropOut(pos, facing, there.stack.copy(count = 1))
     return Fired(pos, facing, dispensed = true)
+}
+
+/** How far from a dispenser's middle toward its front a mob it hatches comes out. */
+private const val EGG_REACH = 0.95f
+
+/**
+ * Where the feet of a mob [height] tall a dispenser at [pos] hatches out
+ * of a spawn egg go, facing [front]: nearly a block out of its middle, up
+ * on the block in front's top, out of its top, or hanging out of its
+ * bottom.
+ */
+private fun FlatWorld.eggFeet(pos: BlockPos, front: BlockPos, height: Float): Vec3 {
+    fun spot(n: Int, p: Int, f: Int) = p + 0.5f + (f - p) * EGG_REACH
+    var y = spot(1, pos.y, front.y)
+    when {
+        front.y > pos.y -> y = front.y.toFloat()
+        front.y < pos.y -> y = pos.y - height
+        else -> collisionAt(front).maxOfOrNull { it.max[1] }?.let { y = maxOf(y, it.toFloat()) }
+    }
+    return Vec3(spot(0, pos.x, front.x), y, spot(2, pos.z, front.z))
 }
 
 /** Whether a dispenser drops [stack] as it is, with the block at [front] in front of it, rather than doing more with it. */

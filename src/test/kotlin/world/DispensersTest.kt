@@ -45,6 +45,7 @@ class DispensersTest {
     private val cobblestone = item("cobblestone", 1)
     private val arrow = item("arrow", 2)
     private val minecart = item("minecart", 3, stack = 1)
+    private val pigEgg = item("pig_spawn_egg", 4)
 
     private val recipes = Recipes(emptyList(), emptyList(), emptyList(), emptyMap())
     private val fuel = Fuel(recipes)
@@ -136,6 +137,20 @@ class DispensersTest {
         }
         assertTrue(world.items.isEmpty())
         assertEquals(2, world.dispenserAt(at)!!.slots.contents().count { it != null })
+    }
+
+    @Test
+    fun `a dispenser hatches a spawn egg's mob just out of its front, on the ground`() {
+        world[at] = dispenser(Face.EAST)
+        world.dispenserAt(at)!!.holding(ItemStack(pigEgg, 2))
+        world[BlockPos(0, -62, 0)] = levers[1]
+        assertEquals(listOf(Fired(at, Face.EAST, dispensed = true)), tick(5))
+        val pig = world.mobs.single()
+        assertEquals(MobKind.PIG, pig.kind)
+        assertEquals(0.5f + 0.95f, pig.position.x, 1e-4f)
+        assertEquals(0.5f, pig.position.z, 1e-4f)
+        assertEquals(1, world.dispenserAt(at)!!.slots[0]?.stack?.count)
+        assertTrue(world.items.isEmpty(), "nothing dropped")
     }
 
     @Test

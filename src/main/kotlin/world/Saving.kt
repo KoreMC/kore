@@ -339,6 +339,7 @@ internal fun savedMob(mob: Mob, id: Long): NbtMap {
         .putShort("Fire", minOf(mob.fireTicks, Short.MAX_VALUE.toInt()).toShort())
         .putFloat("FallDistance", mob.fallDistance)
         .putBoolean("Persistent", !mob.despawns)
+        .apply { mob.nameTag?.let { putString("CustomName", it) } }
         .apply { mob.leashOwner?.takeIf { mob.leashHolder != null }?.let { putString("LeasherUUID", it) } }
         .apply { mob.tiedAt?.takeIf { mob.leashHolder != null }?.let { putList("LeashFence", NbtType.INT, listOf(it.x, it.y, it.z)) } }
         .build()
@@ -386,6 +387,7 @@ internal fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, v
     // An enderman carries its block again, shown in its hands, and drops it if it dies.
     if (mob.kind == MobKind.ENDERMAN && held != null) blocks.defaultOf(held.item.name)?.let { mob.carry(held, it.networkId) }
     if (data.containsKey("Persistent") && !data.getBoolean("Persistent")) mob.despawns = true
+    data.getString("CustomName", "").takeIf { it.isNotEmpty() }?.let { mob.nameTag = it }
     data.getString("LeasherUUID", "").takeIf { it.isNotEmpty() }?.let { mob.leashOwner = it }
     data.getList("LeashFence", NbtType.INT, emptyList()).takeIf { it.size == 3 }?.let { mob.pendingKnot = BlockPos(it[0], it[1], it[2]) }
     mob.restoreLooks(int("Variant"), int("MarkVariant"), int("Strength"))
