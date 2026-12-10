@@ -35,6 +35,7 @@ private class TestMob(definition: EntityDefinition, override val id: Long, x: Fl
     override val sitting = false
     override val owner: Long? get() = null
     override val tamed get() = traits.flag(28)
+    override val trusted: Set<String> get() = emptySet()
     override val heldItem get() = org.koremc.entity.AIR
 
     init {

@@ -755,6 +755,10 @@ class MobsTest {
             world.projectiles.toList().forEach { world.removeProjectile(it.id) }
         }
         assertEquals("minecraft:zombie_villager_spawn_egg", MobKind.ZOMBIE_VILLAGER.spawnEgg)
+        // Commands name it zombie_villager, as BDS's `/summon zombie_villager` makes the v2.
+        assertSame(MobKind.ZOMBIE_VILLAGER, MobKind.named("minecraft:zombie_villager"))
+        assertNull(MobKind.named("minecraft:zombie_villager_v2"))
+        assertSame(MobKind.COW, MobKind.named("minecraft:cow"))
     }
 
     @Test
@@ -1309,6 +1313,152 @@ class MobsTest {
         assertTrue(rammed, "it rammed the sheep")
     }
 
+    /** A grown fox holding nothing. */
+    private fun fox(at: Vec3): Mob {
+        val fox = world.spawnMob(MobKind.FOX, at, random = Least)
+        assertFalse(fox.baby)
+        fox.restoreGear(null, listOf(null, null, null, null))
+        return fox
+    }
+
+    @Test
+    fun `commands name the zombie villager zombie_villager, as BDS's summon makes the v2`() {
+        assertSame(MobKind.ZOMBIE_VILLAGER, MobKind.named("minecraft:zombie_villager"))
+        assertEquals("minecraft:zombie_villager_v2", MobKind.ZOMBIE_VILLAGER.entity)
+        assertNull(MobKind.named("minecraft:zombie_villager_v2"))
+    }
+
+    @Test
+    fun `a fox picks up food lying near, carries it in its mouth, and eats it`() {
+        val fox = fox(Vec3(0.5f, ground, 0.5f))
+        world.spawnItem(items.of("minecraft:sweet_berries")!!, Vec3(2.5f, ground, 0.5f), Vec3(0f, 0f, 0f), pickupDelay = 0)
+        var held: String? = null
+        for (t in 0 until 400) {
+            world.tickMobs(items, Random(t))
+            held = fox.mainhand?.item?.name
+            if (held != null) break
+        }
+        assertEquals("minecraft:sweet_berries", held, "it picked them up")
+        assertEquals(1, fox.mainhand!!.count)
+        assertTrue(fox.holdsFood)
+        var eaten = false
+        for (t in 0 until 400) {
+            world.tickMobs(items, Random(1000 + t))
+            if (fox.mainhand?.item?.name != "minecraft:sweet_berries") {
+                eaten = true
+                break
+            }
+        }
+        assertTrue(eaten, "it ate them")
+    }
+
+    @Test
+    fun `a fox stalks a chicken, crouching, then pounces on it`() {
+        val fox = fox(Vec3(0.5f, ground, 0.5f))
+        val chicken = world.spawnMob(MobKind.CHICKEN, Vec3(9.5f, ground, 0.5f))
+        var stalked = false
+        var pounced = false
+        for (t in 0 until 600) {
+            val news = world.tickMobs(items, Random(t))
+            if (fox.brain.flag(91) || fox.brain.flag(26)) stalked = true
+            if (news.any { it.mob === fox && it.hit == chicken.id }) {
+                pounced = true
+                break
+            }
+        }
+        assertTrue(stalked, "it stalked")
+        assertTrue(pounced, "it pounced")
+    }
+
+    @Test
+    fun `a fox naps under cover by day, woken by a stranger but not by one sneaking up`() {
+        val stone = block("minecraft:stone")
+        val g = ground.toInt()
+        for (x in -10..10) for (z in -10..10) world[BlockPos(x, g + 3, z)] = stone
+        val fox = fox(Vec3(0.5f, ground, 0.5f))
+        var slept = false
+        for (t in 0 until 200) {
+            world.tickMobs(items, Random(t))
+            if (fox.sleeping) {
+                slept = true
+                break
+            }
+        }
+        assertTrue(slept, "it napped")
+        val sneaking = listOf(Seen(1000, floatArrayOf(4.5f, ground, 0.5f), sneaking = true))
+        repeat(40) { world.tickMobs(items, Random(it), sneaking) }
+        assertTrue(fox.sleeping, "sneaking up doesn't wake it")
+        val stranger = listOf(Seen(1000, floatArrayOf(4.5f, ground, 0.5f)))
+        repeat(40) { world.tickMobs(items, Random(it), stranger) }
+        assertFalse(fox.sleeping, "a stranger does")
+    }
+
+    @Test
+    fun `a fox kit trusts who fed its parents, and goes for what hurts them`() {
+        val a = fox(Vec3(0.5f, ground, 0.5f))
+        val b = fox(Vec3(1.5f, ground, 0.5f))
+        a.fallInLove("feeder")
+        b.fallInLove("feeder")
+        var kit: Mob? = null
+        for (t in 0 until 200) {
+            world.tickMobs(items, Random(t))
+            kit = world.mobs.firstOrNull { it.kind == MobKind.FOX && it.baby }
+            if (kit != null) break
+        }
+        assertNotNull(kit, "a kit was born")
+        assertEquals(setOf("feeder"), kit.trusted)
+        val zombie = world.spawnMob(MobKind.ZOMBIE, Vec3(6.5f, ground, 0.5f))
+        val hurt = listOf(Seen(1000, floatArrayOf(4.5f, ground, 0.5f), uuid = "feeder", hurtBy = zombie.id))
+        repeat(5) { world.tickMobs(items, Random(it), hurt) }
+        assertEquals(zombie.id, kit.brain.target, "it defends them")
+        // Saved and loaded, it still trusts them.
+        val loaded = FlatWorld(data.blocks, listOf(block("minecraft:dirt"), block("minecraft:grass_block")))
+        loaded.entities = data.entities
+        world.savedActors().values.flatten().forEach { loaded.restoreActor(it, items) }
+        assertEquals(setOf("feeder"), loaded.mobs.single { it.kind == MobKind.FOX && it.baby }.trusted)
+    }
+
+    @Test
+    fun `an arctic fox is born where snow falls`() {
+        world.climate = world.climate.copy(temperature = 0f)
+        val fox = world.spawnMob(MobKind.FOX, Vec3(0.5f, ground, 0.5f), random = Least)
+        assertEquals(1, fox.variant, "arctic")
+    }
+
+    @Test
+    fun `a panda picks up bamboo lying near to snack on, and hides from thunder`() {
+        val panda = world.spawnMob(MobKind.PANDA, Vec3(0.5f, ground, 0.5f), random = Least)
+        assertFalse(panda.baby)
+        assertEquals(1, panda.genes.size, "its gene pair")
+        world.spawnItem(items.of("minecraft:bamboo")!!, Vec3(3.5f, ground, 0.5f), Vec3(0f, 0f, 0f), pickupDelay = 0)
+        var held = false
+        for (t in 0 until 400) {
+            world.tickMobs(items, Random(t))
+            if (panda.mainhand?.item?.name == "minecraft:bamboo") {
+                held = true
+                break
+            }
+        }
+        assertTrue(held, "it took the bamboo")
+        assertTrue(world.items.none { it.stack.item.name == "minecraft:bamboo" })
+        // Allele 0 makes a lazy panda, which snacks; a worried one hides from thunder.
+        assertEquals(0, panda.genes[0][0])
+        assertTrue(panda.traits.hasComponent("minecraft:behavior.snacking"))
+        val other = world.spawnMob(MobKind.PANDA, Vec3(8.5f, ground, 8.5f), random = Least)
+        other.runEvent("minecraft:panda_worried")
+        world.weather.thundering = true
+        world.weather.raining = true
+        var scared = false
+        for (t in 0 until 100) {
+            world.tickMobs(items, Random(t))
+            if (other.brain.flag(68)) {
+                scared = true
+                break
+            }
+        }
+        assertTrue(scared, "it covers its eyes")
+    }
+
     @Test
     fun `a grown tadpole becomes a frog`() {
         pool()
@@ -1624,7 +1774,12 @@ class MobsTest {
         repeat(2) { world.tickMobs(items, Random(it)) }
         zombie.restoreGear(null, listOf(null, null, null, null))
         world.spawnItem(items.of("minecraft:diamond_helmet")!!, Vec3(0.5f, ground, 0.5f), Vec3(0f, 0f, 0f), pickupDelay = 0)
-        repeat(3) { world.tickMobs(items, Random(10 + it)) }
+        // Only one that rolled to pick up loot does.
+        zombie.picksUpLoot = false
+        repeat(10) { world.tickMobs(items, Random(10 + it)) }
+        assertNull(zombie.worn[0], "it never rolled to")
+        zombie.picksUpLoot = true
+        repeat(10) { world.tickMobs(items, Random(20 + it)) }
         assertEquals("minecraft:diamond_helmet", zombie.worn[0]?.item?.name)
         assertTrue(world.items.none { it.stack.item.name == "minecraft:diamond_helmet" }, "it took it")
         val before = zombie.health

@@ -287,7 +287,7 @@ private fun give(entry: Entry, roll: Roll, depth: Int, out: MutableList<Drop>) {
 private fun between(range: Pair<Int, Int>, random: Random) = range.first + random.nextInt(range.second - range.first + 1)
 
 /** How hard the place makes things, by the world's [difficulty] and the moon on [time]'s night, from 0 to 1. */
-private fun regional(difficulty: Int, time: Long): Float {
+internal fun regional(difficulty: Int, time: Long): Float {
     if (difficulty <= 0) return 0f
     val moon = floatArrayOf(1f, 0.75f, 0.5f, 0.25f, 0f, 0.25f, 0.5f, 0.75f)[Math.floorMod(Math.floorDiv(time, 24000L), 8L).toInt()]
     val timePart = 0.25f

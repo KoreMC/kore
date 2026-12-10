@@ -135,6 +135,19 @@ Each release, newest first, with the client version it's for. What's done since 
 - Taming, trust and healing items work as the mobs' files give them, before feeding, as BDS orders them. `minecraft:genetics`,
   `minecraft:attack_cooldown`, and the `is_tamed`, `is_owner` and `owner_distance` filter tests are answered. A pet's owner,
   sitting and collar, a goat's horns and a mob's genes are kept when saved
+- Foxes: red, or arctic where snow falls. A fox picks up what it finds, food above all, carries it in its mouth and eats it. It
+  stalks its prey, crouching, then pounces, landing stuck in snow; naps under cover by day, woken by anyone near but those it
+  trusts or who sneak up, and finds cover from the open sky. A kit trusts the players who fed its parents, and goes for
+  whatever hurts them
+- Pandas take their personality from their genes: a lazy one lies down, sits and snacks on bamboo or cake it finds, a worried
+  one covers its eyes through a thunderstorm, a playful one rolls about, and a weak one sneezes, startling those near and now
+  and then dropping slime
+- `behavior.pickup_items` and `behavior.equip_item` now run as BDS's do: a mob walks to an item its `minecraft:shareables`
+  want and puts it on, dropping what it had. A zombie or skeleton picks things up only if it rolled to as it appeared, as in
+  BDS, rather than always. The `trusts`, `is_sleeping`, `is_underground`, `weather_at_position`, `is_snow_covered` and
+  `is_block` filter tests are answered
+- `/summon zombie_villager` and `type=zombie_villager` now name the zombie villager, which is BDS's zombie_villager_v2, as
+  BDS's do; `/summon zombie_villager_v2` no longer works, as in BDS
 - Endermen, witches, zombie villagers and slimes join the monsters that appear in the dark, and in swamps the bogged among the
   skeletons. Mobs' `hurt_on_condition` hurts them, as water does an enderman
 - Picking a mob gives its spawn egg, as picking a block gives the block: from the inventory, or in creative, a new one

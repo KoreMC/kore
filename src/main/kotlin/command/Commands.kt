@@ -188,7 +188,7 @@ class Commands(
     )
 
     /** The mobs Kore has, which `/summon` makes, by their short names. */
-    private val entityTypes = SoftEnumType("EntityType", MobKind.entries.map { it.entity.removePrefix("minecraft:") }.sorted(), namespace = "minecraft")
+    private val entityTypes = SoftEnumType("EntityType", MobKind.entries.map { it.commandName.removePrefix("minecraft:") }.sorted(), namespace = "minecraft")
 
     val map = CommandMap(vanilla(), config.allowCheats)
 
@@ -870,7 +870,7 @@ class Commands(
     private fun summon() = command("summon", GAME_DIRECTORS, cheat = true) {
         // A spawn event, as `minecraft:become_brown_adult` for a mooshroom, runs from its entity file once it's spawned.
         overload(required("entityType", entityTypes), optional("spawnPos", PositionType), optional("spawnEvent", StringType)) {
-            val kind = MobKind.of("minecraft:" + string("entityType").removePrefix("minecraft:"))
+            val kind = MobKind.named("minecraft:" + string("entityType").removePrefix("minecraft:"))
             if (kind == null || !world.features.mobs) fail("commands.summon.failed")
             val at = if (has("spawnPos")) point("spawnPos") else source.origin
             if (at.y < MIN_Y || at.y > MAX_Y + 1) fail("commands.summon.outOfWorld")

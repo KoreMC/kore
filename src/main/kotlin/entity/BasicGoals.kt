@@ -92,6 +92,21 @@ object Goals {
             "ram_attack" -> RamAttackGoal(v)
             // A cat sleeping with its owner, and the gift it brings when they wake, wait for players sleeping in beds.
             "pet_sleep_with_owner", "drop_item_for" -> IdleGoal()
+            "nap" -> NapGoal(v)
+            "find_cover" -> FindCoverGoal(v)
+            "stalk_and_pounce_on_target" -> StalkAndPounceGoal(v)
+            "eat_carried_item" -> EatCarriedItemGoal(v)
+            "defend_trusted_target" -> DefendTrustedTargetGoal(v)
+            "pickup_items" -> PickupItemsGoal(v)
+            "equip_item" -> EquipItemGoal()
+            // A fox wandering to a village at night waits for villages.
+            "stroll_towards_village" -> IdleGoal()
+            "lay_down" -> LayDownGoal(v)
+            "scared" -> ScaredGoal(v)
+            "sneeze" -> SneezeGoal(v)
+            "random_sitting" -> RandomSittingGoal(v)
+            "roll" -> RollGoal(v)
+            "snacking" -> SnackingGoal(v)
             else -> null
         }
     }
@@ -104,6 +119,8 @@ object Goals {
     "swim_up_for_breath", "random_breach", "swim_with_entity",
     "stay_while_sitting", "follow_owner", "teleport_to_owner", "owner_hurt_by_target", "owner_hurt_target", "beg", "ocelotattack", "ocelot_sit_on_block", "ram_attack",
     "pet_sleep_with_owner", "drop_item_for",
+    "nap", "find_cover", "stalk_and_pounce_on_target", "eat_carried_item", "defend_trusted_target", "pickup_items", "equip_item", "stroll_towards_village",
+    "lay_down", "scared", "sneeze", "random_sitting", "roll", "snacking",
     "move_through_village", "defend_village_target", "move_towards_dwelling_restriction", "offer_flower", "target_when_pushed")
 }
 

@@ -41,6 +41,8 @@ import org.koremc.entity.aiTick
 import org.koremc.entity.stopNav
 import org.koremc.entity.fishStep
 import org.koremc.registry.ItemStack
+import org.koremc.registry.damage
+import org.koremc.registry.sameKindAs
 import org.koremc.registry.ItemStacks
 import kotlin.math.ceil
 import kotlin.math.abs
@@ -79,9 +81,8 @@ private const val AIMING_FLAG = 88
 /** The hurts armour softens on a mob. */
 private val ARMOURED_CAUSES = setOf("entity_attack", "projectile", "entity_explosion", "block_explosion", "lightning", "fire", "lava", "thorns")
 
-/** How often a mob drops a piece of gear it came with, and how near an item must be for one that picks things up to take it. */
+/** How often a mob drops a piece of gear it came with. */
 private const val GEAR_DROP_CHANCE = 0.085f
-private const val PICKUP_REACH = 1.0f
 private const val IGNITED_FLAG = 10
 private const val LEASHED_FLAG = 30
 private const val USING_ITEM_FLAG = 4
@@ -391,6 +392,8 @@ enum class MobKind(
     val fallsSafely: Boolean = false,
     /** Its spawn egg, when the egg isn't named for its entity, as a zombie villager's isn't. */
     egg: String? = null,
+    /** The name commands know it by, when that isn't its entity's, as a zombie villager's isn't. */
+    command: String? = null,
 ) {
     COW(
         "minecraft:cow", "Cow", 10f, 0.9f, 1.3f, climate = true, voices = listOf("default", "moody"), food = setOf("minecraft:wheat"),
@@ -440,7 +443,7 @@ enum class MobKind(
     PARCHED("minecraft:parched", "Parched", 16f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ZOMBIE_VILLAGER(
         "minecraft:zombie_villager_v2", "Zombie Villager", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList(),
-        egg = "minecraft:zombie_villager_spawn_egg",
+        egg = "minecraft:zombie_villager_spawn_egg", command = "minecraft:zombie_villager",
     ),
     WITCH("minecraft:witch", "Witch", 26f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     SILVERFISH("minecraft:silverfish", "Silverfish", 8f, 0.4f, 0.3f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
@@ -471,6 +474,8 @@ enum class MobKind(
     CAT("minecraft:cat", "Cat", 10f, 0.6f, 0.7f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     OCELOT("minecraft:ocelot", "Ocelot", 10f, 0.6f, 0.7f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     GOAT("minecraft:goat", "Goat", 10f, 0.9f, 1.3f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    FOX("minecraft:fox", "Fox", 10f, 0.6f, 0.7f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    PANDA("minecraft:panda", "Panda", 20f, 1.3f, 1.25f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ;
 
     /** Whether Kore had it before mobs ran their files, so it starts as Kore's always did, grown or a baby, never by chance. */
@@ -479,12 +484,21 @@ enum class MobKind(
     /** The spawn egg that makes one. */
     val spawnEgg = egg ?: "${entity}_spawn_egg"
 
+    /**
+     * The name `/summon` and `type=` know it by. BDS's `/summon zombie_villager` makes a zombie_villager_v2, the
+     * zombie villager of today, whose own file isn't summonable, and a search for zombie_villager finds the v2s.
+     */
+    val commandName = command ?: entity
+
     /** A fish, which flops about out of the water. */
     val fish get() = this == COD || this == SALMON || this == PUFFERFISH || this == TROPICAL_FISH
 
     companion object {
         /** The kind the game's [entity] is, or null for one Kore doesn't have. */
         fun of(entity: String): MobKind? = entries.find { it.entity == entity }
+
+        /** The kind a command names, as `/summon` and `type=` give it. */
+        fun named(name: String): MobKind? = entries.find { it.commandName == name }
 
         /** The kind [spawnEgg] makes, or null if it's no spawn egg of Kore's. */
         fun hatchedFrom(spawnEgg: String): MobKind? = entries.find { it.spawnEgg == spawnEgg }
@@ -512,6 +526,10 @@ class MobNews(
     val particle: String? = null,
     /** A ram's hit on [hit]: the push it gives, along the ram and up. */
     val ram: FloatArray? = null,
+    /** The eating effect of what it holds, as the item's runtime ID and aux the client shows. */
+    val chew: Int? = null,
+    /** A level event at a point, as a panda's sneeze: the event, where, and its data. */
+    val event: Triple<Int, Vec3, Int>? = null,
 )
 
 /** An explosion a mob set off, as a creeper's: where, how strong, whether it sets fires, and whether it breaks blocks. */
@@ -568,8 +586,10 @@ class Mob(
     spawnEvent: String? = null,
     /** The player a tame parent's baby is born tame to, before its born event, which reads `is_tamed`. */
     tamedBy: Long? = null,
+    /** The world's temperature, which its spawn event's filters read, as a fox's `is_snow_covered`. */
+    heat: Float? = null,
 ) : GoalMob, EntityView {
-    private val probeWorld = MobProbeWorld(random, itemTags)
+    private val probeWorld = MobProbeWorld(random, itemTags).also { it.heat = heat }
     private val run = DefinedEntity(definition)
     override val brain = Brain()
 
@@ -1100,6 +1120,17 @@ class Mob(
             takeUpTraits()
         }
         entitySensorTick(cx)
+        rollCounter = if (brain.flag(org.koremc.entity.ROLLING_FLAG)) rollCounter + 1 else 0
+        val ex = kotlin.math.floor(eye[0]).toInt()
+        val ez = kotlin.math.floor(eye[2]).toInt()
+        skyOverEyes = world.mobTerrain.seesSky(ex, kotlin.math.floor(eye[1]).toInt(), ez)
+        val falling = world.weather.raining && world.mobTerrain.seesSky(ex, kotlin.math.floor(position.y).toInt(), ez)
+        weather = when {
+            !falling -> setOf("clear")
+            (probeWorld.heat ?: 1f) < org.koremc.entity.SNOW_TEMPERATURE -> setOf("snow")
+            world.weather.thundering -> setOf("rain", "thunderstorm")
+            else -> setOf("rain")
+        }
         // HomeComponent's home, first where it came into the world.
         if (home == null && traits.hasComponent("minecraft:home")) home = intArrayOf(kotlin.math.floor(position.x).toInt(), kotlin.math.floor(position.y).toInt(), kotlin.math.floor(position.z).toInt())
         rainedOn = world.weather.raining && world.mobTerrain.seesSky(kotlin.math.floor(eye[0]).toInt(), kotlin.math.floor(eye[1]).toInt(), kotlin.math.floor(eye[2]).toInt())
@@ -1249,6 +1280,152 @@ class Mob(
     /** What it holds up for a while over what's in its hand, as a witch its potion. */
     internal var shownHand: ItemStack? = null
 
+    /** The players it trusts, by UUID, with `minecraft:trust`: a fox those who fed its parents. */
+    override val trusted: MutableSet<String> = LinkedHashSet()
+    override val heldCount get() = mainhand?.count ?: 0
+    override val holdsFood get() = mainhand?.item?.food?.feeds == true
+    override var eatCounter = 0
+    /** How far a panda is into its roll, counted while it rolls. */
+    override var rollCounter = 0
+        private set
+
+    /** Its roll to pick up loot, made the first tick it's in the world, which `pickup_based_on_chance` asks. */
+    override var picksUpLoot = false
+        internal set
+    internal var picksUpRolled = false
+
+    /** What `pickup_items` took for `equip_item` to put on. */
+    internal var pendingEquip: ItemStack? = null
+    override val equipPending get() = pendingEquip != null
+
+    override val sleeping get() = brain.flag(org.koremc.entity.SLEEPING_FLAG)
+    /** The open sky over its eyes, and the weather falling where it stands, as it last sensed them. */
+    private var skyOverEyes = true
+    private var weather: Set<String> = setOf("clear")
+    override val underground get() = !skyOverEyes
+    override val weatherHere get() = weather
+
+    override fun itemMatches(descriptor: org.koremc.entity.ItemDescriptor, name: String, aux: Int) =
+        descriptor.matches(name, aux) { item, tag -> probeWorld.itemTagged(item, tag) }
+
+    override fun passesWithBlock(filter: org.koremc.entity.Filter, block: String) = filter.eval(Probe(this, probeWorld, block = block))
+
+    private fun entryOf(shareables: org.koremc.entity.Shareables, name: String, aux: Int) = shareables.items.firstOrNull { itemMatches(it.item, name, aux) }
+    private fun priorityOf(shareables: org.koremc.entity.Shareables, stack: ItemStack?) =
+        stack?.let { entryOf(shareables, it.item.name, it.aux)?.priority } ?: Int.MAX_VALUE
+
+    /** Whether the item [name] of [aux], worn [damage], beats [current]: a better priority, the same item less worn, or with [orEmpty] nothing at all. */
+    private fun better(shareables: org.koremc.entity.Shareables, current: ItemStack?, name: String, aux: Int, damage: Int, orEmpty: Boolean): Boolean {
+        val entry = entryOf(shareables, name, aux)
+        if (entry != null && entry.priority < priorityOf(shareables, current)) return true
+        if (current != null && current.item.name == name && damage < current.damage) return true
+        return orEmpty && current == null
+    }
+
+    /**
+     * The shareables' test of an item on the ground, as Basalt ports BDS's:
+     * one it may take to its hand or wear. Kore's mobs keep nothing in an
+     * inventory, so nothing is taken to be stored.
+     */
+    override fun pickupWanted(item: org.koremc.entity.GroundItem, anyItem: Boolean, toHand: Boolean, sameItems: Boolean): Boolean {
+        val shareables = traits.shareables ?: return false
+        if (sameItems) return false
+        val entry = entryOf(shareables, item.name, item.aux)
+        val maxAmount = entry?.maxAmount ?: shareables.allItemsMaxAmount
+        val consume = entry?.consumeItem ?: false
+        if (!anyItem && entry == null && !shareables.allItems) return false
+        val slot = armourSlotOf(item.name)
+        val held = mainhand
+        val tail = if (slot != null) {
+            val armour = worn[slot]
+            if (armour == null && shareables.singularPickup && held == null) return true
+            armour == null || armour.item.name != item.name || item.damage < armour.damage
+        } else {
+            if (maxAmount >= 0 && consume) return true
+            if (handRoom(item, held, maxAmount, shareables.singularPickup)) return true
+            held == null || held.item.name != item.name || held.aux != item.aux || item.damage < held.damage
+        }
+        if (!tail || entry == null) return false
+        return if (slot != null) better(shareables, worn[slot], item.name, item.aux, item.damage, anyItem)
+        else better(shareables, held, item.name, item.aux, item.damage, anyItem)
+    }
+
+    /** Room in the hand for the item. */
+    private fun handRoom(item: org.koremc.entity.GroundItem, hand: ItemStack?, maxAmount: Int, singular: Boolean): Boolean {
+        if (maxAmount == 0) return false
+        if (hand == null) return true
+        if (maxAmount > 0 && maxAmount <= hand.count) return false
+        val stacks = hand.item.name == item.name && hand.aux == item.aux
+        if (singular && stacks) return false
+        return stacks && hand.count < hand.item.maxStackSize
+    }
+
+    /** How many of [stack] it takes: up to its max amount less what it holds, at most the pickup limit. */
+    internal fun pickupCount(stack: ItemStack): Int {
+        val shareables = traits.shareables
+        val entry = shareables?.let { entryOf(it, stack.item.name, stack.aux) }
+        val maxAmount = entry?.maxAmount ?: shareables?.allItemsMaxAmount ?: -1
+        val limit = entry?.pickupLimit ?: -1
+        var n = stack.count
+        if (maxAmount >= 0) n = minOf(n, maxAmount - (mainhand?.takeIf { it.item == stack.item }?.count ?: 0))
+        if (limit >= 0) n = minOf(n, limit)
+        return n
+    }
+
+    /** It takes [n] of [stack] off the ground: what `equip_item` will put on. */
+    internal fun took(stack: ItemStack, n: Int) {
+        val consume = traits.shareables?.let { entryOf(it, stack.item.name, stack.aux) }?.consumeItem == true
+        if (traits.equipItem != null && !consume && n != 0) pendingEquip = stack.copy(count = n)
+    }
+
+    /** `equip_item` puts on what it took; what was in its place it gives back, to drop. */
+    internal fun equipPendingStack(): List<ItemStack> {
+        var stack = pendingEquip ?: return emptyList()
+        pendingEquip = null
+        val dropped = ArrayList<ItemStack>()
+        val slot = armourSlotOf(stack.item.name)
+        if (slot != null) {
+            worn[slot]?.let { dropped += it }
+        } else {
+            mainhand?.let { current ->
+                if (current.sameKindAs(stack)) stack = stack.copy(count = minOf(stack.count + current.count, current.item.maxStackSize))
+                else dropped += current
+            }
+        }
+        val allowed = traits.equipItem?.let { config -> config.canWearArmor && config.excluded.none { itemMatches(it, stack.item.name, stack.aux) } } == true
+        if (slot != null && allowed) {
+            worn[slot] = stack
+            pickedUp[slot + 1] = true
+        } else {
+            mainhand = stack
+            pickedUp[0] = true
+        }
+        despawns = false
+        gearChanged = true
+        return dropped
+    }
+
+    /** One of what it holds is eaten. */
+    internal fun eatHeld() {
+        val held = mainhand ?: return
+        mainhand = if (held.count > 1) held.copy(count = held.count - 1) else null
+        gearChanged = true
+    }
+
+    /** It lets go of what it holds, given back to drop. */
+    internal fun dropHeld(): ItemStack? {
+        val held = mainhand ?: return null
+        mainhand = null
+        gearChanged = true
+        return held
+    }
+
+    /** It takes [stack] in its paw, as a panda its snack. */
+    internal fun hold(stack: ItemStack) {
+        mainhand = stack
+        gearChanged = true
+    }
+
     /** The effects on it, from potions it drank or was splashed with. */
     val effects = Effects()
 
@@ -1320,32 +1497,6 @@ class Mob(
 
     /** Which of its gear it picked up, hand first then head to feet, which it always drops. */
     internal val pickedUp = BooleanArray(5)
-
-    /**
-     * Takes up [stack] if it's better than what it has where it would go:
-     * armour with more points, or a weapon that hits harder. Returns what it
-     * let go of, or [stack] itself if it didn't want it, and null if it took
-     * it into an empty place.
-     */
-    internal fun offer(stack: ItemStack): ItemStack? {
-        val slot = armourSlotOf(stack.item.name)
-        if (slot != null) {
-            val old = worn[slot]
-            if (old != null && armourOf(old.item.name).first >= armourOf(stack.item.name).first) return stack
-            worn[slot] = stack
-            pickedUp[slot + 1] = true
-            gearChanged = true
-            return old
-        }
-        // An archer keeps its bow.
-        if (mainhand?.item?.name.let { it == "minecraft:bow" || it == "minecraft:crossbow" }) return stack
-        if (attackDamage(stack) <= attackDamage(mainhand)) return stack
-        val old = mainhand
-        mainhand = stack
-        pickedUp[0] = true
-        gearChanged = true
-        return old
-    }
 
     /** Puts on what its equipment table gave it: a weapon in its hand, armour where it's worn. */
     internal fun equip(stacks: List<ItemStack>) {
@@ -1736,7 +1887,7 @@ class Mob(
     internal fun kin() = Kin(
         id, identifier, mover.position.copyOf(), mover.width, mover.height, baby, inLove > 0, !dead, traits.families,
         alive = !dead, rideable = traits.rideable.takeIf { seats != null }, riders = seated.size, inWater = mover.inWater, target = brain.target, health = health,
-        flock = flock?.peer(looks),
+        flock = flock?.peer(looks), vehicle = vehicleId,
     )
 
     override fun passesWith(filter: Filter, seen: Seen): Boolean {
@@ -1755,6 +1906,7 @@ class Mob(
             override val sneaking get() = seen.sneaking
             override val riding get() = seen.riding
             override val id get() = seen.id
+            override val uuid get() = seen.uuid
         })
     }
 
@@ -1943,7 +2095,7 @@ class Mob(
         sense(world, cx, news)
         if (mover.controls.hopper.hops != hops) reshaped = true
         // Its damage sensor weighs a fall's hurt, as a frog's takes 5 off.
-        if (landed != null && !fallsSafely && landed > SAFE_FALL && world.rules.fallDamage) {
+        if (landed != null && !fallsSafely && !brain.fallImmune && landed > SAFE_FALL && world.rules.fallDamage) {
             run.senseDamage("fall", ceil(landed - SAFE_FALL), { Probe(this, probeWorld, Other.Nobody, it) }, health)?.let { sensed ->
                 takeUpTraits()
                 if (sensed.damage > 0f) hurt(sensed.damage, news, cause = "fall")
@@ -2269,10 +2421,14 @@ class Mob(
         moved = true
     }
 
-    /** Falls in love, for [LOVE_TICKS], as fed. */
-    internal fun fallInLove() {
+    /** The player who last fed it into love, by UUID, whom a baby with `minecraft:trust` trusts. */
+    internal var loveCause: String? = null
+
+    /** Falls in love, for [LOVE_TICKS], as fed, by [by] if a player fed it. */
+    internal fun fallInLove(by: String? = null) {
         inLove = LOVE_TICKS
         reshaped = true
+        if (by != null) loveCause = by
     }
 
     /**
@@ -2419,7 +2575,7 @@ fun FlatWorld.spawnMob(
 ): Mob {
     val colour = if (kind == MobKind.SHEEP && !baby) weighted(SHEEP_COLOURS[variant], random) else WHITE
     val voice = if (kind.voices.isEmpty()) 0 else random.nextInt(kind.voices.size)
-    val mob = addMob(Mob(newEntityId(), kind, position, yaw, if (kind.climate) variant else 0, voice, baby, colour, mobDefinition(kind), random, itemTags, spawnEvent, tamedBy))
+    val mob = addMob(Mob(newEntityId(), kind, position, yaw, if (kind.climate) variant else 0, voice, baby, colour, mobDefinition(kind), random, itemTags, spawnEvent, tamedBy, climate.temperature))
     // A goat's horns: none on a baby, both on a grown one, or now and then one.
     if (kind == MobKind.GOAT) mob.horns = if (mob.baby) 0 else if (random.nextInt(ONE_HORN_ODDS) == 0) 1 else GOAT_HORNS
     mob.startGenes(random, parentGenes)
@@ -2453,7 +2609,7 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, playe
     tickLeads(players, Minds(mobTerrain, mobFinder, GoalWorld(players), random), items, random)
     val darkness = skyDarkening()
     flockTick(random)
-    val minds = Minds(mobTerrain, mobFinder, GoalWorld(players, mobs.map { it.kin() }, ++mobTicks, skyDarkness = darkness, mobGriefing = rules.mobGriefing), random)
+    val minds = Minds(mobTerrain, mobFinder, GoalWorld(players, mobs.map { it.kin() }, ++mobTicks, skyDarkness = darkness, mobGriefing = rules.mobGriefing, thundering = weather.thundering), random)
     val day = (time % DAY_TICKS) !in NIGHT
     val others: (Long) -> Mob? = ::mobWith
     for (mob in mobs.toList()) {
@@ -2463,6 +2619,12 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, playe
         mob.ownerAt = mob.owner?.let { id -> players.firstOrNull { it.id == id } }?.let { Vec3(it.feet[0], it.feet[1], it.feet[2]) }
         mob.sense(difficulty.ordinal, day, climate.temperature)
         if (!mob.geared) gear(mob, items, random)
+        // Its roll to pick up loot, once: the regional difficulty's special multiplier times 0.55. Only a mob that picks up
+        // loot by chance rolls, so the others draw on chance as they did.
+        if (!mob.picksUpRolled && mob.traits.behaviors.any { it.name == "pickup_items" }) {
+            mob.picksUpLoot = org.koremc.entity.regional(difficulty.ordinal, time) * PICKUP_LOOT_CHANCE > random.nextFloat()
+            mob.picksUpRolled = true
+        }
         if (despawned(mob, players, random)) {
             removeMob(mob.id)
             continue
@@ -2484,7 +2646,6 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, playe
             removeMob(mob.id)
             continue
         }
-        if (rules.mobGriefing && mob.traits.behaviors.any { it.name == "pickup_items" } && !mob.baby) pickUp(mob, news)
         val into = mob.transformation
         if (into != null && !mob.dead && mob.transformingFor >= into.delay) transform(mob)?.let { made ->
             into.sounds.forEach { news += MobNews(made, sound = it) }
@@ -2601,6 +2762,27 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
             news += MobNews(mob, hit = act.target, ram = floatArrayOf(-ux * act.power, minOf(act.lift, act.cap), -uz * act.power))
         }
         is GoalAct.DropHorn -> dropHorn(mob, act.at, items, news)
+        is GoalAct.TakeItem -> takeItem(mob, act.item, news)
+        is GoalAct.Equip -> mob.equipPendingStack().forEach { dropFrom(mob, it, random) }
+        is GoalAct.Chew -> mob.mainhand?.let { news += MobNews(mob, chew = (it.item.runtimeId shl 16) or it.aux) }
+        is GoalAct.EatHeld -> mob.eatHeld()
+        is GoalAct.DropHeld -> mob.dropHeld()?.let { dropFrom(mob, it, random) }
+        is GoalAct.Snatch -> itemWith(act.item)?.let { ground ->
+            // BDS makes the new stack from the item alone, so its aux is 0.
+            mob.hold(ItemStack(ground.stack.item))
+            takeOff(mob, ground, 1, news)
+        }
+        is GoalAct.Sneeze -> {
+            news += MobNews(mob, event = Triple(SNEEZE_EVENT, Vec3(act.at[0], act.at[1], act.at[2]), SNEEZE_PARTICLE))
+            for (id in act.jumpers) mobWith(id)?.mover?.jumping = true
+            act.table?.takeIf { loot[it] != null }?.let { table ->
+                for (drop in loot.roll(table, mob.death(byPlayer = false), random)) {
+                    if (drop.count <= 0) continue
+                    val item = items.of(drop.name, drop.count, drop.data) ?: continue
+                    spawnItem(item, mob.position, Vec3(random.nextDouble(-0.1, 0.1).toFloat(), 0.2f, random.nextDouble(-0.1, 0.1).toFloat()), pickupDelay = 10)
+                }
+            }
+        }
     }
 }
 
@@ -2637,6 +2819,44 @@ internal fun FlatWorld.ramMob(goat: Mob, victim: Mob, push: FloatArray, random: 
  * table is rolled where it was, the frog the roller and the prey what it
  * killed, as a magma cube gives a froglight by the frog's variant.
  */
+/** The share of the regional difficulty that's a mob's chance to pick up loot. */
+private const val PICKUP_LOOT_CHANCE = 0.55f
+
+/** LevelEvent ParticleGenericSpawn, with the sneeze particle. */
+private const val SNEEZE_EVENT = 2009
+private const val SNEEZE_PARTICLE = 62
+
+/** The item lying as [id], while it's there. */
+private fun FlatWorld.itemWith(id: Long) = items.firstOrNull { it.id == id }
+
+/** [mob] takes [n] of [ground] off the ground: all of it goes to the mob for those who see it, else the rest stays. */
+private fun FlatWorld.takeOff(mob: Mob, ground: ItemEntity, n: Int, news: MutableList<MobNews>) {
+    if (n <= 0) return
+    if (n >= ground.stack.count) {
+        news += MobNews(mob, took = ground.id)
+        removeItem(ground.id)
+    } else {
+        ground.stack = ground.stack.copy(count = ground.stack.count - n)
+    }
+}
+
+/** `pickup_items`' take, once at the item: how many come off the ground, for `equip_item`. */
+private fun FlatWorld.takeItem(mob: Mob, id: Long, news: MutableList<MobNews>) {
+    val ground = itemWith(id) ?: return
+    val stack = ground.stack
+    var n = if (mob.traits.shareables != null) mob.pickupCount(stack) else stack.count
+    mob.mainhand?.takeIf { it.sameKindAs(stack) }?.let { n = minOf(n, it.item.maxStackSize - it.count) }
+    n = maxOf(0, n)
+    mob.despawns = false
+    mob.took(stack, n)
+    takeOff(mob, ground, n, news)
+}
+
+/** [stack] dropped by [mob], as what it let go of. */
+private fun FlatWorld.dropFrom(mob: Mob, stack: ItemStack, random: Random) {
+    spawnItem(stack, mob.position, Vec3(random.nextDouble(-0.1, 0.1).toFloat(), 0.2f, random.nextDouble(-0.1, 0.1).toFloat()), pickupDelay = 40)
+}
+
 private fun FlatWorld.eatPrey(frog: Mob, act: GoalAct.EatPrey, items: ItemStacks, random: Random) {
     val eaten = mobWith(act.prey) ?: return
     removeMob(eaten.id)
@@ -2733,6 +2953,8 @@ private fun FlatWorld.breed(mob: Mob, mate: Mob, news: MutableList<MobNews>, ran
     val tamedBy = mob.owner?.takeIf { breedable?.inheritTamed == true && mob.tamed }
     val baby = spawnMob(kind, between, mob.yaw, baby = true, random = random, variant = parent.climate, tamedBy = tamedBy, parentGenes = mob.genes to mate.genes)
     if (tamedBy != null) baby.ownerUuid = mob.ownerUuid
+    // A baby with minecraft:trust trusts the players who fed its parents.
+    if (baby.traits.hasComponent("minecraft:trust")) listOfNotNull(mob.loveCause, mate.loveCause).forEach { baby.trusted += it }
     baby.colour = (if (random.nextBoolean()) mob else mate).colour
     baby.inherit(mob, mate, random)
     news += MobNews(baby, doing = MobDoing.HEARTS)
@@ -2801,25 +3023,6 @@ private fun despawned(mob: Mob, players: List<Seen>, random: Random): Boolean {
     mob.lonely++
     if (rule.fromInactivity && mob.lonely < rule.inactivity) return false
     return rule.fromChance && random.nextInt(maxOf(1, rule.chance)) == 0
-}
-
-/** [mob] taking up a better weapon or piece of armour lying within reach, letting go of what it had. */
-private fun FlatWorld.pickUp(mob: Mob, news: MutableList<MobNews>) {
-    val box = mob.box
-    for (item in items.toList()) {
-        if (item.pickupDelay > 0) continue
-        val p = item.position
-        if (p.x < box.min[0] - PICKUP_REACH || p.x > box.max[0] + PICKUP_REACH || p.y < box.min[1] - PICKUP_REACH || p.y > box.max[1] + PICKUP_REACH ||
-            p.z < box.min[2] - PICKUP_REACH || p.z > box.max[2] + PICKUP_REACH) continue
-        val stack = item.stack
-        if (stack.count != 1) continue
-        val left = mob.offer(stack)
-        if (left === stack) continue
-        news += MobNews(mob, took = item.id)
-        removeItem(item.id)
-        left?.let { spawnItem(it, mob.position, Vec3(0f, 0.2f, 0f), pickupDelay = 40) }
-        return
-    }
 }
 
 /** How many monsters may be near a player, within [CAP_RANGE] blocks, before no more appear, and how often a pack tries to, in ticks. */

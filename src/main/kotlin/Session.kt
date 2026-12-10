@@ -4993,7 +4993,7 @@ class Session(
                 useUpHeld()
             }
             item in mob.food && mob.canFallInLove -> {
-                mob.fallInLove()
+                mob.fallInLove(player?.uuid?.toString())
                 news += MobNews(mob, doing = MobDoing.HEARTS)
                 sounds += EAT
                 useUpHeld()
@@ -6330,6 +6330,8 @@ internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
                 // A block a silverfish broke out of goes up in dust.
                 told.broke?.let { (pos, state) -> pos to LevelEvent(LevelEvent.PARTICLES_DESTROY_BLOCK, pos.centre, state.networkId) },
                 told.particle?.let { at to SpawnParticleEffect(it, mob.position) },
+                told.chew?.let { at to ActorEvent(mob.id, ActorEvent.EATING_ITEM, it) },
+                told.event?.let { (event, where, data) -> at to LevelEvent(event, where, data) },
             ) + told.teleportedFrom?.let { from ->
                 // An enderman's teleport is heard where it left and where it landed.
                 listOf(from.toBlockPos() to LevelEvent(ENDERMAN_TELEPORT_EVENT, from, 0), at to LevelEvent(ENDERMAN_TELEPORT_EVENT, mob.position, 0))

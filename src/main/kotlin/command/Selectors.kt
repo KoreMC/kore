@@ -1,5 +1,6 @@
 package org.koremc.command
 
+import org.koremc.world.MobKind
 import org.koremc.protocol.GameMode
 import org.koremc.world.PLAYER_HEIGHT
 import org.koremc.world.PLAYER_WIDTH
@@ -121,7 +122,7 @@ data class Filters(
         if ((dx != null || dy != null || dz != null) && !inBox(entity, from)) return false
         if (!names.all { match -> match.test { it.equals(entity.name, ignoreCase = true) } }) return false
         if (gameModes.isNotEmpty() && entity.gameMode == null || !gameModes.all { match -> match.test { it == entity.gameMode } }) return false
-        if (!types.all { match -> match.test { it.removePrefix("minecraft:") == entity.type.removePrefix("minecraft:") } }) return false
+        if (!types.all { match -> match.test { typeOf(it) == typeOf(entity.type) } }) return false
         // An empty tag means having no tags, which everything has.
         if (!tags.all { match -> match.test { it.isEmpty() } }) return false
         if (!families.all { match -> match.test { it == "player" && entity.isPlayer } }) return false
@@ -156,6 +157,12 @@ data class Filters(
             feet.y + entity.height >= ys.start && feet.y <= ys.endInclusive &&
             feet.z + half >= zs.start && feet.z - half <= zs.endInclusive
     }
+}
+
+/** A `type=` name or an entity's type, as one: a zombie_villager_v2 is the zombie_villager commands name. */
+private fun typeOf(name: String): String {
+    val full = "minecraft:" + name.removePrefix("minecraft:")
+    return (MobKind.of(full)?.commandName ?: full).removePrefix("minecraft:")
 }
 
 private fun distanceSquared(a: Vec3, b: Vec3): Double {

@@ -114,12 +114,34 @@ interface Terrain {
     /** Whether a player has the chest at a position open, which a cat won't sit on. */
     fun chestOpen(x: Int, y: Int, z: Int): Boolean = false
 
+    /** The items lying on the ground whose middles are in the box from [low] to [high], as a fox looks for food. */
+    fun groundItems(low: FloatArray, high: FloatArray): List<GroundItem> = emptyList()
+
+    /** The item lying on the ground as [id], while it's there. */
+    fun groundItem(id: Long): GroundItem? = null
+
     /** The lowest height blocks can be at, and the one above the highest. */
     val bottom: Int
     val top: Int
 }
 
 internal fun floorOf(v: Float) = floor(v).toInt()
+
+/**
+ * An item lying on the ground, as a mob's goals see it: the middle of its
+ * box, the bottom, what it is, by name and aux value, how many, how worn,
+ * and the ticks before it can be picked up.
+ */
+class GroundItem(
+    val id: Long,
+    val position: FloatArray,
+    val bottom: Float,
+    val name: String,
+    val aux: Int = 0,
+    val count: Int = 1,
+    val damage: Int = 0,
+    val pickupDelay: Int = 0,
+)
 
 /** How deep [fluid] is at a position, or null where it isn't. */
 internal fun Terrain.depthOf(x: Int, y: Int, z: Int, fluid: Fluid): Int? = fluid(x, y, z)?.takeIf { it.fluid == fluid }?.depth

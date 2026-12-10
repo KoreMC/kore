@@ -59,6 +59,15 @@ interface EntityView {
     /** What its inventory holds, by name, a horse's saddle and armour. */
     val inventoryItems: List<String> get() = emptyList()
 
+    /** The players it trusts, by UUID, with `minecraft:trust`. */
+    val trusted: Set<String> get() = emptySet()
+    /** Asleep, as a fox naps. */
+    val sleeping: Boolean get() = false
+    /** No open sky above its eyes, or null where that isn't known. */
+    val underground: Boolean? get() = null
+    /** The weather falling where it stands: `clear`, or `rain`, and `thunderstorm` with it, or `snow`. */
+    val weatherHere: Set<String>? get() = null
+
     /** Its colour, by its place in [DYE_COLOURS]. */
     val colour: Int get() = traits.colour ?: 0
     val tags: Set<String> get() = emptySet()
@@ -76,8 +85,9 @@ interface PlayerView {
     val riding: Boolean get() = false
     val sneaking: Boolean get() = false
     val sprinting: Boolean get() = false
-    /** Their entity ID, which `was_last_hurt_by` asks of. */
+    /** Their entity ID, which `was_last_hurt_by` asks of, and their UUID, which a fox trusts them by. */
     val id: Long? get() = null
+    val uuid: String? get() = null
 }
 
 /** Who a test's `other` is, if anyone: a player, another entity, or only a family, like lightning's. */
@@ -116,7 +126,13 @@ interface ProbeWorld {
 
     /** The temperature of the biome [entity] is in, or null if it isn't known. */
     fun temperature(entity: EntityView): Float? = null
+
+    /** Whether snow falls in the biome [entity] is in, below 0.15, which an arctic fox is born to. */
+    fun snowCovered(entity: EntityView): Boolean? = temperature(entity)?.let { it < SNOW_TEMPERATURE }
 }
+
+/** The temperature below which snow falls in place of rain. */
+const val SNOW_TEMPERATURE = 0.15f
 
 const val AIR = "minecraft:air"
 
@@ -169,6 +185,8 @@ class Probe(
     val other: Other = Other.Nobody,
     /** The hurt a damage sensor weighs: its cause, and whether it would kill. */
     val damage: Pair<String, Boolean>? = null,
+    /** The block a block filter asks of, by name, as a fox's `stuck_blocks`. */
+    val block: String? = null,
 ) : EventHost {
     val responses = mutableListOf<Response>()
     val triggers = mutableListOf<Trigger>()
@@ -258,6 +276,17 @@ class Probe(
             "has_equipment_tag" -> hasEquipment(test, subject, player, tagged = true)
             "is_sitting" -> subject?.let { flag(it.sitting) }
             "is_tamed" -> subject?.let { flag(it.tamed) }
+            // The subject is a player it trusts, by `minecraft:trust`; it never trusts itself or a mob.
+            "trusts" -> when (val other = other) {
+                is Other.Player -> if (test.subject == Subject.SELF) flag(false)
+                    else flag(entity.traits.hasComponent("minecraft:trust") && other.player.uuid?.let { it in entity.trusted } == true)
+                else -> flag(false)
+            }
+            "is_block" -> block?.let { has(it == "minecraft:" + test.textValue.removePrefix("minecraft:")) }
+            "is_sleeping" -> subject?.let { flag(it.sleeping) } ?: player?.let { flag(false) }
+            "is_underground" -> subject?.underground?.let(::flag)
+            "weather_at_position", "is_weather" -> subject?.weatherHere?.let { has(test.textValue in it) }
+            "is_snow_covered" -> world.snowCovered(entity)?.let(::flag)
             // The squared distance to its owner against the value's square; false with no owner here.
             "owner_distance" -> subject?.let { it.ownerDistance2?.let { d2 -> test.numberValue(0f).let { v -> op.compare(d2, v * v) } } ?: false }
             // The other is its owner, who must be here.

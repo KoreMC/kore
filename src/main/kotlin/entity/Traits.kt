@@ -77,6 +77,29 @@ data class Explode(val fuse: Pair<Int, Int>, val power: Float, val lit: Boolean,
 data class TargetSensor(val inside: Float, val outside: Float, val mustSee: Boolean, val onInside: Trigger?, val onOutside: Trigger?, val onVisionLost: Trigger?)
 
 /** `minecraft:tameable` or `minecraft:trusting`: its items, the chance each has, and the event when it works. */
+/** One entry of `minecraft:shareables`' items; an amount not given is -1. */
+data class Shareable(
+    val item: ItemDescriptor,
+    val wantAmount: Int = -1,
+    val surplusAmount: Int = -1,
+    val maxAmount: Int = -1,
+    val pickupLimit: Int = -1,
+    val priority: Int = 0,
+    val storedInInventory: Boolean = false,
+    val consumeItem: Boolean = false,
+)
+
+/** `minecraft:shareables`: items match top to bottom, the first entry that matches the only one. */
+data class Shareables(
+    val items: List<Shareable>,
+    val allItems: Boolean = false,
+    val allItemsMaxAmount: Int = -1,
+    val singularPickup: Boolean = false,
+)
+
+/** `minecraft:equip_item`: what it won't wear, and whether it wears armour at all. */
+data class EquipConfig(val excluded: List<ItemDescriptor>, val canWearArmor: Boolean)
+
 data class Tameable(val probability: Float, val items: List<String>, val event: Trigger?)
 
 /** An effect a heal item gives: its name, ticks, amplifier and chance. */
@@ -507,6 +530,9 @@ data class Traits(
     /** `minecraft:is_dyeable`'s text, when a dye colours it. */
     val dyeable: String? = null,
     /** `minecraft:tameable` and `minecraft:trusting`: the items a player tames it, or wins its trust, with, at what chance, and the event then. */
+    /** `minecraft:shareables`, what it picks up, and `minecraft:equip_item`, what it puts on. */
+    val shareables: Shareables? = null,
+    val equipItem: EquipConfig? = null,
     val tameable: Tameable? = null,
     val trusting: Tameable? = null,
     /** `minecraft:healable`: the items that heal it, by how much, and the effects they give. */
@@ -673,6 +699,22 @@ data class Traits(
                 variant = get("minecraft:variant")?.unwrapped()?.int(0),
                 markVariant = get("minecraft:mark_variant")?.unwrapped()?.int(0),
                 dyeable = get("minecraft:is_dyeable")?.obj?.get("interact_text").text ?: if (has("minecraft:is_dyeable")) "" else null,
+                shareables = get("minecraft:shareables")?.obj?.let { sh ->
+                    Shareables(
+                        (sh["items"] as? kotlinx.serialization.json.JsonArray).orEmpty().mapNotNull { e ->
+                            val o = e.obj ?: return@mapNotNull null
+                            Shareable(
+                                ItemDescriptor.parse(o["item"]) ?: return@mapNotNull null,
+                                o["want_amount"].int(-1), o["surplus_amount"].int(-1), o["max_amount"].int(-1), o["pickup_limit"].int(-1),
+                                o["priority"].int(0), o["stored_in_inventory"].boolean(false), o["consume_item"].boolean(false),
+                            )
+                        },
+                        sh["all_items"].boolean(false), sh["all_items_max_amount"].int(-1), sh["singular_pickup"].boolean(false),
+                    )
+                },
+                equipItem = get("minecraft:equip_item")?.let { e ->
+                    EquipConfig(ItemDescriptor.all(e.obj?.get("excluded_items")), e.obj?.get("can_wear_armor").boolean(true))
+                },
                 tameable = get("minecraft:tameable")?.obj?.let { Tameable(it["probability"].float(1f), it["tame_items"].items(), Trigger.parse(it["tame_event"])) },
                 trusting = get("minecraft:trusting")?.obj?.let { Tameable(it["probability"].float(1f), it["trust_items"].items(), Trigger.parse(it["trust_event"])) },
                 healable = get("minecraft:healable")?.obj?.let(::healable),

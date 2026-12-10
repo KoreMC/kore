@@ -94,6 +94,8 @@ data class Kin(
     val health: Float = 1f,
     /** Its flock, as one looking for a flock to join sees it. */
     val flock: FlockPeer? = null,
+    /** The mob it rides, if one. */
+    val vehicle: Long? = null,
 ) {
     fun seen() = Seen(id, feet, width, height, height * 0.85f, mob = true, families = families, health = if (alive) health else 0f)
 }
@@ -149,6 +151,20 @@ sealed interface GoalAct {
     data class Ram(val target: Long, val dx: Float, val dz: Float, val power: Float, val lift: Float, val cap: Float) : GoalAct
     /** A goat's horn breaks off against what it rammed, dropping at [at]. */
     data class DropHorn(val at: FloatArray) : GoalAct
+    /** `behavior.pickup_items` takes [count] of the item [item] off the ground, for `equip_item` to put on. */
+    data class TakeItem(val item: Long, val count: Int) : GoalAct
+    /** `behavior.equip_item` puts on what it took, dropping what was in its place. */
+    data object Equip : GoalAct
+    /** The eating effect of what it holds, as a fox or a panda chews. */
+    data object Chew : GoalAct
+    /** It's done eating what it holds: one of it is gone. */
+    data object EatHeld : GoalAct
+    /** It drops what it holds, as a panda done snacking does. */
+    data object DropHeld : GoalAct
+    /** A panda's snack: one of the item [item] off the ground into its paw. */
+    data class Snatch(val item: Long) : GoalAct
+    /** A panda's sneeze: its particle at [at], [jumpers] jump, and [table] drops, if one. */
+    data class Sneeze(val at: FloatArray, val jumpers: List<Long>, val table: String?) : GoalAct
 }
 
 /** The world as a mob's goals see it this tick. */
@@ -161,6 +177,8 @@ class GoalWorld(
     val nether: Boolean = false,
     /** Whether mobs may change blocks, as the mobGriefing game rule has it. */
     val mobGriefing: Boolean = true,
+    /** A thunderstorm's on, its thunder past 0.9, as a panda hides from. */
+    val thundering: Boolean = false,
 ) {
     fun find(id: Long): Seen? = players.firstOrNull { it.id == id } ?: kin.firstOrNull { it.id == id }?.seen()
     fun kin(id: Long): Kin? = kin.firstOrNull { it.id == id }
@@ -236,6 +254,23 @@ interface GoalMob {
     val fuseLit: Boolean get() = false
     fun sit(on: Boolean) {}
 
+    /** The players it trusts, by UUID, with `minecraft:trust`. */
+    val trusted: Set<String> get() = emptySet()
+    /** How many it holds in its main hand, and whether that's food. */
+    val heldCount: Int get() = 0
+    val holdsFood: Boolean get() = false
+    /** Its count of ticks eating, as a fox or a panda chews, and of a panda's roll. */
+    var eatCounter: Int
+        get() = 0
+        set(_) {}
+    val rollCounter: Int get() = 0
+    /** It rolled, as it came into the world, to pick up loot, which `pickup_based_on_chance` asks. */
+    val picksUpLoot: Boolean get() = false
+    /** `pickup_items` took something `equip_item` hasn't put on yet. */
+    val equipPending: Boolean get() = false
+    /** Whether `minecraft:shareables` and its hand take [item]: `pickup_items`' test of it. */
+    fun pickupWanted(item: GroundItem, anyItem: Boolean, toHand: Boolean, sameItems: Boolean): Boolean = false
+
     /** The potion it's drinking, by its number, as a witch does, or null for none: it holds it up, and drinks it as [finishDrinking] says. */
     var drinking: Int?
         get() = null
@@ -261,6 +296,10 @@ interface GoalMob {
     fun passesWith(filter: Filter, seen: Seen): Boolean = false
     /** Whether [filter] passes with it as the subject and nobody as the other. */
     fun passesAlone(filter: Filter): Boolean = false
+    /** Whether the item [name] of [aux] is one [descriptor] names, by name or item tag. */
+    fun itemMatches(descriptor: ItemDescriptor, name: String, aux: Int): Boolean = descriptor.matches(name, aux) { _, _ -> false }
+    /** Whether [filter] passes of the block called [block], as `stuck_blocks` asks. */
+    fun passesWithBlock(filter: Filter, block: String): Boolean = false
 }
 
 /** What a mob's goals remember of it, and the goals themselves. */
@@ -280,6 +319,8 @@ class Brain {
     var target: Long? = null
     /** How much the last hurt took. */
     var hurtAmount = 0f
+    /** A fox's pounce has it take no hurt from its landing. */
+    var fallImmune = false
     /** The actor flags its goals raise, as a frog's croaking or a turtle's pregnancy. */
     val flags = HashSet<Int>()
 

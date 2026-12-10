@@ -5,6 +5,7 @@ import org.koremc.entity.Fluid
 import org.koremc.entity.Terrain
 import org.koremc.registry.BlockState
 import org.koremc.registry.DEFAULT_FRICTION
+import org.koremc.registry.damage
 
 /**
  * A world's blocks as moving mobs and their pathfinder read them: each
@@ -17,6 +18,19 @@ class MobTerrain(private val world: FlatWorld) : Terrain {
     override val bottom get() = MIN_Y
 
     override fun chestOpen(x: Int, y: Int, z: Int) = BlockPos(x, y, z) in world.openChests
+
+    override fun groundItems(low: FloatArray, high: FloatArray) = world.items.mapNotNull { item ->
+        val p = item.position
+        val mid = p.y + ITEM_SIZE / 2
+        if (p.x < low[0] || p.x > high[0] || mid < low[1] || mid > high[1] || p.z < low[2] || p.z > high[2]) null else groundItemOf(item)
+    }
+
+    override fun groundItem(id: Long) = world.items.firstOrNull { it.id == id }?.let(::groundItemOf)
+
+    private fun groundItemOf(item: ItemEntity) = org.koremc.entity.GroundItem(
+        item.id, floatArrayOf(item.position.x, item.position.y + ITEM_SIZE / 2, item.position.z), item.position.y,
+        item.stack.item.name, item.stack.aux, item.stack.count, item.stack.damage, item.pickupDelay,
+    )
     override val top get() = MAX_Y + 1
 
     private fun factsOf(state: BlockState): BlockFacts = facts.getOrPut(state.networkId) {

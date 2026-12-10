@@ -323,6 +323,8 @@ private fun savedMob(mob: Mob, id: Long): NbtMap {
         .apply { mob.ownerUuid?.let { putString("OwnerUUID", it) } }
         .putBoolean("Sitting", mob.sitting)
         .apply { if (mob.kind == MobKind.GOAT) putInt("GoatHornCount", mob.horns) }
+        .apply { if (mob.trusted.isNotEmpty()) putList("TrustedPlayerUUIDs", org.cloudburstmc.nbt.NbtType.STRING, mob.trusted.toList()) }
+        .apply { if (mob.picksUpRolled) putBoolean("canPickupItems", mob.picksUpLoot) }
         .apply {
             if (mob.genes.isNotEmpty()) putList("GeneArray", NbtType.COMPOUND, mob.genes.map { NbtMap.builder().putInt("MainAllele", it[0]).putInt("HiddenAllele", it[1]).build() })
         }
@@ -389,6 +391,11 @@ private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, ve
     data.getString("OwnerUUID", "").takeIf { it.isNotEmpty() }?.let { mob.ownerUuid = it }
     if (data.getBoolean("Sitting", false)) mob.sit(true)
     if (data.containsKey("GoatHornCount")) mob.horns = data.getInt("GoatHornCount")
+    mob.trusted += data.getList("TrustedPlayerUUIDs", org.cloudburstmc.nbt.NbtType.STRING, emptyList())
+    if (data.containsKey("canPickupItems")) {
+        mob.picksUpLoot = data.getBoolean("canPickupItems")
+        mob.picksUpRolled = true
+    }
     mob.genes = data.getList("GeneArray", NbtType.COMPOUND, emptyList()).map { intArrayOf(it.getInt("MainAllele", 0), it.getInt("HiddenAllele", 0)) }
     if (velocity.y != 0f || velocity.x != 0f || velocity.z != 0f) mob.knockedTo(velocity)
 }
