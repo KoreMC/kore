@@ -180,8 +180,13 @@ private fun directions(moved: FloatArray): Pair<FloatArray, FloatArray> {
 }
 
 
-/** One place: there must be a floor, and room for the rider on it. How high the floor is. */
+/**
+ * One place: there must be a floor, out of any liquid, and room for the
+ * rider on it. How high the floor is. BDS put a player getting out of a
+ * boat in water a block deep on top of the boat, not on the bed beside it.
+ */
 private fun Terrain.canLand(body: RiderBody, at: FloatArray): Float? {
+    if (fluid(floorOf(at[0]), floorOf(at[1]), floorOf(at[2])) != null) return null
     val height = floorHeight(floorOf(at[0]), floorOf(at[1]), floorOf(at[2])) ?: return null
     val half = minOf(body.width, 1f) * 0.5f
     val low = floatArrayOf(at[0] - half, at[1] + height, at[2] - half)

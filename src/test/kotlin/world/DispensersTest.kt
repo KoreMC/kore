@@ -23,6 +23,7 @@ class DispensersTest {
     private val glass = state("minecraft:glass")
     private val chest = state("minecraft:chest", CARDINAL to "south")
     private val rail = state("minecraft:rail", "rail_direction" to 0)
+    private val water = state("minecraft:water", "liquid_depth" to 0)
 
     /** Levers on the floor, off then on, and on the west side of a block, pointing east. */
     private val levers = (0..1).map { on -> state("minecraft:lever", "lever_direction" to "up_east_west", "open_bit" to on.toByte()) }
@@ -35,7 +36,7 @@ class DispensersTest {
     private fun dispenser(facing: Face, triggered: Boolean = false) = dispensers[facing.ordinal * 2 + if (triggered) 1 else 0]
     private fun dropper(facing: Face) = droppers[facing.ordinal * 2]
 
-    private val palette = BlockPalette(listOf(state(AIR), stone, glass, chest, rail) + levers + wallLevers + buttons + dispensers + droppers)
+    private val palette = BlockPalette(listOf(state(AIR), stone, glass, chest, rail, water) + levers + wallLevers + buttons + dispensers + droppers)
 
     // One layer of stone at the bottom of the world: blocks go from y -63 up.
     private val world = FlatWorld(palette, listOf(stone))
@@ -46,6 +47,7 @@ class DispensersTest {
     private val arrow = item("arrow", 2)
     private val minecart = item("minecart", 3, stack = 1)
     private val pigEgg = item("pig_spawn_egg", 4)
+    private val birchBoat = item("birch_boat", 5, stack = 1)
 
     private val recipes = Recipes(emptyList(), emptyList(), emptyList(), emptyMap())
     private val fuel = Fuel(recipes)
@@ -151,6 +153,30 @@ class DispensersTest {
         assertEquals(0.5f, pig.position.z, 1e-4f)
         assertEquals(1, world.dispenserAt(at)!!.slots[0]?.stack?.count)
         assertTrue(world.items.isEmpty(), "nothing dropped")
+    }
+
+    @Test
+    fun `a dispenser puts a boat on the water in front of it, and with none there drops it out`() {
+        world[at] = dispenser(Face.EAST)
+        world[BlockPos(1, -63, 0)] = water
+        world.dispenserAt(at)!!.holding(ItemStack(birchBoat))
+        world[BlockPos(0, -62, 0)] = levers[1]
+        assertEquals(listOf(Fired(at, Face.EAST, dispensed = true)), tick(5))
+        val boat = world.boats.single()
+        assertEquals(2, boat.wood)
+        assertEquals(Vec3(0.5f + 0.7f + 0.8f, -63f + 0.5f + 1f, 0.5f), boat.at)
+        assertEquals(0f, boat.yaw)
+        assertTrue(world.items.isEmpty())
+
+        world[BlockPos(0, -62, 0)] = levers[0]
+        world[BlockPos(1, -63, 0)] = state(AIR)
+        world.removeBoat(boat.id)
+        world.dispenserAt(at)!!.holding(ItemStack(birchBoat))
+        tick(5)
+        world[BlockPos(0, -62, 0)] = levers[1]
+        tick(5)
+        assertTrue(world.boats.isEmpty())
+        assertEquals("minecraft:birch_boat", world.items.single().stack.item.name)
     }
 
     @Test

@@ -162,6 +162,14 @@ Each release, newest first, with the client version it's for. What's done since 
   and now and then swoop down and bite, pulling up when hurt or bumped. They burn by day and keep away from cats. They come
   at night over players who haven't rested in three days, 20 to 34 blocks up, as the game counts it with `doInsomnia`.
   Each player's time since they rested is saved with them, and sleeping, or the game rule off, resets it
+- Boats, chest boats and bamboo rafts, ported from Basalt: one used on the top of a block with air over it, the water's surface
+  too, goes at the point clicked, turned from the player, unless another boat's in the way, and a dispenser puts one on the water
+  in front of it. An empty boat floats at the waterline, rocking on the waves, falls where there's no water, slides on ice, and is
+  pushed by players and mobs against it. A boat seats two, a chest boat one; its driver's client steers it, and others see it go. Getting out
+  puts a player beside it on dry ground, or on top of it when there's only water beside it, even a block deep, as BDS does.
+  Mobs it touches climb in. Crouching on a chest boat, or asking for the inventory from its seat, opens its 27 slots. Hits shake
+  a boat and enough of them in a row break it, at once in creative, spilling a chest boat's items and leaving the boat, by
+  `doEntityDrops`; its riders land where it was. Boats keep their wood, name and chest when saved, as BDS saves them
 - Mobs take names, ported from Basalt: a renamed name tag used on a mob that may be named names it, and is used up, running what
   its file says for that name. A renamed spawn egg names the mob it hatches. The name shows over the mob, keeps it from despawning,
   goes with it as it transforms, and is saved as BDS saves it

@@ -96,6 +96,14 @@ internal fun FlatWorld.fire(pos: BlockPos, dispenser: Dispenser, recipes: Recipe
         spawnMob(kind, eggFeet(pos, front, kind.height), spawnEvent = org.koremc.entity.EntityDefinition.SPAWNED)
         return Fired(pos, facing, dispensed = true)
     }
+    // A boat goes out onto the water in front of a dispenser, from where it shoots, as BDS's does; with none there, it drops out as an item.
+    if (dispenser.kind == DispenserKind.DISPENSER) {
+        val from = Vec3(pos.x + 0.5f + facing.dx * EJECT_REACH, pos.y + 0.5f + facing.dy * EJECT_REACH, pos.z + 0.5f + facing.dz * EJECT_REACH)
+        if (dispenseBoat(there.stack.item.name, front, from, facing) != null) {
+            dispenser.slots[slot] = there.less(1)
+            return Fired(pos, facing, dispensed = true)
+        }
+    }
     if (dispenser.kind == DispenserKind.DROPPER) {
         val target = hopperReach(front, facing.opposite, recipes, fuel)
         if (target != null) {
@@ -109,6 +117,9 @@ internal fun FlatWorld.fire(pos: BlockPos, dispenser: Dispenser, recipes: Recipe
     dropOut(pos, facing, there.stack.copy(count = 1))
     return Fired(pos, facing, dispensed = true)
 }
+
+/** How far from a dispenser's middle toward its front what it shoots comes from. */
+private const val EJECT_REACH = 0.7f
 
 /** How far from a dispenser's middle toward its front a mob it hatches comes out. */
 private const val EGG_REACH = 0.95f

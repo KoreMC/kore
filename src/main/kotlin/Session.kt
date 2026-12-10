@@ -50,6 +50,7 @@ import org.koremc.protocol.BlockEvent
 import org.koremc.protocol.BlockPick
 import org.koremc.protocol.ActorPick
 import org.koremc.protocol.AddLeashKnot
+import org.koremc.protocol.AddBoat
 import org.koremc.protocol.BookAction
 import org.koremc.protocol.BookEdit
 import org.koremc.protocol.ByteItem
@@ -315,6 +316,16 @@ import org.koremc.world.MULTISHOT_SPREAD
 import org.koremc.world.Machine
 import org.koremc.world.MapData
 import org.koremc.world.Mob
+import org.koremc.world.Boat
+import org.koremc.world.BOAT_BUOYANCY
+import org.koremc.world.BOAT_HALF_WIDTH
+import org.koremc.world.BOAT_HEIGHT
+import org.koremc.world.CHEST_BOAT_SLOTS
+import org.koremc.world.boatOfItem
+import org.koremc.world.breakBoat
+import org.koremc.world.leaveBoat
+import org.koremc.world.placeBoat
+import org.koremc.world.tickBoats
 import org.koremc.entity.Other
 import org.koremc.entity.EntityDefinition
 import org.koremc.entity.jumpScale
@@ -784,6 +795,9 @@ private const val CLICK_FAIL_PITCH = 1200
  * game's own reach, so a client at its limit isn't turned down.
  */
 private const val SURVIVAL_REACH = 8f
+
+/** How far a player may be from a boat to use, hit or look into it, as BDS lets them. */
+private const val BOAT_REACH = 12f
 private const val CREATIVE_REACH = 14f
 
 /** How far cracks have to spread for a block to break, in the units `LevelEvent` counts their pace in. */
@@ -1179,6 +1193,8 @@ class Session(
         val machine: Machine? = null,
         /** The mob whose inventory it shows, a horse's. */
         val mob: Mob? = null,
+        /** The chest boat whose chest it shows. */
+        val boat: Boat? = null,
     ) {
         /** What the client was last shown of the container: each slot, and each number a machine's screen shows. */
         var shownSlots: List<SlotStack?>? = null
@@ -1443,7 +1459,7 @@ class Session(
                 }
                 is Interact -> when (packet.action) {
                     // A rider asking for their inventory gets their mount's window, if it has one.
-                    Interact.OPEN_INVENTORY -> if (riding?.let(world::mobWith)?.let(::openMount) != true) openInventory()
+                    Interact.OPEN_INVENTORY -> if (riding?.let(world::boatWith)?.let(::openBoat) != true && riding?.let(world::mobWith)?.let(::openMount) != true) openInventory()
                     // The client names what it rides; asking to leave anything else, it stays on.
                     Interact.STOP_RIDING -> if (packet.targetRuntimeId == riding) leaveVehicle(land = true)
                 }
@@ -2053,6 +2069,10 @@ class Session(
         // A mount's window shuts once it's gone, dead, or too far off.
         open.mob?.let { mob ->
             if (mob.dead || world.mobWith(mob.id) == null || eyes().distanceTo(mob.position) > MOUNT_WINDOW_REACH) return closeWindow(reply = true, byServer = true)
+        }
+        // A chest boat's shuts once it's broken, or too far off.
+        open.boat?.let { boat ->
+            if (world.boatWith(boat.id) == null || eyes().distanceTo(boat.at) > BOAT_REACH) return closeWindow(reply = true, byServer = true)
         }
         val view = open.view ?: return
         val slots = view.contents()
@@ -3113,6 +3133,7 @@ class Session(
         if (!use.predictedToWork) {
             // A spawn egg is the server's to use, whatever the client foresaw.
             heldSpawnEgg(use)?.let { kind -> Face.of(use.face)?.let { return useSpawnEgg(use, it, kind) } }
+            heldBoat(use)?.let { (wood, chest) -> Face.of(use.face)?.let { return useBoatItem(use, it, wood, chest) } }
             // Not each time the client tries again, which would scrape copper bare as the button's held.
             if (!use.repeated && clicked != null) useItemOn(use, clicked, blockFirst)
             return
@@ -3406,6 +3427,7 @@ class Session(
         val stack = inventory.items[heldSlot]?.stack?.takeIf { use.hotbarSlot == heldSlot && it.item.runtimeId == use.heldItem }
         if (stack?.item?.name in BUCKETS) return useBucket(use, face, stack!!)
         heldSpawnEgg(use)?.let { return useSpawnEgg(use, face, it) }
+        heldBoat(use)?.let { (wood, chest) -> return useBoatItem(use, face, wood, chest) }
         val block = stack?.let { it.block ?: world.blocks.blockPlacedBy(it.item) }
         val placer = Placer(facing(yaw), yaw, position, sneaking)
         // An item whose block placer names the blocks it goes on goes only on those.
@@ -3967,6 +3989,7 @@ class Session(
      */
     internal fun leaveVehicle(land: Boolean) {
         val id = riding ?: return
+        world.boatWith(id)?.let { return leaveBoat(it, land) }
         riding = null
         val mob = world.mobWith(id) ?: return
         val seats = mob.seats ?: return
@@ -3991,6 +4014,16 @@ class Session(
      */
     fun followVehicle() {
         val id = riding ?: return
+        world.boatWith(id)?.let { boat ->
+            if (!boat.seats.has(entityId)) {
+                riding = null
+                return
+            }
+            val at = ridePosition(boat.position, boat.yaw, boat.seats.seatOffset(entityId))
+            position = Vec3(at[0], at[1], at[2])
+            fallDistance = 0f
+            return
+        }
         val mob = world.mobWith(id)
         val seats = mob?.seats
         if (mob == null || seats == null || !seats.has(entityId)) {
@@ -4016,6 +4049,12 @@ class Session(
      * they steer reads.
      */
     private fun rideInput(packet: PlayerAuthInput) {
+        // A boat's driver's client predicts it, sending the boat's own place, which it takes, as BDS does.
+        val boat = riding?.let(world::boatWith)
+        if (boat != null && packet.predictedVehicle == boat.id && boat.seats.controller?.id == entityId) {
+            boat.drive(packet.position, packet.vehicleRotation?.second ?: packet.yaw)
+            followVehicle()
+        }
         // A client predicting its vehicle, a tame saddled horse, sends the vehicle's own place, which it takes.
         val mob = riding?.let(world::mobWith)
         if (mob != null && packet.predictedVehicle == mob.id && mob.clientDriven(entityId)) {
@@ -4034,6 +4073,126 @@ class Session(
         headYaw = packet.headYaw
         delta = Vec3(0f, 0f, 0f)
         onInputs(packet)
+    }
+
+    /** The boats the client has been shown, by their entity IDs. */
+    private val shownBoats = HashSet<Long>()
+
+    /**
+     * Shows the client the boats in the chunks it has: those it hasn't seen
+     * appear, the rest move and shake from hits, and those gone go. A boat
+     * this player drives is where their client put it. Run once a tick.
+     */
+    fun syncBoats() {
+        if (state != State.IN_GAME) return
+        val inView = world.boats.filter { it.at.toBlockPos().chunk in sentChunks }
+        val ids = inView.mapTo(HashSet()) { it.id }
+        val packets = shownBoats.filter { it !in ids }.map(::RemoveActor).toMutableList<ServerPacket>()
+        for (boat in inView) {
+            if (boat.id !in shownBoats) {
+                packets += AddBoat(boat.id, boat.identifier, boat.at, Vec3(boat.velocity[0], boat.velocity[1], boat.velocity[2]), boat.yaw, boatData(boat))
+                continue
+            }
+            val drives = riding == boat.id && boat.seats.controller?.id == entityId
+            if (boat.shifted && !drives) packets += MoveActorAbsolute(boat.id, boat.at, boat.onGround, yaw = boat.yaw, headYaw = boat.yaw)
+            if (boat.shaken) packets += SetActorData(boat.id, hurtData(boat))
+        }
+        shownBoats.retainAll(ids)
+        shownBoats += ids
+        if (packets.isNotEmpty()) send(*packets.toTypedArray())
+    }
+
+    /** The wood boat or chest boat the player uses on a block, by the item the client names, as its wood and whether it has a chest. */
+    private fun heldBoat(use: ItemUse): Pair<Int, Boolean>? {
+        val held = inventory.items[heldSlot]?.stack?.item?.takeIf { it.runtimeId == use.heldItem } ?: return null
+        return boatOfItem(held.name)
+    }
+
+    /**
+     * The player putting a boat of [wood], with a chest or not, on the top
+     * of the block [use] clicks, as BDS's BoatItem does: at the point
+     * clicked, turned their way plus 90, with air above it and no other boat
+     * in the way, within reach. Outside creative, the item is used up.
+     */
+    private fun useBoatItem(use: ItemUse, face: Face, wood: Int, chest: Boolean) {
+        if (use.repeated || !inReach(use.position) || gameMode == GameMode.SPECTATOR) return
+        if (gameMode == GameMode.ADVENTURE) return
+        val boat = world.placeBoat(wood, chest, use.position, face, use.clickPosition, yaw) ?: return
+        useUpHeld()
+        log.debug("{} put a {} at {}", name, boat.itemName, boat.at)
+    }
+
+    /**
+     * The player using [boat]: with a chest boat, crouching opens its chest;
+     * otherwise they get in, unless they crouch, into a free seat, the
+     * front one first, and one riding something else moves straight over.
+     */
+    private fun useBoat(boat: Boat) {
+        if (eyes().distanceTo(boat.at) > BOAT_REACH) return
+        if (boat.chest && sneaking) {
+            openBoat(boat)
+            return
+        }
+        if (sneaking || riding == boat.id) return
+        val rider = Rider(entityId, PLAYER_RIDER, player = true)
+        if (!boat.seats.canAdd(rider)) return
+        leaveVehicle(land = false)
+        boat.seats.add(rider)
+        riding = boat.id
+        fallDistance = 0f
+        followVehicle()
+        // The mount sound at the boat, as BDS plays it.
+        showAround(listOf(boat.at.toBlockPos() to LevelSoundEvent("mount", boat.at, -1, boat.identifier, false, boat.id)))
+        log.debug("{} got in a {}", name, boat.itemName)
+    }
+
+    /** The player getting out of [boat]: beside it, [land], as the game finds them a place, or only let go, going somewhere else. */
+    private fun leaveBoat(boat: Boat, land: Boolean) {
+        riding = null
+        if (!land) {
+            boat.seats.remove(entityId)
+            return
+        }
+        val exit = world.leaveBoat(boat, entityId) ?: return
+        position = Vec3(exit[0], exit[1], exit[2])
+        // Their client is put where Kore landed them, on top of the boat with nowhere beside it to stand.
+        landing = position
+        fallDistance = 0f
+        log.debug("{} got out of a {}", name, boat.itemName)
+    }
+
+    /**
+     * The player's hit on [boat]: it shakes, and breaks once it's taken
+     * enough, or at once for a player in creative, who gets nothing from
+     * it. Its riders land where it was, and a chest boat's items spill.
+     */
+    private fun hitBoat(boat: Boat) {
+        val held = heldStack
+        val damage = withStrength(attackDamage(held), effects.level(Effect.STRENGTH), effects.level(Effect.WEAKNESS))
+        val broke = boat.hurt(damage)
+        if (!broke && !creative) return
+        val off = world.breakBoat(boat, drops = !creative, game.items)
+        for ((id, at) in off) viewers().find { it.entityId == id }?.let { rider ->
+            rider.riding = null
+            rider.position = Vec3(at[0], at[1], at[2])
+            rider.landing = rider.position
+        }
+        log.debug("{} broke a {}", name, boat.itemName)
+    }
+
+    /** Opens [boat]'s chest for the player, as a plain chest's window naming the boat. Whether it opened. */
+    private fun openBoat(boat: Boat): Boolean {
+        val slots = boat.slots ?: return false
+        if (gameMode == GameMode.SPECTATOR || dead) return false
+        closeWindow(reply = true)
+        val pos = boat.at.toBlockPos()
+        val opened = Window(nextWindowId(), ContainerType.CONTAINER, pos, storage = null, blocks = emptyList(), view = slots, boat = boat)
+        opened.shownSlots = slots.contents()
+        window = opened
+        inventory.opened = OpenContainer.named(ContainerName.LEVEL_ENTITY, slots)
+        send(ContainerOpen(opened.id, ContainerType.CONTAINER, pos, entityId = boat.id), contentsOf(opened))
+        log.debug("{} opened a {}", name, boat.itemName)
+        return true
     }
 
     /**
@@ -4088,6 +4247,15 @@ class Session(
                 wanted[rider.id] = ShownLink(mob.id, seats.passenger(rider.id), Vec3(o[0], o[1], o[2]))
             }
         }
+        // Who rides the boats it sees.
+        for (boat in world.boats) {
+            if (boat.id !in shownBoats) continue
+            for (rider in boat.seats.riders) {
+                if (rider.id != entityId && rider.id !in shownPlayers && rider.id !in shownMobs) continue
+                val o = boat.seats.seatOffset(rider.id)
+                wanted[rider.id] = ShownLink(boat.id, boat.seats.passenger(rider.id), Vec3(o[0], o[1], o[2]))
+            }
+        }
         // The parrots on the shoulders of players it sees, or this one's.
         for ((player, seats) in world.shoulders) {
             if (player != entityId && player !in shownPlayers) continue
@@ -4101,12 +4269,12 @@ class Session(
         for ((rider, was) in shownLinks) {
             val now = wanted[rider]
             val seen = rider == entityId || rider in shownPlayers || rider in shownMobs
-            val vehicleSeen = was.vehicle in shownMobs || was.vehicle == entityId || was.vehicle in shownPlayers
+            val vehicleSeen = was.vehicle in shownMobs || was.vehicle in shownBoats || was.vehicle == entityId || was.vehicle in shownPlayers
             if (now?.vehicle != was.vehicle && vehicleSeen && seen) packets += actorLink(was.vehicle, rider, on = false)
         }
         for ((rider, now) in wanted) {
             if (shownLinks[rider] == now) continue
-            val seat = (world.mobWith(now.vehicle)?.seats ?: world.shoulders[now.vehicle])?.seat(rider)
+            val seat = (world.mobWith(now.vehicle)?.seats ?: world.boatWith(now.vehicle)?.seats ?: world.shoulders[now.vehicle])?.seat(rider)
             packets += SetActorData(
                 rider,
                 listOf(
@@ -5053,6 +5221,10 @@ class Session(
             if (world.features.mobs && !mob.dead && use.target in shownMobs && eyes().distanceTo(mob.position) <= reach) strikeMob(mob)
             return
         }
+        world.boatWith(use.target)?.let { boat ->
+            if (use.target in shownBoats && eyes().distanceTo(boat.at) <= BOAT_REACH) hitBoat(boat)
+            return
+        }
         if (!world.features.combat || !world.rules.pvp) return
         val target = viewers().find { it.entityId == use.target && it !== this && it.isInGame && !it.dead } ?: return
         if (use.target !in shownPlayers || eyes().distanceTo(target.feet) > reach) return
@@ -5151,8 +5323,13 @@ class Session(
      * and what's used is used up, outside creative.
      */
     private fun interactWith(use: ItemUseOnEntity) {
-        if (dead || gameMode == GameMode.SPECTATOR || !world.features.mobs) return
+        if (dead || gameMode == GameMode.SPECTATOR) return
         if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
+        world.boatWith(use.target)?.let { boat ->
+            if (use.target in shownBoats) useBoat(boat)
+            return
+        }
+        if (!world.features.mobs) return
         // A knot used hands the leads tied to it to the player, and comes off.
         world.knots[use.target]?.let { pos ->
             if (eyes().distanceTo(knotAt(pos)) > KNOT_REACH) return
@@ -6750,6 +6927,45 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
     }
 }
 
+/** Runs the world's boats a tick: those no one steers float and take on the mobs they touch, which everyone around hears get in. */
+internal fun Collection<Session>.tickBoats(game: GameData) {
+    val news = game.world.tickBoats(filter { it.isInGame && !it.dead }.map { it.seenByMobs() }, game.random)
+    if (news.isNotEmpty()) showAround(news.map { it.boat.at.toBlockPos() to LevelSoundEvent(it.sound, it.boat.at, -1, it.boat.identifier, false, it.boat.id) })
+}
+
+/** The flag a boat stacks by, and the one, in the second flags, that has the client stand players on it, as BDS sets for both kinds. */
+private const val STACKABLE_FLAG = 37
+private const val COLLIDABLE_FLAG = 121
+
+/** The chest boat's container type, as its actor data names it. */
+private const val CHEST_BOAT_CONTAINER = 34
+
+/**
+ * The actor data a boat is shown with, as BDS sends it: its wood, its
+ * size, how it floats, so the client floats it, a chest boat's container,
+ * and the collidable flag, without which players fall through it.
+ */
+private fun boatData(boat: Boat): List<DataItem> = listOfNotNull(
+    LongItem(ActorDataId.FLAGS, flagsItem(setOf(ActorFlag.HAS_GRAVITY, ActorFlag.HAS_COLLISION)).value or (1L shl STACKABLE_FLAG)),
+    LongItem(ActorDataId.FLAGS_2, 1L shl (COLLIDABLE_FLAG - Long.SIZE_BITS)),
+    IntItem(ActorDataId.VARIANT, boat.wood),
+    FloatItem(ActorDataId.WIDTH, 2 * BOAT_HALF_WIDTH),
+    FloatItem(ActorDataId.HEIGHT, BOAT_HEIGHT),
+    FloatItem(ActorDataId.SCALE, 1f),
+    IntItem(ActorDataId.STRUCTURAL_INTEGRITY, boat.integrity),
+    StringItem(ActorDataId.BUOYANCY_DATA, BOAT_BUOYANCY),
+    if (boat.chest) ByteItem(ActorDataId.CONTAINER_TYPE, CHEST_BOAT_CONTAINER.toByte()) else null,
+    if (boat.chest) IntItem(ActorDataId.CONTAINER_SIZE, CHEST_BOAT_SLOTS) else null,
+    boat.nameTag?.let { StringItem(ActorDataId.NAME, it) },
+)
+
+/** How a hit boat shakes, and how much more it takes. */
+private fun hurtData(boat: Boat): List<DataItem> = listOf(
+    IntItem(ActorDataId.HURT_TIME, boat.hurtTime),
+    IntItem(ActorDataId.HURT_DIRECTION, boat.hurtSide),
+    IntItem(ActorDataId.STRUCTURAL_INTEGRITY, boat.integrity),
+)
+
 internal fun Collection<Session>.tickClouds(game: GameData) {
     val players = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }
     for (touch in game.world.tickEffectClouds(players.associate { it.entityId to it.hitbox })) {
@@ -7236,6 +7452,7 @@ class Sessions(
         sessions.values.flyProjectiles(game)
         sessions.values.tickClouds(game)
         sessions.values.tickMobs(game)
+        sessions.values.tickBoats(game)
         sessions.values.forEach { it.followVehicle() }
         sessions.values.forEach { it.collectItems() }
         sessions.values.forEach { it.collectProjectiles() }
@@ -7247,6 +7464,8 @@ class Sessions(
         sessions.values.forEach { it.syncKnots() }
         sessions.values.forEach { it.syncMobs() }
         game.world.mobs.forEach { it.shown() }
+        sessions.values.forEach { it.syncBoats() }
+        game.world.boats.forEach { it.shown() }
         sessions.values.forEach { it.syncWindow() }
         sessions.values.forEach { it.syncPlayers() }
         sessions.values.forEach { it.syncLinks() }

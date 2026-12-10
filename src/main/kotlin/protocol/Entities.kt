@@ -147,6 +147,31 @@ data class AddEffectCloud(val entityId: Long, val position: Vec3, val radius: Fl
     }
 }
 
+/**
+ * A boat or chest boat appearing to the client: the entity [entityId], of
+ * the game's [type], at [position], moving at [velocity] blocks a tick,
+ * facing [yaw], seen as [data] says, its wood and how it floats.
+ */
+data class AddBoat(val entityId: Long, val type: String, val position: Vec3, val velocity: Vec3, val yaw: Float, val data: List<DataItem>) : ServerPacket {
+    override val id get() = ADD_ACTOR
+
+    override fun encodeBody(out: ByteBuf) {
+        out.writeVarLong(entityId)
+        out.writeVarULong(entityId)
+        out.writeString(type)
+        out.writeVec3(position)
+        out.writeVec3(velocity)
+        out.writeFloatLE(0f).writeFloatLE(yaw) // Pitch and yaw
+        out.writeFloatLE(yaw) // Head yaw
+        out.writeFloatLE(yaw) // Body yaw
+        out.writeVarUInt(0) // Attributes
+        out.writeActorData(data)
+        out.writeVarUInt(0) // Int properties
+        out.writeVarUInt(0) // Float properties
+        out.writeRidesNothing()
+    }
+}
+
 /** A lightning bolt striking, as the entity [entityId], which the client draws and flashes from [position] up. */
 /** A leash knot on a fence appearing to the client: the entity [entityId], at [position]. */
 data class AddLeashKnot(val entityId: Long, val position: Vec3) : ServerPacket {

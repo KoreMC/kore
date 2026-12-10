@@ -116,6 +116,11 @@ class FlatWorld(
     /** The mobs in the world. */
     val mobs: Collection<Mob> get() = mobEntities.values
 
+    private val boatEntities = LinkedHashMap<Long, Boat>()
+
+    /** The boats and chest boats in the world, oldest first. */
+    val boats: Collection<Boat> get() = boatEntities.values
+
     /** The game's entity files, which its mobs run, if the world was given them. */
     var entities: EntityDefinitions = EntityDefinitions.NONE
 
@@ -316,6 +321,16 @@ class FlatWorld(
 
     fun removeCloud(id: Long) {
         cloudEntities.remove(id)
+    }
+
+    /** Puts a new boat of [wood], with a chest or not, [chest], in the world at [position], OFFSET above its bottom, facing [yaw]. */
+    fun spawnBoat(wood: Int, chest: Boolean, position: Vec3, yaw: Float): Boat = Boat(newEntityId(), wood, chest, position, yaw).also { boatEntities[it.id] = it }
+
+    /** The boat [id], or null if it's gone. */
+    fun boatWith(id: Long): Boat? = boatEntities[id]
+
+    fun removeBoat(id: Long) {
+        boatEntities.remove(id)
     }
 
     /** Puts [mob] in the world. */

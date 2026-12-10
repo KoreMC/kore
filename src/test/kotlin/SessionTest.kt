@@ -34,6 +34,8 @@ import org.koremc.protocol.BlockDefinitions
 import org.koremc.protocol.BlockEvent
 import org.koremc.protocol.ContainerClose
 import org.koremc.protocol.ContainerOpen
+import org.koremc.protocol.Interact
+import org.koremc.protocol.actorLink
 import org.koremc.protocol.DeathInfo
 import org.koremc.protocol.EnumProperty
 import org.koremc.protocol.FloatItem
@@ -174,6 +176,8 @@ private const val CANDLE_ITEM = 662
 private const val SWORD_ITEM = 320
 private const val TOTEM_ITEM = 568
 private const val COW_EGG_ITEM = 450
+private const val OAK_BOAT_ITEM = 451
+private const val OAK_CHEST_BOAT_ITEM = 452
 private const val NAME_TAG_ITEM = 451
 
 /** The PlayerAction for breaking a block in creative. */
@@ -287,6 +291,8 @@ class SessionTest {
     private val totem = ItemDefinition("minecraft:totem_of_undying", TOTEM_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
     private val cowEgg = ItemDefinition("minecraft:cow_spawn_egg", COW_EGG_ITEM, componentBased = false, ItemVersion.NONE)
     private val nameTag = ItemDefinition("minecraft:name_tag", NAME_TAG_ITEM, componentBased = false, ItemVersion.NONE)
+    private val oakBoat = ItemDefinition("minecraft:oak_boat", OAK_BOAT_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
+    private val oakChestBoat = ItemDefinition("minecraft:oak_chest_boat", OAK_CHEST_BOAT_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
 
     private val sent = mutableListOf<ByteArray>()
 
@@ -297,7 +303,7 @@ class SessionTest {
     private val mining = mapOf(stone.name to Mining(1.5, ToolKind.PICKAXE, harvestTier = 0))
     private val game = GameData(
         world, listOf(itemRegistry, biomes), blockDefinitions, creative, mining, Drops(creative.items.map { it.stack.item }, creative, palette),
-        ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg + nameTag, creative, palette),
+        ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg + nameTag + oakBoat + oakChestBoat, creative, palette),
     )
     private val session: Session by lazy {
         // The only player, so the only one to see what they change.
@@ -998,6 +1004,46 @@ class SessionTest {
         assertEquals(Vec3(1.5f, -63f, 0.5f), cow.position)
         session.syncMobs()
         assertTrue(receivedPackets().any { it.contentEquals(addMob(cow).encode()) })
+    }
+
+    @Test
+    fun `a boat used on the ground goes there, the player gets in, and a creative player's hit breaks it, landing them, with nothing left`() {
+        spawn()
+        session.give(ItemStack(oakBoat, 1))
+        clientSends(placeBlock(against = BlockPos(1, -64, 0), face = 1, slot = 0, held = OAK_BOAT_ITEM))
+        val boat = world.boats.single()
+        assertEquals("minecraft:oak_boat", boat.itemName)
+        assertEquals(Vec3(1.5f, -63f + 0.375f, 0.5f), boat.at)
+        assertNull(session.heldStack, "the boat's used up")
+        session.syncBoats()
+        assertTrue(receivedPackets().isNotEmpty(), "the client sees it")
+
+        clientSends(useOn(boat.id, 0))
+        assertEquals(boat.id, session.riding)
+        assertTrue(boat.seats.has(7))
+        session.syncLinks()
+        assertTrue(receivedPackets().any { it.contentEquals(actorLink(boat.id, 7, on = true).encode()) }, "the client's told it's in")
+
+        session.changeGameMode(GameMode.CREATIVE)
+        clientSends(hitOn(boat.id))
+        assertTrue(world.boats.isEmpty(), "it broke")
+        assertNull(session.riding)
+        assertTrue(world.items.isEmpty(), "a creative player's break leaves nothing")
+    }
+
+    @Test
+    fun `a rider of a chest boat asking for their inventory opens its chest`() {
+        spawn()
+        session.give(ItemStack(oakChestBoat, 1))
+        clientSends(placeBlock(against = BlockPos(1, -64, 0), face = 1, slot = 0, held = OAK_CHEST_BOAT_ITEM))
+        val boat = world.boats.single()
+        session.syncBoats()
+        clientSends(useOn(boat.id, 0))
+        assertEquals(boat.id, session.riding)
+        sent.clear()
+        clientSends(interact(Interact.OPEN_INVENTORY, boat.id))
+        val opened = receivedPackets()
+        assertTrue(opened.any { it.contentEquals(ContainerOpen(1, 0, boat.at.toBlockPos(), entityId = boat.id).encode()) }, "its chest opens, naming it")
     }
 
     @Test
@@ -2117,6 +2163,14 @@ class SessionTest {
         Unpooled.buffer().writeVarUInt(30).writeVarInt(0).writeBoolean(false).writeVarUInt(3).writeVarUInt(0)
             .writeVarULong(target).writeVarInt(0).writeVarInt(slot).writeByte(0)
             .writeShortLE(held).writeShortLE(1).writeVarUInt(0).writeBoolean(false).writeVarUInt(0).writeByteArray(ByteArray(0))
+            .writeZero(24),
+    )
+
+    /** Hits the entity [target] with what's in hotbar slot 0, as a left click does. */
+    private fun hitOn(target: Long) = ByteBufUtil.getBytes(
+        Unpooled.buffer().writeVarUInt(30).writeVarInt(0).writeBoolean(false).writeVarUInt(3).writeVarUInt(0)
+            .writeVarULong(target).writeVarInt(1).writeVarInt(0).writeByte(0)
+            .writeShortLE(0).writeShortLE(0).writeVarUInt(0).writeBoolean(false).writeVarUInt(0).writeByteArray(ByteArray(0))
             .writeZero(24),
     )
 

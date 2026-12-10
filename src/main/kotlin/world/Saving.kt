@@ -277,8 +277,22 @@ internal fun FlatWorld.savedActors(uniqueId: (Long) -> Long = { it }): Map<Chunk
     val mobs = mobs.filter { !it.dead }.map { mob ->
         mob.position.toBlockPos().chunk to savedMob(mob, uniqueId(mob.id))
     }
-    return (items + orbs + falling + mobs).groupBy({ it.first }, { it.second })
+    val boats = boats.map { boat -> boat.at.toBlockPos().chunk to savedBoat(boat, uniqueId(boat.id)) }
+    return (items + orbs + falling + mobs + boats).groupBy({ it.first }, { it.second })
 }
+
+/** [boat] as BDS saves one: its wood as its Variant, its name, and a chest boat's items. */
+internal fun savedBoat(boat: Boat, id: Long): NbtMap = NbtMap.builder()
+    .putString("identifier", boat.identifier)
+    .putLong("UniqueID", id)
+    .putList("Pos", NbtType.FLOAT, boat.position.toList())
+    .putList("Motion", NbtType.FLOAT, boat.velocity.toList())
+    .putList("Rotation", NbtType.FLOAT, listOf(boat.yaw, 0f))
+    .putBoolean("OnGround", boat.onGround)
+    .putInt("Variant", boat.wood)
+    .apply { boat.nameTag?.let { putString("CustomName", it) } }
+    .apply { boat.slots?.let(::putItems) }
+    .build()
 
 /**
  * [mob] as the game saves one: its health as an attribute, the parts of
@@ -450,6 +464,18 @@ internal fun FlatWorld.restoreActor(data: NbtMap, items: ItemStacks): Boolean {
             val saved = data.getCompound(FALLING_STATE, NbtMap.EMPTY)
             val state = blocks.find(saved.getString("name", ""), saved.getCompound("states", NbtMap.EMPTY)) ?: return true
             spawnFallingBlock(state, position, position.toBlockPos().y, velocity).age = data.getByte("Time", 0).toInt()
+        }
+        boatIdentifier(false), boatIdentifier(true) -> {
+            val rotation = data.getList("Rotation", NbtType.FLOAT, emptyList())
+            val boat = spawnBoat(data.getInt("Variant", 0), data.getString("identifier") == boatIdentifier(true), position, rotation.firstOrNull() ?: 0f)
+            boat.spawnedAt = null
+            boat.nameTag = data.getString("CustomName", "").takeIf { it.isNotEmpty() }
+            boat.slots?.let { slots ->
+                for (saved in data.getList("Items", NbtType.COMPOUND, emptyList())) {
+                    val (slot, stack) = items.fromNbt(saved) ?: continue
+                    if (slot in 0 until slots.size) slots[slot] = SlotStack(stack, newStackId())
+                }
+            }
         }
         else -> {
             val kind = MobKind.of(data.getString("identifier")) ?: return false

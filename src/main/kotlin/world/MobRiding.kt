@@ -60,8 +60,9 @@ internal fun FlatWorld.keepMobRiders() {
     }
     for (mob in mobs) {
         val vehicle = mob.vehicleId?.let(::mobWith)
-        // A parrot on a player's shoulder is kept by its seat there.
+        // A parrot on a player's shoulder is kept by its seat there, and a mob in a boat by the boat.
         if (vehicle == null && shoulders[mob.vehicleId]?.has(mob.id) == true) continue
+        if (vehicle == null && mob.vehicleId?.let(::boatWith)?.seats?.has(mob.id) == true) continue
         if (vehicle == null || vehicle.seats?.has(mob.id) != true) mob.vehicleId = null else seatMobRiders(vehicle)
     }
 }

@@ -1714,6 +1714,9 @@ class Mob(
 
     /** The mob it rides, by its entity ID: a baby zombie its chicken. */
     internal var vehicleId: Long? = null
+
+    /** The boat it last got out of, which doesn't take it back on until they've parted. */
+    internal var leftVehicle: Long? = null
     override val onGround get() = mover.onGround
     override val inWater get() = mover.inWater
     override val inLava get() = mover.inLava

@@ -23,6 +23,13 @@ enum class ActorDataId(val id: Int) {
     JUMP_DURATION(10),
     /** The name above an actor's head. */
     NAME(4),
+    /** How much more a boat takes before it breaks, as an int. */
+    STRUCTURAL_INTEGRITY(1),
+    /** How long a boat shakes from a hit, and which way it rocks, as ints. */
+    HURT_TIME(11),
+    HURT_DIRECTION(12),
+    /** How a boat floats, as the JSON of its `minecraft:buoyant`, which the client floats it by. */
+    BUOYANCY_DATA(121),
     /** Whose an actor is, like whoever threw a projectile, by their entity ID. */
     OWNER(5),
     /** Who an actor's after, by their entity ID, which a skeleton raises its bow at. */
