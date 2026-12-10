@@ -97,6 +97,19 @@ data class Shareables(
     val singularPickup: Boolean = false,
 )
 
+/**
+ * `minecraft:home`: the radius its moves keep within, -1 for none, what
+ * the radius holds (`random_movement` or `all_movement`), and the blocks
+ * its home must be, or it's forgotten.
+ */
+data class HomeConfig(val radius: Int, val restriction: String, val blocks: List<String>)
+
+/** `minecraft:block_sensor`: the radius it hears a block break in, the filters one of which the breaker passes, and each block list's event. */
+data class BlockSensor(val radius: Float, val sources: List<Filter>, val onBreak: List<Pair<List<String>, Trigger>>)
+
+/** `minecraft:grows_crop`: how many crops it may grow, and the odds each tick over one. */
+data class GrowsCrop(val charges: Int, val chance: Float)
+
 /** `minecraft:equip_item`: what it won't wear, and whether it wears armour at all. */
 data class EquipConfig(val excluded: List<ItemDescriptor>, val canWearArmor: Boolean)
 
@@ -533,6 +546,9 @@ data class Traits(
     /** `minecraft:shareables`, what it picks up, and `minecraft:equip_item`, what it puts on. */
     val shareables: Shareables? = null,
     val equipItem: EquipConfig? = null,
+    val home: HomeConfig? = null,
+    val blockSensor: BlockSensor? = null,
+    val growsCrop: GrowsCrop? = null,
     val tameable: Tameable? = null,
     val trusting: Tameable? = null,
     /** `minecraft:healable`: the items that heal it, by how much, and the effects they give. */
@@ -715,6 +731,23 @@ data class Traits(
                 equipItem = get("minecraft:equip_item")?.let { e ->
                     EquipConfig(ItemDescriptor.all(e.obj?.get("excluded_items")), e.obj?.get("can_wear_armor").boolean(true))
                 },
+                home = get("minecraft:home")?.let { h ->
+                    val o = h.obj
+                    HomeConfig(o?.get("restriction_radius").int(-1), o?.get("restriction_type").text ?: "none", o?.get("home_block_list").strings().map(::blockId))
+                },
+                blockSensor = get("minecraft:block_sensor")?.obj?.let { b ->
+                    val sources = when (val v = b["sources"]) {
+                        is kotlinx.serialization.json.JsonArray -> v.mapNotNull { Filter.of(it) }
+                        else -> listOfNotNull(Filter.of(v))
+                    }
+                    val onBreak = b["on_break"].objects().mapNotNull { entry ->
+                        val blocks = (entry["block_list"] as? kotlinx.serialization.json.JsonArray).orEmpty()
+                            .mapNotNull { it.text ?: it.obj?.get("name").text }.map(::blockId)
+                        Trigger.parse(entry["on_block_broken"])?.let { blocks to it }
+                    }
+                    BlockSensor(b["sensor_radius"].float(0f), sources, onBreak)
+                },
+                growsCrop = get("minecraft:grows_crop")?.obj?.let { GrowsCrop(it["charges"].int(10), it["chance"].float(0f)) },
                 tameable = get("minecraft:tameable")?.obj?.let { Tameable(it["probability"].float(1f), it["tame_items"].items(), Trigger.parse(it["tame_event"])) },
                 trusting = get("minecraft:trusting")?.obj?.let { Tameable(it["probability"].float(1f), it["trust_items"].items(), Trigger.parse(it["trust_event"])) },
                 healable = get("minecraft:healable")?.obj?.let(::healable),
@@ -847,6 +880,20 @@ data class Traits(
         private fun addRiders(value: JsonObject): List<Pair<String, String?>> {
             val listed = value["riders"].objects().mapNotNull { rider -> rider["entity_type"].text?.let { it to rider["spawn_event"].text } }
             return listed.ifEmpty { listOfNotNull(value["entity_type"].text?.let { it to value["spawn_event"].text }) }
+        }
+
+        /**
+         * The player's `minecraft:rideable`, as player.json gives it: two
+         * shoulder seats for a tamed parrot, the second taken by the second.
+         */
+        val PLAYER_RIDEABLE: Rideable by lazy {
+            rideable(
+                kotlinx.serialization.json.Json.parseToJsonElement(
+                    """{"family_types":["parrot_tame"],"pull_in_entities":true,"seat_count":2,"seats":[""" +
+                        """{"lock_rider_rotation":0,"min_rider_count":0,"max_rider_count":0,"position":[0.4,-0.2,-0.1]},""" +
+                        """{"lock_rider_rotation":0,"min_rider_count":1,"max_rider_count":2,"position":[-0.4,-0.2,-0.1]}]}""",
+                ) as JsonObject,
+            )
         }
 
         private fun rideable(value: JsonObject): Rideable {
@@ -1052,3 +1099,6 @@ data class Traits(
         )
     }
 }
+
+/** A block's name as a list writes it, with its namespace. */
+internal fun blockId(name: String) = if (':' in name) name else "minecraft:$name"

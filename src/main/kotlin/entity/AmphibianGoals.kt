@@ -472,6 +472,12 @@ class GoHomeGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
         else -> listOfNotNull(Trigger.parse(value))
     }
 
+    /** Its triggers, with the home as their `block`: the bee's on_home tells its hive. */
+    private fun fire(mob: GoalMob, cx: GoalContext, triggers: List<Trigger>) {
+        val home = mob.home
+        if (home == null) triggers.forEach(mob::runTrigger) else triggers.forEach { mob.fireAtBlock(cx, it, home) }
+    }
+
     private fun homeDist2(mob: GoalMob, home: IntArray) = dist2(floatArrayOf(home[0] + 0.5f, home[1] + 0.5f, home[2] + 0.5f), mob.mover.position)
 
     override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
@@ -479,7 +485,7 @@ class GoHomeGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
         if (interval != 0 && cx.random.nextInt(interval) != 0) return false
         val range = mob.traits.followRange
         if (homeDist2(mob, home) <= range * range) return true
-        onFailed.forEach(mob::runTrigger)
+        fire(mob, cx, onFailed)
         return false
     }
 
@@ -497,7 +503,7 @@ class GoHomeGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
 
     override fun stop(mob: GoalMob, cx: GoalContext) {
         val home = mob.home ?: return
-        if (radius2 >= homeDist2(mob, home)) onHome.forEach(mob::runTrigger)
+        if (radius2 >= homeDist2(mob, home)) fire(mob, cx, onHome)
     }
 
     /** Near the end of a path that stops short of home, a new path; the same end twice fails. */
@@ -507,7 +513,7 @@ class GoHomeGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
         if (!nav.done && !pathNear(mob, end)) return
         if (end.contentEquals(mob.home)) return
         if (end.contentEquals(lastEnd)) {
-            onFailed.forEach(mob::runTrigger)
+            fire(mob, cx, onFailed)
         } else {
             lastEnd = end
             walk(mob, cx)

@@ -25,6 +25,7 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
+import kotlin.test.assertContentEquals
 
 /** A source of chance that always rolls the least it can, so every chance goal passes. */
 private object Least : Random() {
@@ -1457,6 +1458,148 @@ class MobsTest {
             }
         }
         assertTrue(scared, "it covers its eyes")
+    }
+
+    @Test
+    fun `a parrot flies about, off the ground, as gravity lets it`() {
+        val parrot = world.spawnMob(MobKind.PARROT, Vec3(0.5f, ground, 0.5f), random = Least)
+        var flew = false
+        var lifted = false
+        for (t in 0 until 1200) {
+            world.tickMobs(items, Random(t))
+            if (parrot.mover.nav.lifted) lifted = true
+            if (parrot.position.y > ground + 0.5f) flew = true
+            if (flew && lifted) break
+        }
+        assertTrue(lifted, "its flying path turned gravity off")
+        assertTrue(flew, "it left the ground")
+    }
+
+    /** Basalt's port of BDS's parrot tamed two and a half blocks from its player flew to them and took a shoulder after find_mount's wait. */
+    @Test
+    fun `a tamed parrot flies to its player's shoulder, and a jump throws it off`() {
+        val parrot = world.spawnMob(MobKind.PARROT, Vec3(6.5f, ground, 4.5f), random = Least)
+        val player = Seen(1000, floatArrayOf(6.5f, ground, 2.0f))
+        assertFalse(org.koremc.entity.shoulderTakes(player, parrot, listOf(player)), "a wild parrot isn't parrot_tame")
+        parrot.runEvent("minecraft:on_tame")
+        parrot.owner = 1000
+        assertTrue(org.koremc.entity.shoulderTakes(player, parrot, listOf(player)))
+        var on: Int? = null
+        for (t in 0 until 400) {
+            world.tickMobs(items, Random(t), listOf(player))
+            if (parrot.riding) {
+                on = t
+                break
+            }
+        }
+        assertNotNull(on, "it took a shoulder")
+        assertTrue(on >= 100, "after find_mount's wait, at $on")
+        assertEquals(setOf(parrot.id), world.shoulders[1000L]!!.riders.map { it.id }.toSet())
+        repeat(5) { world.tickMobs(items, Random(it), listOf(player)) }
+        assertTrue(parrot.riding, "it stays on")
+        // It sits by the player's eyes, a shoulder's width aside.
+        assertEquals(ground + 1.62f - 0.2f, parrot.position.y, 0.01f)
+        world.shouldersOff(1000)
+        assertFalse(parrot.riding)
+        assertTrue(world.shoulders.isEmpty())
+        // A player gone takes no parrot with them.
+        val other = world.spawnMob(MobKind.PARROT, Vec3(6.5f, ground, 4.5f), random = Least)
+        other.runEvent("minecraft:on_tame")
+        world.shoulderMount(player, other)
+        assertTrue(other.riding)
+        world.tickMobs(items, Random(0))
+        assertFalse(other.riding)
+    }
+
+    @Test
+    fun `a bee hovers about, gravity off for good once its hover control runs`() {
+        val bee = world.spawnMob(MobKind.BEE, Vec3(0.5f, ground, 0.5f), random = Least)
+        var up = false
+        for (t in 0 until 600) {
+            world.tickMobs(items, Random(t))
+            if (bee.position.y > ground + 0.9f) {
+                up = true
+                break
+            }
+        }
+        assertTrue(bee.mover.controls.hovering)
+        assertTrue(up, "it rose off the ground")
+        // Left alone, it doesn't fall back.
+        val y = bee.position.y
+        assertTrue(!bee.mover.hasGravity())
+        assertTrue(y > ground)
+    }
+
+    @Test
+    fun `a bee with nectar finds a hive, goes in, and comes out by day filling the honey`() {
+        world.time = 6000
+        val hive = BlockPos(4, ground.toInt(), 0)
+        world[hive] = block("minecraft:beehive")
+        val bee = world.spawnMob(MobKind.BEE, Vec3(0.5f, ground, 0.5f), random = Least)
+        assertFalse(bee.baby)
+        bee.runEvent("collected_nectar")
+        bee.runEvent("find_hive_event")
+        // An event's properties settle as it ticks.
+        world.tickMobs(items, Random(0))
+        assertTrue(bee.boolProperty("minecraft:has_nectar"))
+        var inside = false
+        for (t in 0 until 1200) {
+            world.tickMobs(items, Random(t))
+            if (world.mobWith(bee.id) == null) {
+                inside = true
+                break
+            }
+        }
+        assertTrue(inside, "it went in")
+        assertEquals(1, world.beesIn(hive))
+        assertEquals(0, (world.stateAt(hive)!!.properties["honey_level"] as Number).toInt())
+        // With nectar it stays 2400 ticks, then comes out the front, by day, and the honey's a level up.
+        var out: Mob? = null
+        for (t in 0 until 3000) {
+            world.tickMobs(items, Random(t))
+            out = world.mobs.firstOrNull { it.kind == MobKind.BEE }
+            if (out != null) break
+        }
+        assertNotNull(out, "it came out")
+        assertEquals(0, world.beesIn(hive))
+        assertEquals(1, (world.stateAt(hive)!!.properties["honey_level"] as Number).toInt())
+        world.tickMobs(items, Random(0))
+        assertFalse(out.boolProperty("minecraft:has_nectar"), "its nectar's spent")
+        assertContentEquals(intArrayOf(hive.x, hive.y, hive.z), out.home)
+    }
+
+    @Test
+    fun `a full hive gives honey to a bottle, and its bees come out angry unless smoked`() {
+        val hive = BlockPos(4, ground.toInt(), 0)
+        val full = data.blocks.find("minecraft:beehive", block("minecraft:beehive").properties + ("honey_level" to FULL_HONEY))!!
+        world[hive] = full
+        val bee = world.spawnMob(MobKind.BEE, Vec3(4.5f, ground, 1.5f), random = Least)
+        assertTrue(world.beeToHive(bee, hive, "minecraft:bee_returned_to_hive", mutableListOf()))
+        assertEquals(1, world.beesIn(hive))
+        val used = world.useHive(hive, "minecraft:glass_bottle", items)
+        assertNotNull(used)
+        assertEquals("minecraft:honey_bottle", used.given?.item?.name)
+        assertEquals(0, (world.stateAt(hive)!!.properties["honey_level"] as Number).toInt())
+        assertEquals(0, world.beesIn(hive), "they came out")
+        val angry = world.mobs.single { it.kind == MobKind.BEE }
+        assertTrue(angry.traits.hasComponent("minecraft:behavior.nearest_attackable_target"), "out for whoever's near")
+        // A lit campfire below calms them.
+        world[hive] = full
+        world[BlockPos(4, ground.toInt() - 1, 0)] = block("minecraft:campfire")
+        assertTrue(world.beeToHive(angry, hive, "minecraft:bee_returned_to_hive", mutableListOf()))
+        assertEquals(HeldAfter.WORN, world.useHive(hive, "minecraft:shears", items)?.held)
+        assertEquals(1, world.beesIn(hive), "smoked, they stay in")
+    }
+
+    @Test
+    fun `a bee's nectar is saved with it`() {
+        val bee = world.spawnMob(MobKind.BEE, Vec3(0.5f, ground, 0.5f), random = Least)
+        bee.runEvent("collected_nectar")
+        world.tickMobs(items, Random(0))
+        val loaded = FlatWorld(data.blocks, listOf(block("minecraft:dirt"), block("minecraft:grass_block")))
+        loaded.entities = data.entities
+        world.savedActors().values.flatten().forEach { loaded.restoreActor(it, items) }
+        assertTrue(loaded.mobs.single().boolProperty("minecraft:has_nectar"))
     }
 
     @Test

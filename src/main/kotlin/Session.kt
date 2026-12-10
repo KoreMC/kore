@@ -514,6 +514,10 @@ import org.koremc.world.tickBlocks
 import org.koremc.world.tickEffectClouds
 import org.koremc.world.tickItems
 import org.koremc.world.tickMobs
+import org.koremc.world.shouldersOff
+import org.koremc.world.isHive
+import org.koremc.world.useHive
+import org.koremc.world.hiveBroken
 import org.koremc.world.releaseSilverfish
 import org.koremc.world.golemBuilt
 import org.koremc.world.mobHitsMob
@@ -1691,7 +1695,11 @@ class Session(
         if (InputFlag.STOP_SWIMMING in inputs) swimming = false
         if (InputFlag.START_GLIDING in inputs) gliding = true
         if (InputFlag.STOP_GLIDING in inputs) gliding = false
-        if (InputFlag.START_JUMPING in inputs) exhaust(if (sprinting) SPRINT_JUMP_EXHAUSTION else JUMP_EXHAUSTION)
+        if (InputFlag.START_JUMPING in inputs) {
+            exhaust(if (sprinting) SPRINT_JUMP_EXHAUSTION else JUMP_EXHAUSTION)
+            // A jump throws the parrots off their shoulders.
+            world.shouldersOff(entityId)
+        }
         if (InputFlag.START_SPIN_ATTACK in inputs) startSpinning()
         if (InputFlag.STOP_SPIN_ATTACK in inputs && spinning) stopSpinning()
         if (InputFlag.START_SPRINTING in inputs) {
@@ -3103,6 +3111,7 @@ class Session(
             blockFirst && clicked.isJukebox -> world.useJukebox(pos, held, game.items)
             blockFirst && clicked.isComposter -> world.useComposter(pos, clicked, held, game.items)
             blockFirst && clicked.isCauldron -> world.useCauldron(pos, clicked, held, game.items)
+            blockFirst && isHive(clicked.name) && held != null -> world.useHive(pos, held.item.name, game.items, game.random)
             boneMeal -> world.fertilize(pos, clicked, game.items) ?: if (face == Face.UP) world.fertilizeSeabed(pos) else null
             held?.item?.name == ENDER_EYE -> world.fillPortalFrame(pos, clicked)
             held?.item?.name == FLINT_AND_STEEL || held?.item?.name == FIRE_CHARGE -> world.ignite(pos, face, held)
@@ -3471,6 +3480,11 @@ class Session(
             send(UpdateBlock(pos, world.blockAt(pos)))
             return
         }
+        // A hive broken without Silk Touch sends its bees out angry, and the bees about hear it.
+        val silk = (heldStack?.levelOf(org.koremc.world.SILK_TOUCH) ?: 0) > 0
+        world.hiveBroken(pos, state.name, creative, silk, game.items, game.random)
+        val breaker = seenByMobs().copy(silkTouch = silk)
+        world.mobs.toList().forEach { it.heardBreak(pos.centre, breaker, state.name) }
         val changes = world.breakBlock(pos)
         showAround(world.packetsFor(changes))
         val held = heldItem()
@@ -3913,15 +3927,25 @@ class Session(
                 wanted[rider.id] = ShownLink(mob.id, seats.passenger(rider.id), Vec3(o[0], o[1], o[2]))
             }
         }
+        // The parrots on the shoulders of players it sees, or this one's.
+        for ((player, seats) in world.shoulders) {
+            if (player != entityId && player !in shownPlayers) continue
+            for (rider in seats.riders) {
+                if (rider.id !in shownMobs) continue
+                val o = seats.seatOffset(rider.id)
+                wanted[rider.id] = ShownLink(player, seats.passenger(rider.id), Vec3(o[0], o[1], o[2]))
+            }
+        }
         val packets = mutableListOf<ServerPacket>()
         for ((rider, was) in shownLinks) {
             val now = wanted[rider]
             val seen = rider == entityId || rider in shownPlayers || rider in shownMobs
-            if (now?.vehicle != was.vehicle && was.vehicle in shownMobs && seen) packets += actorLink(was.vehicle, rider, on = false)
+            val vehicleSeen = was.vehicle in shownMobs || was.vehicle == entityId || was.vehicle in shownPlayers
+            if (now?.vehicle != was.vehicle && vehicleSeen && seen) packets += actorLink(was.vehicle, rider, on = false)
         }
         for ((rider, now) in wanted) {
             if (shownLinks[rider] == now) continue
-            val seat = world.mobWith(now.vehicle)?.seats?.seat(rider)
+            val seat = (world.mobWith(now.vehicle)?.seats ?: world.shoulders[now.vehicle])?.seat(rider)
             packets += SetActorData(
                 rider,
                 listOf(
@@ -6377,8 +6401,12 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
         }
     }
     showMobNews(struck)
-    val eaten = news.mapNotNull { it.changed }
+    val eaten = news.mapNotNull { it.changed } + world.hiveChanges
+    world.hiveChanges.clear()
     if (eaten.isNotEmpty()) showAround(world.packetsFor(Changes(emptyMap(), eaten.distinct())))
+    // The hives' hum, and bees going in and out.
+    if (world.hiveSounds.isNotEmpty()) showAround(world.hiveSounds.map { (sound, at) -> at.toBlockPos() to PlaySound(sound, at, 1f, 1f) })
+    world.hiveSounds.clear()
     if (world.rules.doMobSpawning) {
         val feet = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }.map { it.feet }
         world.spawnAnimals(feet, game.random)

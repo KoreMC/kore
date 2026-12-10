@@ -88,6 +88,8 @@ interface PlayerView {
     /** Their entity ID, which `was_last_hurt_by` asks of, and their UUID, which a fox trusts them by. */
     val id: Long? get() = null
     val uuid: String? get() = null
+    /** What they hold carries Silk Touch, which a bee's block sensor asks. */
+    val silkTouch: Boolean get() = false
 }
 
 /** Who a test's `other` is, if anyone: a player, another entity, or only a family, like lightning's. */
@@ -185,8 +187,9 @@ class Probe(
     val other: Other = Other.Nobody,
     /** The hurt a damage sensor weighs: its cause, and whether it would kill. */
     val damage: Pair<String, Boolean>? = null,
-    /** The block a block filter asks of, by name, as a fox's `stuck_blocks`. */
+    /** The block a block filter asks of, by name, as a fox's `stuck_blocks`, and whether water's in it. */
     val block: String? = null,
+    val blockWater: Boolean = false,
 ) : EventHost {
     val responses = mutableListOf<Response>()
     val triggers = mutableListOf<Trigger>()
@@ -282,6 +285,11 @@ class Probe(
                     else flag(entity.traits.hasComponent("minecraft:trust") && other.player.uuid?.let { it in entity.trusted } == true)
                 else -> flag(false)
             }
+            "has_silk_touch" -> when (val other = other) {
+                is Other.Player -> if (test.subject == Subject.OTHER) flag(other.player.silkTouch) else null
+                else -> null
+            }
+            "is_waterlogged" -> if (test.subject == Subject.BLOCK) block?.let { flag(blockWater) } else null
             "is_block" -> block?.let { has(it == "minecraft:" + test.textValue.removePrefix("minecraft:")) }
             "is_sleeping" -> subject?.let { flag(it.sleeping) } ?: player?.let { flag(false) }
             "is_underground" -> subject?.underground?.let(::flag)

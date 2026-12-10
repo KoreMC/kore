@@ -227,6 +227,8 @@ internal fun FlatWorld.tickFire(pos: BlockPos, state: BlockState, random: Random
  */
 private fun FlatWorld.burn(pos: BlockPos, against: Int, age: Int, random: Random, changed: MutableList<BlockPos>) {
     if (pos.y !in MIN_Y..MAX_Y || random.nextInt(against) >= burnOddsAt(pos)) return
+    // A hive burning sends its bees out fleeing.
+    hiveItems?.let { hiveBurning(pos, it, random) }
     set(pos, blocks.stateOf(AIR))
     changed += pos
     if (random.nextInt(age + 10) < 5 && !rainingAt(pos)) changed += setFire(pos, minOf(age + random.nextInt(5) / 4, OLDEST), random)

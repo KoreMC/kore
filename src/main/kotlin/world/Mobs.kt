@@ -476,6 +476,8 @@ enum class MobKind(
     GOAT("minecraft:goat", "Goat", 10f, 0.9f, 1.3f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     FOX("minecraft:fox", "Fox", 10f, 0.6f, 0.7f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     PANDA("minecraft:panda", "Panda", 20f, 1.3f, 1.25f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    PARROT("minecraft:parrot", "Parrot", 6f, 0.5f, 1f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    BEE("minecraft:bee", "Bee", 10f, 0.55f, 0.5f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ;
 
     /** Whether Kore had it before mobs ran their files, so it starts as Kore's always did, grown or a baby, never by chance. */
@@ -1308,7 +1310,12 @@ class Mob(
     override fun itemMatches(descriptor: org.koremc.entity.ItemDescriptor, name: String, aux: Int) =
         descriptor.matches(name, aux) { item, tag -> probeWorld.itemTagged(item, tag) }
 
-    override fun passesWithBlock(filter: org.koremc.entity.Filter, block: String) = filter.eval(Probe(this, probeWorld, block = block))
+    override fun passesWithBlock(filter: org.koremc.entity.Filter, block: String, water: Boolean) = filter.eval(Probe(this, probeWorld, block = block, blockWater = water))
+
+    override fun runTriggerAtBlock(trigger: Trigger, block: String, water: Boolean) {
+        run.runTrigger(trigger, Probe(this, probeWorld, block = block, blockWater = water))
+        takeUpTraits()
+    }
 
     private fun entryOf(shareables: org.koremc.entity.Shareables, name: String, aux: Int) = shareables.items.firstOrNull { itemMatches(it.item, name, aux) }
     private fun priorityOf(shareables: org.koremc.entity.Shareables, stack: ItemStack?) =
@@ -1887,7 +1894,7 @@ class Mob(
     internal fun kin() = Kin(
         id, identifier, mover.position.copyOf(), mover.width, mover.height, baby, inLove > 0, !dead, traits.families,
         alive = !dead, rideable = traits.rideable.takeIf { seats != null }, riders = seated.size, inWater = mover.inWater, target = brain.target, health = health,
-        flock = flock?.peer(looks), vehicle = vehicleId,
+        flock = flock?.peer(looks), vehicle = vehicleId, leashed = leashHolder != null,
     )
 
     override fun passesWith(filter: Filter, seen: Seen): Boolean {
@@ -1907,6 +1914,7 @@ class Mob(
             override val riding get() = seen.riding
             override val id get() = seen.id
             override val uuid get() = seen.uuid
+            override val silkTouch get() = seen.silkTouch
         })
     }
 
@@ -2092,6 +2100,8 @@ class Mob(
         val hops = mover.controls.hopper.hops
         val cx = minds.context()
         val landed = aiTick(cx)
+        growCropTick(cx)
+        homeTick(cx)
         sense(world, cx, news)
         if (mover.controls.hopper.hops != hops) reshaped = true
         // Its damage sensor weighs a fall's hurt, as a frog's takes 5 off.
@@ -2104,6 +2114,74 @@ class Mob(
         settle()
         moved = snapped || !before.contentEquals(mover.position) || turned != Triple(mover.yaw, mover.headYaw, mover.pitch)
         return cx.acts
+    }
+
+    /** Its file's properties by name, as the game saves them: an enum's value's name, a flag, a whole number or a float. None for a kind Kore made its own. */
+    internal fun savedProperties(): Map<String, Any> {
+        if (kind.original) return emptyMap()
+        val out = LinkedHashMap<String, Any>()
+        for (property in run.definition.properties) {
+            val value = run.state.property(run.definition, property.name) ?: continue
+            out[property.name] = when {
+                value is PropValue.Enum -> property.values.getOrNull(value.index) ?: continue
+                value !is PropValue.Number -> continue
+                property.kind == PropertyKind.BOOL -> value.value != 0f
+                property.kind == PropertyKind.INT -> value.value.toInt()
+                else -> value.value
+            }
+        }
+        return out
+    }
+
+    /** Puts back its file's properties as [savedProperties] has them. */
+    internal fun restoreProperties(saved: Map<String, Any?>) {
+        if (kind.original) return
+        run.definition.properties.forEachIndexed { index, property ->
+            val value = when (val v = saved[property.name]) {
+                is String -> property.values.indexOf(v).takeIf { it >= 0 }?.let { PropValue.Enum(it) }
+                is Boolean -> PropValue.Number(if (v) 1f else 0f)
+                is Byte -> PropValue.Number(v.toFloat())
+                is Number -> PropValue.Number(v.toFloat())
+                else -> null
+            } ?: return@forEachIndexed
+            run.state.setProperty(index, value)
+        }
+    }
+
+    /** `minecraft:grows_crop`'s charges left, and the crop it last grew, from when it first had the component. */
+    private var grows: Pair<Int, IntArray?>? = null
+
+    /**
+     * `minecraft:grows_crop`, as the game's GrowCropSystem: with charges
+     * left, a crop it's in or over that isn't the last it grew, by its
+     * chance, is grown a stage.
+     */
+    private fun growCropTick(cx: org.koremc.entity.GoalContext) {
+        val config = traits.growsCrop ?: return
+        val (charges, last) = grows ?: (config.charges to null).also { grows = it }
+        if (charges <= 0) return
+        val p = mover.position
+        val at = intArrayOf(kotlin.math.floor(p[0]).toInt(), kotlin.math.floor(p[1]).toInt(), kotlin.math.floor(p[2]).toInt())
+        val spot = listOf(at, intArrayOf(at[0], at[1] - 1, at[2])).firstOrNull { spot ->
+            !spot.contentEquals(last) && cx.terrain.block(spot[0], spot[1], spot[2])?.let(::growable) == true
+        } ?: return
+        if (config.chance < cx.random.nextFloat()) return
+        val block = cx.terrain.block(spot[0], spot[1], spot[2]) ?: return
+        if (block.name !in BEE_VINES && ((block.properties["growth"] as? Number)?.toInt() ?: 0) > 6) return
+        grows = charges - 1 to spot
+        cx.acts += GoalAct.GrowCrop(spot[0], spot[1], spot[2])
+    }
+
+    private var homeCheck = 0
+
+    /** `minecraft:home`'s check: every 100 ticks, a home whose block isn't one of `home_block_list` is forgotten. */
+    private fun homeTick(cx: org.koremc.entity.GoalContext) {
+        if (homeCheck++ < HOME_CHECK) return
+        homeCheck = 0
+        val at = home ?: return
+        val blocks = traits.home?.blocks.orEmpty()
+        if (blocks.isEmpty()) return
+        if (cx.terrain.block(at[0], at[1], at[2])?.name !in blocks) home = null
     }
 
     /** Takes out what's too slow to notice of its slide, so a mob at rest stops. */
@@ -2413,6 +2491,35 @@ class Mob(
     override fun teleport(to: FloatArray) = teleport(Vec3(to[0], to[1], to[2]))
 
     override val onLead get() = leashHolder != null
+    override val idle get() = lonely
+
+    /** Turns it, head and body, to [yaw] and [pitch]. */
+    internal fun face(yaw: Float, pitch: Float) {
+        mover.yaw = yaw
+        mover.headYaw = yaw
+        mover.bodyYaw = yaw
+        mover.pitch = pitch
+        moved = true
+    }
+
+    /**
+     * `minecraft:block_sensor` hearing [block] broken at [at] by [breaker]:
+     * one within its radius, the breaker passing one of its sources, runs
+     * the events of the lists the block is in.
+     */
+    internal fun heardBreak(at: Vec3, breaker: Seen?, block: String) {
+        val sensor = traits.blockSensor ?: return
+        val b = mover.bounds()
+        val d2 = (0..2).sumOf { val m = (b[it] + b[it + 3]) * 0.5f - floatArrayOf(at.x, at.y, at.z)[it]; (m * m).toDouble() }
+        if (d2 > sensor.radius * sensor.radius) return
+        val other = breaker?.let(::otherOf) ?: Other.Nobody
+        val heard = sensor.sources.isEmpty() || sensor.sources.any { it.eval(Probe(this, probeWorld, other)) }
+        if (!heard) return
+        for ((blocks, trigger) in sensor.onBreak) if (block in blocks) runTrigger(trigger, other)
+    }
+
+    /** A flag property of its file, false when it has none. */
+    fun boolProperty(name: String) = (run.state.property(run.definition, name) as? PropValue.Number)?.let { it.value != 0f } == true
 
     fun teleport(at: Vec3) {
         mover.teleport(at.x, at.y, at.z)
@@ -2604,8 +2711,10 @@ internal fun FlatWorld.mobDefinition(kind: MobKind): EntityDefinition = entities
  * drop and are gone, those in love that came together breed, and sheep
  * eat grass. Returns what those around should see and hear.
  */
-fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, players: List<Seen> = emptyList()): List<MobNews> {
+fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen: List<Seen> = emptyList()): List<MobNews> {
     val news = mutableListOf<MobNews>()
+    // The players, with the parrots on their shoulders counted.
+    val players = if (shoulders.isEmpty()) seen else seen.map { p -> shoulders[p.id]?.let { p.copy(shoulders = it.riders.size) } ?: p }
     tickLeads(players, Minds(mobTerrain, mobFinder, GoalWorld(players), random), items, random)
     val darkness = skyDarkening()
     flockTick(random)
@@ -2652,6 +2761,8 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, playe
         }
     }
     keepMobRiders()
+    keepShoulders(players)
+    tickHives(items, random, news)
     return news
 }
 
@@ -2736,7 +2847,9 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
             }
         }
         is GoalAct.WakeFriends -> wakeSilverfish(mob, BlockPos(act.x, act.y, act.z), random, news)
-        is GoalAct.Ride -> mobWith(act.vehicle)?.let { rideMob(it, mob, news) }
+        is GoalAct.GrowCrop -> beeGrowsCrop(mob, BlockPos(act.x, act.y, act.z), items, random, news)
+        is GoalAct.BlockEvent -> beeToHive(mob, BlockPos(act.x, act.y, act.z), act.event, news)
+        is GoalAct.Ride -> mobWith(act.vehicle)?.let { rideMob(it, mob, news) } ?: players.firstOrNull { it.id == act.vehicle }?.let { shoulderMount(it, mob) }
         is GoalAct.SpringTrap -> if (!mob.hidden) springTrap(mob, act.player, items, random, news)
         GoalAct.Vanish -> mob.hidden = true
         is GoalAct.Melee -> {
@@ -3164,3 +3277,30 @@ fun FlatWorld.hatchEgg(at: Vec3, climate: Int, random: Random = Random.Default):
     val count = if (random.nextDouble() < FOUR_CHICKS_CHANCE) 4 else 1
     return List(count) { spawnMob(MobKind.CHICKEN, at, random.nextFloat() * 360, baby = true, random = random, variant = climate) }
 }
+
+/** The blocks a bee's `minecraft:grows_crop` grows: those with the crop tag, the stems, and cave vines. */
+private val BEE_CROPS = setOf(
+    "minecraft:wheat", "minecraft:carrots", "minecraft:potatoes", "minecraft:beetroot", "minecraft:torchflower_crop", "minecraft:pitcher_crop",
+    "minecraft:melon_stem", "minecraft:pumpkin_stem",
+)
+private val BEE_VINES = setOf("minecraft:cave_vines", "minecraft:cave_vines_body_with_berries", "minecraft:cave_vines_head_with_berries")
+
+private fun growable(block: org.koremc.entity.BlockFacts) = block.name in BEE_CROPS || block.name in BEE_VINES
+
+/** Ticks between a home's checks that its block is still one it may be. */
+private const val HOME_CHECK = 100
+
+/** A bee's grows_crop at [at]: cave vines grow as bone meal grows them, a crop or stem a stage; the growth particles show either way. */
+internal fun FlatWorld.beeGrowsCrop(mob: Mob, at: BlockPos, items: ItemStacks, random: Random, news: MutableList<MobNews>) {
+    val state = stateAt(at) ?: return
+    if (state.name in BEE_VINES) {
+        fertilize(at, state, items, random)
+    } else {
+        val grown = ((state.properties["growth"] as? Number)?.toInt() ?: 0) + 1
+        blocks.find(state.name, state.properties + ("growth" to grown))?.let { this[at] = it }
+    }
+    news += MobNews(mob, changed = at, event = Triple(CROP_GROWTH, Vec3(at.x.toFloat(), at.y.toFloat(), at.z.toFloat()), 0))
+}
+
+/** LevelEvent 2005, the bone meal particles. */
+private const val CROP_GROWTH = 2005

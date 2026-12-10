@@ -289,7 +289,7 @@ class RandomSwimGoal(v: JsonElement?) : Goal(MOVE) {
         return at
     }
 
-    private companion object {
+    internal companion object {
         const val TRIES = 30
         const val SURFACE_GAP = 1.5f
         const val DEPTH = 20f

@@ -130,6 +130,21 @@ class FlatWorld(
     internal val mobFinder by lazy { PathFinder(mobTerrain) }
     internal var mobTicks = 0L
 
+    /** The item registry the mobs' tick last had, for bees fleeing a burning hive with what they carry. */
+    internal var hiveItems: ItemStacks? = null
+
+    /** The hives with bees in them, or bees to come, which tick. */
+    val hives = HashSet<BlockPos>()
+
+    /** The hives' sounds since those near last heard them: the sound, and where. */
+    val hiveSounds = mutableListOf<Pair<String, Vec3>>()
+
+    /** Where hives' honey rose since those near last saw them. */
+    val hiveChanges = mutableListOf<BlockPos>()
+
+    /** The parrots on each player's shoulders, by the player's entity ID. */
+    val shoulders = HashMap<Long, org.koremc.entity.Vehicle>()
+
     /**
      * Where blocks, or the water inside them, changed since the blocks
      * around them were last looked at: one above may have nothing under it

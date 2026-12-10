@@ -152,6 +152,7 @@ internal fun FlatWorld.restoreBlockEntity(data: NbtMap, items: ItemStacks) {
         }
         "Beacon" -> beacons[pos] = 0
         "DaylightDetector" -> daylightDetectors += pos
+        "Beehive" -> hiveRestored(pos, data)
         "Lectern" -> data.getCompound("book", null)?.let(items::fromNbt)?.let { (_, book) -> lecternAt(pos)[0] = SlotStack(book, newStackId()) }
     }
     val machine = furnaceAt(pos) ?: brewingStandAt(pos) ?: hopperAt(pos) ?: dispenserAt(pos) ?: crafterAt(pos)
@@ -284,13 +285,20 @@ internal fun FlatWorld.savedActors(uniqueId: (Long) -> Long = { it }): Map<Chunk
  * its entity's definition it has, grown or a baby, its properties, like
  * its climate variant, by their values' names, and its wool, love and fire.
  */
-private fun savedMob(mob: Mob, id: Long): NbtMap {
+internal fun savedMob(mob: Mob, id: Long): NbtMap {
     val entity = mob.kind.entity
     val definitions = listOf("+$entity") + mob.savedGroups
     val properties = NbtMap.builder()
     if (mob.kind.climate) {
         properties.putString(CLIMATE_VARIANT, CLIMATE_VARIANTS[mob.climate])
         properties.putString(SOUND_VARIANT, mob.kind.voices[mob.voice])
+    }
+    // A kind run by its file keeps its file's properties, as a bee's nectar.
+    for ((name, value) in mob.savedProperties()) when (value) {
+        is String -> properties.putString(name, value)
+        is Boolean -> properties.putBoolean(name, value)
+        is Int -> properties.putInt(name, value)
+        is Float -> properties.putFloat(name, value)
     }
     val health = NbtMap.builder()
         .putString("Name", HEALTH).putFloat("Base", mob.maxHealth).putFloat("Current", mob.health)
@@ -351,7 +359,7 @@ private const val GROWING = "KoreGrowingFor"
  * [savedMob] has it, or as the game itself saved it, which says a baby is
  * one by the definitions it has.
  */
-private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, velocity: Vec3, items: ItemStacks) {
+internal fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, velocity: Vec3, items: ItemStacks): Mob {
     val properties = data.getCompound("properties", NbtMap.EMPTY)
     val climate = CLIMATE_VARIANTS.indexOf(properties.getString(CLIMATE_VARIANT, "")).coerceAtLeast(0)
     val voice = kind.voices.indexOf(properties.getString(SOUND_VARIANT, "")).coerceAtLeast(0)
@@ -361,6 +369,7 @@ private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, ve
     val colour = data.getByte("Color", 0).toInt().coerceIn(0, COLOURS.size - 1)
     val mob = addMob(Mob(newEntityId(), kind, position, yaw, climate, voice, baby, colour, mobDefinition(kind), itemTags = itemTags))
     mob.restoreGroups(definitions.filter { it != "+${kind.entity}" })
+    mob.restoreProperties(properties)
     // Its own colour, as a dyed collar, over the one its groups bring.
     if (data.containsKey("Color")) mob.colour = colour
     val attributes = data.getList("Attributes", NbtType.COMPOUND, emptyList())
@@ -398,6 +407,7 @@ private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, ve
     }
     mob.genes = data.getList("GeneArray", NbtType.COMPOUND, emptyList()).map { intArrayOf(it.getInt("MainAllele", 0), it.getInt("HiddenAllele", 0)) }
     if (velocity.y != 0f || velocity.x != 0f || velocity.z != 0f) mob.knockedTo(velocity)
+    return mob
 }
 
 /** [state] as the game saves a block's state: its name, its properties and the version it's from. */

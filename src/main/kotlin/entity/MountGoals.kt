@@ -20,9 +20,23 @@ class FindMountGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
     private var repath = 0
     private var hasPath = false
 
-    private fun mountOf(cx: GoalContext, rider: GoalMob): Kin? = mount?.let { id -> cx.world.kin.firstOrNull { it.id == id } }
+    /** A mount as find_mount follows it: where it is, how wide, alive, and whether it would take the mob now. */
+    private class Mount(val at: FloatArray, val width: Float, val alive: Boolean, val takes: Boolean)
 
-    private fun reach2(mob: GoalMob, mount: Kin): Float {
+    /**
+     * The mount it found, as the world sees it now: a mob, or a player. A
+     * player's position is at their eyes, as the game keeps it: a parrot
+     * meant to get within mount_distance of the feet hovered over its
+     * player's head for good, Basalt found.
+     */
+    private fun mountOf(cx: GoalContext, rider: GoalMob): Mount? {
+        val id = mount ?: return null
+        cx.world.kin.firstOrNull { it.id == id }?.let { return Mount(it.feet, it.width, it.alive && it.health > 0f, it.takes(rider)) }
+        val seen = cx.world.players.firstOrNull { it.id == id } ?: return null
+        return Mount(seen.eye(), seen.width, seen.health > 0f, shoulderTakes(seen, rider, cx.world.players))
+    }
+
+    private fun reach2(mob: GoalMob, mount: Mount): Float {
         if (mountDistance >= 0f) return mountDistance
         val d = mob.width + mob.width + mount.width + REACH_SLACK
         return d * d
@@ -56,11 +70,24 @@ class FindMountGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
                 mount = kin.id
             }
         }
+        // Players are mobs to the search too.
+        for (seen in cx.world.players) {
+            val h = seen.width / 2
+            val o = floatArrayOf(seen.feet[0] - h, seen.feet[1], seen.feet[2] - h, seen.feet[0] + h, seen.feet[1] + seen.height, seen.feet[2] + h)
+            if (!(0 until 3).all { o[it + 3] >= low[it] - r && o[it] <= high[it] + r }) continue
+            if (seen.health <= 0f || !shoulderTakes(seen, mob, cx.world.players)) continue
+            if (avoidWater && seen.swimming) continue
+            val d = dist2(seen.eye(), p)
+            if (best < 0f || best > d) {
+                best = d
+                mount = seen.id
+            }
+        }
         return mountOf(cx, mob) != null
     }
 
     override fun canContinue(mob: GoalMob, cx: GoalContext): Boolean {
-        val going = mountOf(cx, mob)?.let { it.alive && it.takes(mob) } == true && !mob.riding
+        val going = mountOf(cx, mob)?.let { it.alive && it.takes } == true && !mob.riding
         // What ends the goal clears its target.
         if (!going) mob.brain.target = null
         return going
@@ -68,8 +95,8 @@ class FindMountGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
 
     override fun start(mob: GoalMob, cx: GoalContext) {
         val found = mountOf(cx, mob)
-        hasPath = found != null && mob.mover.moveToMob(cx.finder, cx.terrain, found.feet, 1f)
-        val far = found == null || reach2(mob, found) <= dist2(mob.mover.position, found.feet)
+        hasPath = found != null && mob.mover.moveToMob(cx.finder, cx.terrain, found.at, 1f)
+        val far = found == null || reach2(mob, found) <= dist2(mob.mover.position, found.at)
         if (far && !hasPath) {
             stop(mob, cx)
             delay = -BACKOFF * failed
@@ -84,14 +111,14 @@ class FindMountGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
     }
 
     override fun tick(mob: GoalMob, cx: GoalContext) {
-        val found = mountOf(cx, mob)?.takeIf { it.takes(mob) }
+        val found = mountOf(cx, mob)?.takeIf { it.takes }
         if (found == null) {
             stop(mob, cx)
             delay = -BACKOFF * failed
             return
         }
-        if (reach2(mob, found) > dist2(mob.mover.position, found.feet) && found.alive) {
-            cx.acts += GoalAct.Ride(found.id)
+        if (reach2(mob, found) > dist2(mob.mover.position, found.at) && found.alive) {
+            cx.acts += GoalAct.Ride(mount ?: return)
             stop(mob, cx)
             failed = 0
             return
@@ -99,8 +126,8 @@ class FindMountGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
         if (--repath > 0) return
         repath = cx.random.nextInt(REPATH_SPAN) + REPATH_MIN
         if (hasPath) {
-            mob.mover.lookAt(found.feet, LOOK_SPEED, LOOK_SPEED)
-            mob.mover.moveToMob(cx.finder, cx.terrain, found.feet, 1f)
+            mob.mover.lookAt(found.at, LOOK_SPEED, LOOK_SPEED)
+            mob.mover.moveToMob(cx.finder, cx.terrain, found.at, 1f)
             hasPath = false
         }
     }
@@ -181,4 +208,22 @@ class MountPathingGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
         const val REPATH_BASE = 4
         const val LOOK_SPEED = 30f
     }
+}
+
+/** Where a player's eyes are, which the game keeps as their position. */
+internal fun Seen.eye() = floatArrayOf(feet[0], feet[1] + eyeHeight, feet[2])
+
+/**
+ * The game's Player::canAddPassenger for a mob: not a spectator, a parrot
+ * not onto another player while its owner is about, then the player's
+ * rideable: a free shoulder for a tamed parrot.
+ */
+fun shoulderTakes(seen: Seen, rider: GoalMob, players: List<Seen>): Boolean {
+    if (!seen.visible || seen.mob) return false
+    val owner = rider.owner?.let { id -> players.firstOrNull { it.id == id } }
+    if (rider.identifier == "minecraft:parrot" && owner != null && owner.id != seen.id) return false
+    val rules = Traits.PLAYER_RIDEABLE
+    if (seen.shoulders >= rules.seatCount) return false
+    if (rules.passengerMaxWidth != 0f && rules.passengerMaxWidth <= rider.width) return false
+    return rules.familyTypes.isEmpty() || rider.traits.families.any { it in rules.familyTypes }
 }

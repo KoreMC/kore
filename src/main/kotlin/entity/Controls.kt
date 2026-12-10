@@ -7,6 +7,7 @@ import kotlin.math.sin
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.sqrt
+import kotlin.math.withSign
 
 /*
  * The controls that turn where a mob wants to go and look into input, as
@@ -53,6 +54,14 @@ class Controls {
     /** `minecraft:movement.jump`'s ticks to its next hop, a slime's, drawn on its first tick, and the yaw a slime goal turns it to. */
     internal var slimeDelay: Int? = null
     var lookYaw: Float? = null
+    /**
+     * The hover control has run, and the mob hovers from then on without
+     * gravity, as Basalt found BDS's bee did; and where it last headed,
+     * which the hover control brakes by even once it stops heading anywhere.
+     */
+    var hovering = false
+        internal set
+    internal var lastWanted: FloatArray? = null
 }
 
 /**
@@ -187,6 +196,8 @@ fun Mover.moveControl() {
         traits.movement == "swim" || traits.movement == "sway" -> swimControl()
         traits.movement == "dolphin" -> dolphinControl()
         traits.movement == "amphibious" && inWater -> amphibiousControl()
+        traits.movement == "fly" -> flyControl()
+        traits.movement == "hover" -> hoverControl()
         else -> basicControl()
     }
 }
@@ -311,6 +322,64 @@ private fun Mover.fly3d(delta: FloatArray, d2: Float, modifier: Float) {
     for (axis in 0..2) velocity[axis] += delta[axis] / d * 0.05f * modifier
     yaw = approach(yaw, atan2(-velocity[0], velocity[2]) * DEGREES, MAX_TURN)
     bodyYaw = yaw
+}
+
+/** `minecraft:movement.fly`: the velocity pushed at the target by the movement attribute, facing the way it goes. The navigation sets the target again each tick. */
+private fun Mover.flyControl() {
+    val wanted = controls.wanted ?: return
+    controls.wanted = null
+    val modifier = controls.wantedSpeed
+    val delta = FloatArray(3) { wanted[it] - position[it] }
+    val d2 = delta.fold(0f) { sum, v -> sum + v * v }
+    val d = sqrt(d2)
+    if (averageSize() > d) for (axis in 0..2) velocity[axis] *= 0.25f
+    if (d2 != 0f) {
+        val push = 0.05f * modifier * speed() / d
+        for (axis in 0..2) velocity[axis] += delta[axis] * push
+    }
+    yaw = atan2(-velocity[0], velocity[2]) * DEGREES
+    bodyYaw = yaw
+}
+
+/**
+ * `minecraft:movement.hover`: no fall, the box's middle aimed at the
+ * target, braking near it, at the flying speed. The brake reads where it
+ * last headed even once it has stopped.
+ */
+private fun Mover.hoverControl() {
+    onGround = false
+    fall = 0f
+    input.fill(0f)
+    val centre = floatArrayOf(position[0], position[1] + height * 0.5f, position[2])
+    controls.hovering = true
+    controls.wanted?.let { controls.lastWanted = it }
+    val last = controls.lastWanted ?: centre.also { controls.lastWanted = it }
+    val (dx, dy, dz) = Triple(last[0] - centre[0], last[1] - centre[1], last[2] - centre[2])
+    val a = averageSize()
+    val brake = if (a * a > dx * dx + dz * dz) 0.35f else 0.95f
+    for (axis in 0..2) velocity[axis] *= brake
+    val wanted = controls.wanted ?: run {
+        controls.moveSpeed = 0f
+        return
+    }
+    if (dz * dz + (dx * dx + dy * dy) < 0.01f) {
+        controls.wanted = null
+        return
+    }
+    val air = when {
+        inWater -> speed()
+        inLava -> traits.body.lava
+        else -> traits.body.flying
+    }
+    if (air <= 0f) return
+    val s = air * controls.wantedSpeed
+    val speed = moveSpeedTo(wanted, s)
+    yaw = turnYaw(dx, dz, s)
+    val up = if (dy * dy > 0.0001f) min(abs(dy), s).withSign(dy) else 0f
+    val forward = if (dx * dx + dz * dz > 0.0001f) speed else 0f
+    input[0] = 0f
+    input[1] = up
+    input[2] = forward
 }
 
 /** `minecraft:movement.basic`. */

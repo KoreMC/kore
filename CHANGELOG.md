@@ -146,6 +146,18 @@ Each release, newest first, with the client version it's for. What's done since 
   want and puts it on, dropping what it had. A zombie or skeleton picks things up only if it rolled to as it appeared, as in
   BDS, rather than always. The `trusts`, `is_sleeping`, `is_underground`, `weather_at_position`, `is_snow_covered` and
   `is_block` filter tests are answered
+- Fliers and hoverers find their way and move as the game's own do, ported from Basalt: a flier takes the straight line through
+  the air when nothing's in the way, and a hoverer holds its height with gravity off
+- Parrots fly about, perch on trees and follow other mobs about. A tame one sitting near its owner hops onto their shoulder,
+  two at most, and jumps off when they jump
+- Bees hover about, go to flowers for nectar and back to their hive, growing the crops they pass on the way. A hive or nest
+  takes three bees, who stay in 2400 ticks with nectar or 600 without, and come out by day, out of the rain, through the front;
+  each that brought nectar fills the honey a level. On a full hive, shears take three honeycomb and a glass bottle fills with
+  honey, and the bees come out angry unless a lit campfire smokes it from below. A hive broken without Silk Touch, or burning,
+  sends its bees out, angry or fleeing, and bees near hear a hive broken. A hive keeps its bees when saved
+- The properties a mob's entity file gives it, like a bee's nectar, are kept when saved
+- `behavior.move_towards_home_restriction` and `minecraft:home`'s restriction now run, as in BDS, so mobs with a home, like
+  turtles, guardians and the wandering trader, keep near it. The `has_silk_touch` and `is_waterlogged` filter tests are answered
 - `/summon zombie_villager` and `type=zombie_villager` now name the zombie villager, which is BDS's zombie_villager_v2, as
   BDS's do; `/summon zombie_villager_v2` no longer works, as in BDS
 - Endermen, witches, zombie villagers and slimes join the monsters that appear in the dark, and in swamps the bogged among the

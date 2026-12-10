@@ -1,6 +1,9 @@
 package org.koremc.world
 
 import org.koremc.entity.Rider
+import org.koremc.entity.Seen
+import org.koremc.entity.Traits
+import org.koremc.entity.Vehicle
 import org.koremc.entity.RiderBody
 import org.koremc.entity.ridePosition
 import org.koremc.entity.stopNav
@@ -57,6 +60,8 @@ internal fun FlatWorld.keepMobRiders() {
     }
     for (mob in mobs) {
         val vehicle = mob.vehicleId?.let(::mobWith)
+        // A parrot on a player's shoulder is kept by its seat there.
+        if (vehicle == null && shoulders[mob.vehicleId]?.has(mob.id) == true) continue
         if (vehicle == null || vehicle.seats?.has(mob.id) != true) mob.vehicleId = null else seatMobRiders(vehicle)
     }
 }
@@ -77,3 +82,55 @@ internal fun FlatWorld.addRiders(vehicle: Mob, random: kotlin.random.Random) {
 }
 
 private fun namespacedEntity(name: String) = if (':' in name) name else "minecraft:$name"
+
+/*
+ * Parrots on players' shoulders, as Basalt ports them: a tamed parrot's
+ * find_mount takes a player as a mob it may ride, by the player's rideable
+ * (player.json), whose two seats are for the parrot_tame family. A parrot
+ * sits there as its player moves, until the player jumps.
+ */
+
+/** find_mount's boarding of a player: the parrot takes the next shoulder. Whether it got on. */
+internal fun FlatWorld.shoulderMount(player: Seen, rider: Mob): Boolean {
+    if (rider.vehicleId != null || rider.dead) return false
+    val seats = shoulders.getOrPut(player.id) { Vehicle(Traits.PLAYER_RIDEABLE) }
+    if (!seats.add(Rider(rider.id, rider.riderBody(), player = false))) {
+        if (seats.riders.isEmpty()) shoulders.remove(player.id)
+        return false
+    }
+    rider.vehicleId = player.id
+    rider.mover.stopNav()
+    seatShoulder(player, rider)
+    return true
+}
+
+/** Sits a parrot on its shoulder as its player stands now. */
+private fun FlatWorld.seatShoulder(player: Seen, rider: Mob) {
+    val seats = shoulders[player.id] ?: return
+    val eye = floatArrayOf(player.feet[0], player.feet[1] + player.eyeHeight, player.feet[2])
+    rider.sitAt(ridePosition(eye, player.yaw, seats.seatOffset(rider.id)), false)
+}
+
+/** Keeps the parrots on their shoulders as their players move, and forgets the seats of parrots, or players, gone. */
+internal fun FlatWorld.keepShoulders(players: List<Seen>) {
+    if (shoulders.isEmpty()) return
+    val iterator = shoulders.entries.iterator()
+    while (iterator.hasNext()) {
+        val (id, seats) = iterator.next()
+        val player = players.firstOrNull { it.id == id }
+        for (rider in seats.riders.toList()) {
+            val on = mobWith(rider.id)
+            if (on == null || on.dead || on.vehicleId != id || player == null) {
+                seats.remove(rider.id)
+                if (on?.vehicleId == id) on.vehicleId = null
+            }
+        }
+        if (seats.riders.isEmpty()) iterator.remove() else for (rider in seats.riders) mobWith(rider.id)?.let { seatShoulder(player!!, it) }
+    }
+}
+
+/** Lets the parrots off a player's shoulders where they sit: they jumped, or left. */
+fun FlatWorld.shouldersOff(player: Long) {
+    val seats = shoulders.remove(player) ?: return
+    for (rider in seats.riders) mobWith(rider.id)?.takeIf { it.vehicleId == player }?.vehicleId = null
+}

@@ -19,6 +19,11 @@ private const val ALMOST_ONE = 0.999_999_9f
 private const val PATH_STEP = 1.2f
 /** How far up a mob floating in water looks for the surface its path starts on. */
 private const val SURFACE_SEARCH = 17
+/** The hovering navigation's shorter stuck distance. */
+private const val HOVER_STUCK_DISTANCE = 0.5f
+/** The reach the flying navigation passes a node in, and the hovering one's, at least the mob's width. */
+private const val FLY_REACH = 1f
+private const val HOVER_REACH = 0.8f
 
 /** A mob's navigation: the path it follows, how far along, and how fast. */
 class Navigation(pathing: Pathing) {
@@ -48,6 +53,9 @@ class Navigation(pathing: Pathing) {
     /** The generic navigation swimming a path through water, which raises the swimming flag. */
     var swimming = false
         internal set
+    /** The flying navigation turns gravity off while it follows a path. */
+    var lifted = false
+        internal set
 
     /** Takes up a navigation component, as adding one does; the path in hand is kept. */
     fun takeUp(pathing: Pathing) {
@@ -68,6 +76,9 @@ class Navigation(pathing: Pathing) {
 
     /** The last block of the path in hand, followed to its end or not. */
     fun heldEnd(): IntArray? = path.lastOrNull()?.let { intArrayOf(it.x, it.y, it.z) }
+
+    /** The first block of the path in hand. */
+    fun heldStart(): IntArray? = path.firstOrNull()?.let { intArrayOf(it.x, it.y, it.z) }
 
     /** The path's last block, while there's one to follow. */
     fun end(): PathPoint? = if (done) null else path.lastOrNull()
@@ -99,8 +110,12 @@ fun Mover.pathSettings(): PathSettings {
  * liquid, or a climber against a wall, or a hopper mid-hop. A rabbit's
  * hop carries it further than a node, so counting only where it lands, it
  * turned back in the air for nodes it had passed and hopped to and fro.
+ * A flier or hoverer may also when it paths from the air.
  */
-private fun Mover.canUpdatePath() = onGround || inWater || inLava || nav.climbs && bumped || controls.hopper.jumping
+private fun Mover.canUpdatePath() = when (nav.kind) {
+    NavKind.FLY, NavKind.HOVER -> inWater || inLava || onGround || traits.pathing.fromAir
+    else -> onGround || inWater || inLava || nav.climbs && bumped || controls.hopper.jumping
+}
 
 /** Whether it could find any way towards a point. */
 fun Mover.canPathTo(finder: PathFinder, at: FloatArray) = nav.kind != NavKind.FLOAT && finder.find(pathSettings(), at) != null
@@ -150,7 +165,7 @@ fun Mover.follow(terrain: Terrain, path: Path, speed: Float): Boolean {
     if (nav.path.isEmpty()) return false
     nav.speed = speed
     nav.lastCheck = nav.ticks
-    navPosition(terrain).copyInto(nav.lastPosition)
+    (if (nav.kind == NavKind.FLY || nav.kind == NavKind.HOVER) airPosition() else navPosition(terrain)).copyInto(nav.lastPosition)
     nav.lastReach2 = null
     return true
 }
@@ -159,6 +174,7 @@ fun Mover.follow(terrain: Terrain, path: Path, speed: Float): Boolean {
 fun Mover.stopNav() {
     nav.path = emptyList()
     nav.index = 0
+    nav.lifted = false
     nav.climbing = false
     nav.swimTo = null
     if (nav.kind == NavKind.GENERIC) nav.swimming = false
@@ -187,7 +203,12 @@ private fun Mover.nodeCentre(i: Int): FloatArray {
 
 /** The navigation's tick: on along the path, and the move control pointed at the next node. */
 fun Mover.navTick(terrain: Terrain) {
-    if (nav.kind == NavKind.FLOAT) return
+    when (nav.kind) {
+        NavKind.FLOAT -> return
+        NavKind.FLY -> return flyTick(terrain)
+        NavKind.HOVER -> return hoverTick()
+        else -> {}
+    }
     if (nav.climbs) {
         wallClimbing = nav.climbing && bumped
         if (nav.done && nav.climbing) return climbStraight()
@@ -364,4 +385,104 @@ private fun blockBox(terrain: Terrain, x: Int, y: Int, z: Int): Bounds? {
     if (block.shape.isEmpty()) return null
     val o = block.outline
     return floatArrayOf(o[0] + x, o[1] + y, o[2] + z, o[3] + x, o[4] + y, o[5] + z)
+}
+
+/*
+ * The flying and hovering navigations, as Basalt ports the game's
+ * FlyingPathNavigation and HoverPathNavigation: a flier follows the path
+ * the pathfinder's flier search finds with gravity off, skipping ahead to
+ * the furthest node on its level a straight line reaches; a hoverer passes
+ * each node in turn and heads for the middle of its block.
+ */
+
+/** Where these navigations measure the mob from: a flier's feet, the middle of a hoverer's box. */
+private fun Mover.airPosition(): FloatArray {
+    if (nav.kind != NavKind.HOVER) return position.copyOf()
+    val b = bounds()
+    return FloatArray(3) { (b[it + 3] - b[it]) * 0.5f + b[it] }
+}
+
+/** The first node from the current one that isn't at the mob's block height. */
+private fun Mover.levelEnd(at: FloatArray): Int {
+    val y = floorOf(at[1])
+    return (nav.index until nav.path.size).firstOrNull { nav.path[it].y != y } ?: nav.path.size
+}
+
+/** A mob that moved less than [distance] in more than the stuck interval stops. */
+private fun Mover.airStuck(distance: Float) {
+    if (nav.ticks - nav.lastCheck <= STUCK_INTERVAL) return
+    if (dist2(nav.lastPosition, airPosition()) < distance * distance) stopNav()
+    nav.lastCheck = nav.ticks
+    airPosition().copyInto(nav.lastPosition)
+}
+
+/** `navigation.fly`'s tick: gravity is off while the mob follows a path, and on again once it's done. */
+private fun Mover.flyTick(terrain: Terrain) {
+    nav.ticks++
+    if (!nav.done) {
+        if (canUpdatePath()) {
+            flyUpdatePath(terrain)
+        } else {
+            val reach = max(width, FLY_REACH)
+            if (reach * reach >= dist2(position, nodeCentre(nav.index))) nav.index++
+        }
+    }
+    if (nav.done) {
+        nav.lifted = false
+        return
+    }
+    nav.lifted = true
+    setWanted(nodeCentre(nav.index), nav.speed)
+}
+
+/** Marks the reached nodes on the mob's level, flies on to the furthest of them a line crosses only blocks it could stand on to, and stops a mob that's stuck. */
+private fun Mover.flyUpdatePath(terrain: Terrain) {
+    val at = position.copyOf()
+    val end = levelEnd(at)
+    val reach = max(width, FLY_REACH)
+    for (i in nav.index until end) if (reach * reach > dist2(at, nodeCentre(i))) nav.index = i + 1
+    val hot = terrain.block(floorOf(position[0]), floorOf(position[1] - 0.2f), floorOf(position[2]))?.magma == true
+    for (j in end - 1 downTo nav.index) {
+        val to = nodeCentre(j)
+        if (ray(at, to) { x, y, z -> terrain.block(x, y, z)?.let { !it.isAir && floorOk(it, hot) } == true }) {
+            nav.index = j
+            break
+        }
+    }
+    airStuck(STUCK_DISTANCE)
+}
+
+/** Whether the mob may stand on a block: not lava, not water unless it's in water, and not magma unless it's fire immune or on a hot block already. */
+private fun Mover.floorOk(block: BlockFacts, hot: Boolean): Boolean {
+    if (!traits.fireImmune && !hot && block.magma) return false
+    return (inWater || block.fluid != Fluid.WATER) && block.fluid != Fluid.LAVA
+}
+
+/** `navigation.hover`'s tick. A mob that can't update its path still passes a node its line of movement goes close by; it heads for the middle of the node's block. */
+private fun Mover.hoverTick() {
+    nav.ticks++
+    if (nav.done) return
+    if (canUpdatePath()) {
+        hoverUpdatePath()
+    } else {
+        val c = nodeCentre(nav.index)
+        c[1] += 0.5f
+        val p = airPosition()
+        val v = velocity
+        val t = ((c[2] - p[2]) * v[2] + ((c[0] - p[0]) * v[0] + (c[1] - p[1]) * v[1])) / (v[2] * v[2] + (v[0] * v[0] + v[1] * v[1]))
+        val q = FloatArray(3) { v[it] * t + p[it] }
+        if (dist2(q, c) < 0.25f) nav.index++
+    }
+    if (nav.done) return
+    val at = nav.path[minOf(nav.index, nav.path.size - 1)]
+    setWanted(floatArrayOf(at.x + 0.5f, at.y + 0.5f, at.z + 0.5f), nav.speed)
+}
+
+/** Marks the reached nodes up to and including the first one off the mob's level; a hoverer takes no shortcuts. */
+private fun Mover.hoverUpdatePath() {
+    val at = airPosition()
+    val end = levelEnd(at)
+    val reach = max(width, HOVER_REACH)
+    for (i in nav.index..minOf(end, nav.path.size - 1)) if (reach * reach > dist2(at, nodeCentre(i))) nav.index = i + 1
+    airStuck(HOVER_STUCK_DISTANCE)
 }

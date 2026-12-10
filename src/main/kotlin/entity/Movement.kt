@@ -175,8 +175,14 @@ class Mover(traits: Traits, x: Float, y: Float, z: Float, val kind: String = "")
     /** The speed a rider's keys steer it at off the ground this tick, a tenth of its ground speed. */
     var steerAir: Float? = null
 
-    /** Gravity as it is now: the float navigation turns it off for good. */
-    fun hasGravity() = traits.gravity && nav.kind != NavKind.FLOAT
+    /** Gravity as it is now: the flying navigation turns it off while it follows a path, hovering and the float navigation for good. */
+    fun hasGravity() = weighs() && !nav.lifted && nav.kind != NavKind.FLOAT
+
+    /** The HasGravity actor flag: gravity not turned off, which a floating navigation leaves on. */
+    fun gravityFlag() = weighs() && !nav.lifted
+
+    /** Its physics gives it gravity, and it isn't hovering. */
+    fun weighs() = traits.gravity && !controls.hovering
 
     /** The float navigation slows it up and down as it does sideways. */
     fun floats() = nav.kind == NavKind.FLOAT

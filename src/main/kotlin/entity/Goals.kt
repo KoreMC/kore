@@ -53,6 +53,10 @@ data class Seen(
     val creative: Boolean = false,
     /** Who they are, across sessions, by their UUID, which a lead they hold is saved by. */
     val uuid: String = "",
+    /** The parrots on a player's shoulders. */
+    val shoulders: Int = 0,
+    /** What a player holds carries Silk Touch. */
+    val silkTouch: Boolean = false,
     /** The effects on them, by name, which a witch picks its potion by. */
     val effects: Set<String> = emptySet(),
     /** Its families, as `is_family` tests them: a player's is `player`. */
@@ -96,6 +100,8 @@ data class Kin(
     val flock: FlockPeer? = null,
     /** The mob it rides, if one. */
     val vehicle: Long? = null,
+    /** It's on a lead. */
+    val leashed: Boolean = false,
 ) {
     fun seen() = Seen(id, feet, width, height, height * 0.85f, mob = true, families = families, health = if (alive) health else 0f)
 }
@@ -165,6 +171,10 @@ sealed interface GoalAct {
     data class Snatch(val item: Long) : GoalAct
     /** A panda's sneeze: its particle at [at], [jumpers] jump, and [table] drops, if one. */
     data class Sneeze(val at: FloatArray, val jumpers: List<Long>, val table: String?) : GoalAct
+    /** A trigger aimed at the block at a place, which only a beehive takes: a bee going in. */
+    data class BlockEvent(val x: Int, val y: Int, val z: Int, val event: String) : GoalAct
+    /** `minecraft:grows_crop` grows the crop at a place a stage. */
+    data class GrowCrop(val x: Int, val y: Int, val z: Int) : GoalAct
 }
 
 /** The world as a mob's goals see it this tick. */
@@ -210,6 +220,8 @@ interface GoalMob {
     /** Something rides it, or it rides something. */
     val ridden: Boolean get() = false
     val riding: Boolean get() = false
+    /** Ticks since it last had a player near, as the game's no-action time. */
+    val idle: Int get() = 0
     /** Who rides it, first rider first. */
     val seated: List<Rider> get() = emptyList()
 
@@ -299,7 +311,10 @@ interface GoalMob {
     /** Whether the item [name] of [aux] is one [descriptor] names, by name or item tag. */
     fun itemMatches(descriptor: ItemDescriptor, name: String, aux: Int): Boolean = descriptor.matches(name, aux) { _, _ -> false }
     /** Whether [filter] passes of the block called [block], as `stuck_blocks` asks. */
-    fun passesWithBlock(filter: Filter, block: String): Boolean = false
+    fun passesWithBlock(filter: Filter, block: String, water: Boolean = false): Boolean = false
+
+    /** Runs [trigger] with a block as its `block` subject, by name, and whether water's in it. */
+    fun runTriggerAtBlock(trigger: Trigger, block: String, water: Boolean) {}
 }
 
 /** What a mob's goals remember of it, and the goals themselves. */
@@ -484,14 +499,25 @@ private val MONSTERS = setOf(
 )
 
 /**
- * The game's random position helper: random offsets around the mob,
- * flipped to point along [towards] when given, snapped to the ground, and
- * the one it would most like to walk to kept.
+ * The game's random position helper: random offsets around the mob, the
+ * height range moved by [yOffset], flipped to point along [towards] when
+ * given, snapped to the ground and lifted by random_hover's [hover] height,
+ * and the one it would most like to walk to kept. An [air] search counts
+ * the mob a flier, which isn't snapped.
  */
-fun GoalMob.randomPosition(cx: GoalContext, h: Int, v: Int, towards: FloatArray? = null, collision: Boolean = false, tries: Int = LAND_TRIES): FloatArray? {
+fun GoalMob.randomPosition(
+    cx: GoalContext, h: Int, v: Int, towards: FloatArray? = null, collision: Boolean = false, tries: Int = LAND_TRIES,
+    yOffset: Int = 0, air: Boolean = false, hover: Pair<Int, Int> = 0 to 0,
+): FloatArray? {
     val m = mover
     val base = intArrayOf(floorOf(m.position[0]), floorOf(m.position[1]), floorOf(m.position[2]))
-    val flier = traits.canFly || traits.flag(21)
+    // A home within reach of the search keeps it inside the home's radius.
+    val bound = homeRestriction()?.takeIf { (centre, radius) ->
+        val d2 = (0..2).sumOf { (centre[it] - base[it]).toLong() * (centre[it] - base[it]) }
+        val reach = h.toFloat() + radius
+        d2.toFloat() < reach * reach - 4f
+    }
+    val flier = air || traits.canFly || traits.flag(21)
     val swimmer = traits.flag(20)
     var best = SCORE_FLOOR
     var found: IntArray? = null
@@ -499,14 +525,28 @@ fun GoalMob.randomPosition(cx: GoalContext, h: Int, v: Int, towards: FloatArray?
     repeat(tries) {
         var dx = draw(h) - h
         var dz = draw(h) - h
-        val dy = draw(v) - v
+        val dy = draw(v) + yOffset - v
         if (towards != null && dx * towards[0] + dz * towards[2] < 0f) {
             dx = -dx
             dz = -dz
         }
+        if (bound != null && h >= 2) {
+            fun lean(axis: Int): Int {
+                val n = cx.random.nextInt(h shr 1)
+                return if (m.position[axis] > bound.first[axis]) -n else n
+            }
+            dx += lean(0)
+            dz += lean(2)
+        }
         val at = intArrayOf(base[0] + dx, base[1] + dy, base[2] + dz)
         if (!flier && !swimmer && !m.inLava && !m.inWater) {
-            at[1] = snap(cx.terrain, at, base[1] - v, base[1] + v, collision) ?: return@repeat
+            val lift = if (hover.second > hover.first) hover.first + cx.random.nextInt(hover.second - hover.first) else hover.first
+            val y = snap(cx.terrain, at, base[1] - v, base[1] + v, collision) ?: return@repeat
+            at[1] = raise(cx.terrain, at, y, lift, collision) ?: return@repeat
+        }
+        if (bound != null) {
+            val (centre, radius) = bound
+            if ((0..2).sumOf { (at[it] - centre[it]).toLong() * (at[it] - centre[it]) } >= radius.toLong() * radius) return@repeat
         }
         if (swimmer && cx.terrain.block(at[0], at[1], at[2])?.solid == true) return@repeat
         val value = walkTargetValue(cx, at[0], at[1], at[2])
@@ -518,12 +558,30 @@ fun GoalMob.randomPosition(cx: GoalContext, h: Int, v: Int, towards: FloatArray?
     return found?.let { floatArrayOf(it[0].toFloat(), it[1].toFloat(), it[2].toFloat()) }
 }
 
+/** Its home and the radius random moves keep within, while `restriction_type` is `random_movement` and there's a radius. */
+fun GoalMob.homeRestriction(): Pair<IntArray, Int>? {
+    val config = traits.home ?: return null
+    val at = home ?: return null
+    return if (config.restriction == "random_movement" && config.radius != -1) at to config.radius else null
+}
+
 /** A random spot on land to walk to. */
 fun GoalMob.landPosition(cx: GoalContext, h: Int, v: Int) = randomPosition(cx, h, v)
 
 /** A random spot away from [from]. */
 fun GoalMob.awayPosition(cx: GoalContext, h: Int, v: Int, from: FloatArray) =
     randomPosition(cx, h, v, FloatArray(3) { mover.position[it] - from[it] }, collision = true)
+
+/** Lifts a spot [n] blocks off the ground, through free blocks only. */
+private fun raise(terrain: Terrain, at: IntArray, from: Int, n: Int, collision: Boolean): Int? {
+    var y = from
+    repeat(n) {
+        val above = terrain.block(at[0], y + 1, at[2])?.let { if (collision) it.solid else it.ground } ?: false
+        if (above) return null
+        y++
+    }
+    return y
+}
 
 /** Moves a spot to the nearest height between [low] and [high] a mob can stand at, down first, then up: the free block on the ground. */
 private fun snap(terrain: Terrain, at: IntArray, low: Int, high: Int, collision: Boolean): Int? {
