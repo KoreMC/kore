@@ -122,6 +122,19 @@ Each release, newest first, with the client version it's for. What's done since 
   drowns or suffocates. `drying_out_timer` and `damage_over_time` run, and the `in_water_or_rain` filter test is answered
 - A mob's damage sensor now weighs its falls, as a frog's takes 5 off, and filters testing another mob see that mob itself, not
   only its families, so `is_variant` on the other passes
+- Wolves: a bone tames a wild one, now and then, giving it a red collar, which a dye recolours. Its owner sits it down and stands
+  it up by using it. A tame wolf follows its owner and teleports to them when left far behind or stuck, goes for what hurts its
+  owner and what they hit, never a creeper, and stares at a player holding its food. Their pups are tame to the same owner. A
+  wet wolf shakes itself dry
+- Cats and ocelots stalk their prey, sneaking up, then sprinting, and pounce, hitting by their `attack_damage`. Fish tame a
+  cat, which then sits, follows and teleports like a wolf, and sits on a chest no one has open, a lit furnace or a bed's foot.
+  Fish win an ocelot's trust, after which it breeds
+- Goats: each draws its genes, which make it a screaming goat now and then, and has two horns, or now and then one. A goat backs
+  off in line with what it targets, winds up, and rams it, knocking it away, then cools down. Ramming stone, ore, packed ice or
+  a log breaks a horn off
+- Taming, trust and healing items work as the mobs' files give them, before feeding, as BDS orders them. `minecraft:genetics`,
+  `minecraft:attack_cooldown`, and the `is_tamed`, `is_owner` and `owner_distance` filter tests are answered. A pet's owner,
+  sitting and collar, a goat's horns and a mob's genes are kept when saved
 - Endermen, witches, zombie villagers and slimes join the monsters that appear in the dark, and in swamps the bogged among the
   skeletons. Mobs' `hurt_on_condition` hurts them, as water does an enderman
 - Picking a mob gives its spawn egg, as picking a block gives the block: from the inventory, or in creative, a new one

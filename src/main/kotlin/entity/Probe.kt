@@ -50,6 +50,12 @@ interface EntityView {
     /** Whether it sits, as a camel does. */
     val sitting: Boolean get() = false
 
+    /** Whether it's tame, and who owns it, by entity ID. */
+    val tamed: Boolean get() = traits.flag(28)
+    val owner: Long? get() = null
+    /** How far its owner is, squared, while they're here. */
+    val ownerDistance2: Float? get() = null
+
     /** What its inventory holds, by name, a horse's saddle and armour. */
     val inventoryItems: List<String> get() = emptyList()
 
@@ -251,6 +257,11 @@ class Probe(
             "has_equipment" -> hasEquipment(test, subject, player)
             "has_equipment_tag" -> hasEquipment(test, subject, player, tagged = true)
             "is_sitting" -> subject?.let { flag(it.sitting) }
+            "is_tamed" -> subject?.let { flag(it.tamed) }
+            // The squared distance to its owner against the value's square; false with no owner here.
+            "owner_distance" -> subject?.let { it.ownerDistance2?.let { d2 -> test.numberValue(0f).let { v -> op.compare(d2, v * v) } } ?: false }
+            // The other is its owner, who must be here.
+            "is_owner" -> flag(otherId()?.let { it == entity.owner } == true)
             "is_brightness" -> subject?.let { op.compare(it.brightness, test.numberValue(0f)) }
             "has_ranged_weapon" -> subject?.let { flag(it.heldItem == "minecraft:bow" || it.heldItem == "minecraft:crossbow") }
             "bool_property" -> property(test, subject, PropertyKind.BOOL)
@@ -318,7 +329,7 @@ class Probe(
             "query.has_rider" -> of(entity.riders > 0)
             "query.is_saddled" -> of(traits.flag(8))
             "query.is_sheared" -> of(traits.flag(31))
-            "query.is_tamed" -> of(traits.flag(28))
+            "query.is_tamed" -> of(entity.tamed)
             "query.is_leashed" -> of(entity.leashed)
             "query.variant" -> (traits.variant ?: 0).toFloat()
             "query.mark_variant" -> (traits.markVariant ?: 0).toFloat()

@@ -2,6 +2,7 @@ package org.koremc.entity
 
 import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 
 /** The health and size of an entity with none of the components that give them, as the game has it. */
 private const val DEFAULT_HEALTH = 10f
@@ -74,6 +75,98 @@ data class Explode(val fuse: Pair<Int, Int>, val power: Float, val lit: Boolean,
 
 /** `minecraft:target_nearby_sensor`: its ranges, whether it must see the target, and its events. */
 data class TargetSensor(val inside: Float, val outside: Float, val mustSee: Boolean, val onInside: Trigger?, val onOutside: Trigger?, val onVisionLost: Trigger?)
+
+/** `minecraft:tameable` or `minecraft:trusting`: its items, the chance each has, and the event when it works. */
+data class Tameable(val probability: Float, val items: List<String>, val event: Trigger?)
+
+/** An effect a heal item gives: its name, ticks, amplifier and chance. */
+data class HealEffect(val name: String, val ticks: Int, val amplifier: Int, val chance: Float)
+
+/** One of `minecraft:healable`'s items: how much it heals, and the effects it gives. */
+data class HealItem(val item: String, val heal: Float, val effects: List<HealEffect>)
+
+/** `minecraft:healable`: its items, whether one's used up at full health, and filters it must pass. */
+data class Healable(val items: List<HealItem>, val forceUse: Boolean, val filters: Filter?)
+
+/** `minecraft:attack_cooldown`: a time in ticks drawn from [time] after its last attack, and the event then. */
+data class AttackCooldown(val time: Pair<Int, Int>, val complete: Trigger?)
+
+/** An inclusive allele range, unset when either end is negative. */
+data class AlleleRange(val low: Int, val high: Int) {
+    val set get() = low >= 0 && high >= 0
+    fun has(v: Int) = v in low..high
+    fun draw(random: kotlin.random.Random) = if (high <= low) low else low + random.nextInt(high - low + 1)
+
+    companion object {
+        fun of(v: JsonElement?): AlleleRange = when {
+            v is JsonPrimitive -> v.int(-1).let { AlleleRange(it, it) }
+            v is JsonObject -> AlleleRange(v["range_min"].int(-1), v["range_max"].int(-1))
+            else -> AlleleRange(-1, -1)
+        }
+    }
+}
+
+/** One of a gene's `genetic_variants`: the birth event its alleles run. */
+data class GeneVariant(val main: AlleleRange, val hidden: AlleleRange, val either: AlleleRange, val both: AlleleRange, val birth: Trigger?) {
+    fun fits(main: Int, hidden: Int): Boolean {
+        val tests = listOf(
+            this.main to this.main.has(main),
+            this.hidden to this.hidden.has(hidden),
+            either to (either.has(main) || either.has(hidden)),
+            both to (both.has(main) && both.has(hidden)),
+        ).filter { it.first.set }
+        return tests.isNotEmpty() && tests.all { it.second }
+    }
+}
+
+data class Gene(val name: String, val alleles: AlleleRange, val variants: List<GeneVariant>, val simplified: Boolean, val mutationRate: Float?)
+
+/**
+ * `minecraft:genetics`, as Basalt's: a new mob draws its alleles, a bred
+ * one crosses its parents', and the birth events of the variants they fit
+ * run, as a goat's default or screaming.
+ */
+data class Genetics(val mutationRate: Float, val genes: List<Gene>) {
+    /** A new mob's alleles, main and hidden, each drawn from its gene's range. */
+    fun draw(random: kotlin.random.Random) = genes.map { intArrayOf(it.alleles.draw(random), it.alleles.draw(random)) }
+
+    /** A baby's alleles from its parents': one from each in a random order, each then mutated at the mutation rate. */
+    fun cross(a: List<IntArray>, b: List<IntArray>, random: kotlin.random.Random): List<IntArray> = genes.mapIndexed { i, gene ->
+        fun parent(of: List<IntArray>) = of.getOrNull(i)?.takeIf { gene.alleles.has(it[0]) && gene.alleles.has(it[1]) }?.let { it[0] to it[1] }
+            ?: (gene.alleles.draw(random) to gene.alleles.draw(random))
+        val pa = parent(a)
+        val pb = parent(b)
+        val (first, second) = if (random.nextFloat() < 0.5f) pa to pb else pb to pa
+        var main = if (!gene.simplified && random.nextFloat() >= 0.5f) first.second else first.first
+        var hidden = if (gene.simplified || random.nextFloat() < 0.5f) second.second else second.first
+        val rate = gene.mutationRate ?: mutationRate
+        if (random.nextFloat() <= rate) main = gene.alleles.draw(random)
+        if (random.nextFloat() <= rate) hidden = gene.alleles.draw(random)
+        intArrayOf(main, hidden)
+    }
+
+    /** The birth events the alleles run, in gene then variant order. */
+    fun birthEvents(alleles: List<IntArray>): List<Trigger> = genes.zip(alleles).flatMap { (gene, pair) ->
+        gene.variants.filter { it.fits(pair[0], pair[1]) }.mapNotNull { it.birth }
+    }
+
+    companion object {
+        fun parse(v: JsonObject) = Genetics(
+            v["mutation_rate"].float(0.03125f),
+            v["genes"].objects().map { gene ->
+                Gene(
+                    gene["name"].text.orEmpty(),
+                    AlleleRange.of(gene["allele_range"]),
+                    gene["genetic_variants"].objects().map { g ->
+                        GeneVariant(AlleleRange.of(g["main_allele"]), AlleleRange.of(g["hidden_allele"]), AlleleRange.of(g["either_allele"]), AlleleRange.of(g["both_allele"]), Trigger.parse(g["birth_event"]))
+                    },
+                    gene["use_simplified_breeding"].boolean(false),
+                    (gene["mutation_rate"] as? JsonPrimitive)?.let { it.float(0f) },
+                )
+            },
+        )
+    }
+}
 
 /** `minecraft:angry`: for how many seconds, give or take [delta], and what it does as it calms. */
 data class Angry(val duration: Int, val delta: Int, val calm: Trigger?)
@@ -413,6 +506,15 @@ data class Traits(
     val markVariant: Int? = null,
     /** `minecraft:is_dyeable`'s text, when a dye colours it. */
     val dyeable: String? = null,
+    /** `minecraft:tameable` and `minecraft:trusting`: the items a player tames it, or wins its trust, with, at what chance, and the event then. */
+    val tameable: Tameable? = null,
+    val trusting: Tameable? = null,
+    /** `minecraft:healable`: the items that heal it, by how much, and the effects they give. */
+    val healable: Healable? = null,
+    /** `minecraft:attack_cooldown`: how long after its last attack, drawn in ticks, and the event once over. */
+    val attackCooldown: AttackCooldown? = null,
+    /** `minecraft:genetics`: its genes, and the birth events their alleles run. */
+    val genetics: Genetics? = null,
     /** The actor flags its marker components raise. */
     val flags: Set<Int> = emptySet(),
     /** Its goals, in the order their components came. */
@@ -514,6 +616,9 @@ data class Traits(
                 equipmentTable = get("minecraft:equipment")?.obj?.get("table").text,
                 attack = get("minecraft:attack")?.obj?.let { a ->
                     Attack(a["damage"].range(0f to 0f), a["effect_name"].text?.let(::namespaced), a["effect_duration"].float(0f))
+                } ?: get("minecraft:attack_damage")?.let { a ->
+                    // A cat's and ocelot's `attack_damage` sets the same attack damage, as their pounce hits by.
+                    a.unwrapped().float(0f).let { Attack(it to it, null, 0f) }
                 },
                 fireImmune = has("minecraft:fire_immune"),
                 knockbackResistance = get("minecraft:knockback_resistance")?.unwrapped().float(0f),
@@ -568,12 +673,31 @@ data class Traits(
                 variant = get("minecraft:variant")?.unwrapped()?.int(0),
                 markVariant = get("minecraft:mark_variant")?.unwrapped()?.int(0),
                 dyeable = get("minecraft:is_dyeable")?.obj?.get("interact_text").text ?: if (has("minecraft:is_dyeable")) "" else null,
+                tameable = get("minecraft:tameable")?.obj?.let { Tameable(it["probability"].float(1f), it["tame_items"].items(), Trigger.parse(it["tame_event"])) },
+                trusting = get("minecraft:trusting")?.obj?.let { Tameable(it["probability"].float(1f), it["trust_items"].items(), Trigger.parse(it["trust_event"])) },
+                healable = get("minecraft:healable")?.obj?.let(::healable),
+                attackCooldown = get("minecraft:attack_cooldown")?.obj?.let { c ->
+                    AttackCooldown(c["attack_cooldown_time"].secondsRange(0f to 0f), Trigger.parse(c["attack_cooldown_complete_event"]))
+                },
+                genetics = get("minecraft:genetics")?.obj?.let(Genetics::parse),
                 flags = MARKER_FLAGS.filterKeys { has(it) }.values.toSet(),
                 behaviors = components.filter { it.first.startsWith("minecraft:behavior.") }
                     .map { (name, settings) -> Behavior(name.removePrefix("minecraft:behavior."), settings.obj?.get("priority").int(0), settings) },
                 components = byName.keys,
             )
         }
+
+        private fun healable(h: JsonObject) = Healable(
+            items = h["items"].objects().mapNotNull { entry ->
+                val item = entry["item"].text?.let { itemName(it) } ?: return@mapNotNull null
+                val effects = entry["effects"].objects().mapNotNull { e ->
+                    HealEffect(e["name"].text ?: return@mapNotNull null, e["duration"].int(0), e["amplifier"].int(0), e["chance"].float(1f))
+                }
+                HealItem(item, entry["heal_amount"].float(0f), effects)
+            },
+            forceUse = h["force_use"].boolean(false),
+            filters = Filter.of(h["filters"]),
+        )
 
         private fun molang(value: JsonElement?): Molang? = value.text?.let { Molang.parse(it) } ?: value.number?.let { Molang.constant(it.toFloat()) }
 

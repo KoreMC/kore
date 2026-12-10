@@ -1149,6 +1149,166 @@ class MobsTest {
         assertNotNull(axolotl.effects[Effect.REGENERATION], "it regenerates")
     }
 
+    /** A wolf tamed to the player 1000, who's [uuid]. */
+    private fun tameWolf(at: Vec3, uuid: String = "owner"): Mob {
+        val wolf = world.spawnMob(MobKind.WOLF, at, random = Least)
+        val news = mutableListOf<MobNews>()
+        assertEquals(true, wolf.tameWith("minecraft:bone", 1000, uuid, { false }, news), "a bone tames it, at the least roll")
+        return wolf
+    }
+
+    @Test
+    fun `a wolf fed a bone is tamed, with a red collar, sits for its owner and follows them`() {
+        val wolf = world.spawnMob(MobKind.WOLF, Vec3(0.5f, ground, 0.5f), random = Most)
+        val news = mutableListOf<MobNews>()
+        assertEquals(false, wolf.tameWith("minecraft:bone", 1000, "owner", { false }, news), "a high roll fails")
+        assertFalse(wolf.tamed)
+        assertNull(wolf.tameWith("minecraft:stick", 1000, "owner", { false }, news), "a stick isn't a tame item")
+        val tame = tameWolf(Vec3(0.5f, ground, 0.5f))
+        assertTrue(tame.tamed)
+        assertEquals(1000L, tame.owner)
+        assertEquals(14, tame.colour, "a red collar")
+        assertTrue(tame.traits.hasComponent("minecraft:sittable"))
+        assertFalse(tame.sitFor(1001), "only its owner sits it")
+        assertTrue(tame.sitFor(1000))
+        assertTrue(tame.sitting)
+        val start = tame.position
+        val owner = listOf(Seen(1000, floatArrayOf(15.5f, ground, 0.5f), uuid = "owner"))
+        repeat(100) { world.tickMobs(items, Random(it), owner) }
+        assertTrue(tame.position.distanceTo(start) < 0.5f, "it stays sitting: ${tame.position}")
+        assertTrue(tame.sitFor(1000))
+        assertFalse(tame.sitting)
+        repeat(200) { world.tickMobs(items, Random(it), owner) }
+        assertTrue(tame.position.distanceTo(Vec3(15.5f, ground, 0.5f)) < 4f, "it came after its owner: ${tame.position}")
+    }
+
+    @Test
+    fun `a tame wolf walled in and left behind teleports to its owner`() {
+        val stone = block("minecraft:stone")
+        val g = ground.toInt()
+        for (x in -1..1) for (z in -1..1) for (y in 0..3) if (x != 0 || z != 0) world[BlockPos(x, g + y, z)] = stone
+        val wolf = tameWolf(Vec3(0.5f, ground, 0.5f))
+        val owner = listOf(Seen(1000, floatArrayOf(20.5f, ground, 0.5f), uuid = "owner"))
+        repeat(60) { world.tickMobs(items, Random(it), owner) }
+        assertTrue(wolf.position.distanceTo(Vec3(20.5f, ground, 0.5f)) < 5f, "it came to its owner: ${wolf.position}")
+    }
+
+    @Test
+    fun `a tame wolf goes after the mob its owner hits, but never a creeper`() {
+        val wolf = tameWolf(Vec3(0.5f, ground, 0.5f))
+        val creeper = world.spawnMob(MobKind.CREEPER, Vec3(6.5f, ground, 0.5f))
+        val hitCreeper = listOf(Seen(1000, floatArrayOf(3.5f, ground, 0.5f), uuid = "owner", hurtMob = creeper.id, hits = 1))
+        repeat(5) { world.tickMobs(items, Random(it), hitCreeper) }
+        assertNull(wolf.brain.target, "not the creeper")
+        val sheep = world.spawnMob(MobKind.SHEEP, Vec3(0.5f, ground, 6.5f))
+        val hitSheep = listOf(Seen(1000, floatArrayOf(3.5f, ground, 0.5f), uuid = "owner", hurtMob = sheep.id, hits = 2))
+        repeat(5) { world.tickMobs(items, Random(it), hitSheep) }
+        assertEquals(sheep.id, wolf.brain.target, "the sheep its owner hit")
+    }
+
+    @Test
+    fun `a tame wolf's pups are tame to its owner`() {
+        val mother = tameWolf(Vec3(0.5f, ground, 0.5f))
+        val father = tameWolf(Vec3(1.5f, ground, 0.5f))
+        mother.fallInLove()
+        father.fallInLove()
+        var pup: Mob? = null
+        for (t in 0 until 200) {
+            world.tickMobs(items, Random(t))
+            pup = world.mobs.firstOrNull { it.kind == MobKind.WOLF && it.baby }
+            if (pup != null) break
+        }
+        assertNotNull(pup, "they had a pup")
+        assertTrue(pup.tamed, "it's tame")
+        assertEquals(1000L, pup.owner)
+        assertTrue(pup.traits.hasComponent("minecraft:sittable"), "its born event read it as tame")
+    }
+
+    @Test
+    fun `a tame wolf and a goat keep their owner, sitting, collar, horns and genes when saved`() {
+        val wolf = tameWolf(Vec3(0.5f, ground, 0.5f), uuid = "owner-uuid")
+        wolf.sitFor(1000)
+        wolf.colour = 4
+        val goat = world.spawnMob(MobKind.GOAT, Vec3(3.5f, ground, 0.5f), random = Least)
+        goat.horns = 1
+        val saved = world.savedActors()
+        val loaded = FlatWorld(data.blocks, listOf(block("minecraft:dirt"), block("minecraft:grass_block")))
+        loaded.entities = data.entities
+        saved.values.flatten().forEach { assertTrue(loaded.restoreActor(it, items)) }
+        val back = loaded.mobs.single { it.kind == MobKind.WOLF }
+        assertTrue(back.tamed)
+        assertTrue(back.sitting)
+        assertEquals(4, back.colour, "its dyed collar")
+        assertEquals("owner-uuid", back.ownerUuid)
+        // Its owner's back, under a new entity ID.
+        loaded.tickMobs(items, Random(1), listOf(Seen(2000, floatArrayOf(8.5f, ground, 0.5f), uuid = "owner-uuid")))
+        assertEquals(2000L, back.owner)
+        val goatBack = loaded.mobs.single { it.kind == MobKind.GOAT }
+        assertEquals(1, goatBack.horns)
+        assertEquals(goat.genes.map { it.toList() }, goatBack.genes.map { it.toList() })
+    }
+
+    @Test
+    fun `an ocelot fed fish comes to trust, and then breeds`() {
+        val ocelot = world.spawnMob(MobKind.OCELOT, Vec3(0.5f, ground, 0.5f), random = Least)
+        assertFalse(ocelot.traits.hasComponent("minecraft:breedable"))
+        val news = mutableListOf<MobNews>()
+        assertEquals(true, ocelot.trustWith("minecraft:cod", news))
+        assertTrue(ocelot.traits.hasComponent("minecraft:breedable"), "trusting, it breeds")
+        assertNull(ocelot.trustWith("minecraft:cod", news), "it trusts already")
+    }
+
+    @Test
+    fun `a cat stalks a rabbit, sneaking then sprinting, and pounces`() {
+        val cat = world.spawnMob(MobKind.CAT, Vec3(0.5f, ground, 0.5f), random = Least)
+        val rabbit = world.spawnMob(MobKind.RABBIT, Vec3(6.5f, ground, 0.5f), random = Random(3))
+        var sneaked = false
+        var pounced = false
+        for (t in 0 until 400) {
+            val news = world.tickMobs(items, Random(t))
+            if (cat.brain.flag(1)) sneaked = true
+            // Its hit lands where the players' side carries mobs' hits out.
+            if (news.any { it.mob === cat && it.hit == rabbit.id }) {
+                pounced = true
+                break
+            }
+        }
+        assertTrue(sneaked, "it sneaked up")
+        assertTrue(pounced, "it pounced")
+        assertEquals(4f to 4f, cat.traits.attack?.damage, "its attack_damage")
+    }
+
+    @Test
+    fun `a goat is born a screamer or not by its genes, and rams what it targets, knocking it away`() {
+        val goat = world.spawnMob(MobKind.GOAT, Vec3(0.5f, ground, 0.5f), random = Least)
+        assertEquals(1, goat.genes.size)
+        val main = goat.genes[0][0]
+        assertEquals(if (main <= 2) 1 else 0, goat.traits.variant ?: 0, "allele $main makes it a screamer or not")
+        assertTrue(goat.traits.hasComponent("minecraft:behavior.ram_attack"))
+        assertTrue(goat.horns in 1..2)
+        val sheep = world.spawnMob(MobKind.SHEEP, Vec3(0.5f, ground, 10.5f))
+        goat.brain.target = sheep.id
+        var rammed = false
+        var flag = false
+        for (t in 0 until 1200) {
+            val news = world.tickMobs(items, Random(t))
+            if (goat.brain.flag(org.koremc.entity.RAM_ATTACK_FLAG)) flag = true
+            val ram = news.firstOrNull { it.mob === goat && it.hit == sheep.id && it.ram != null }
+            if (ram != null) {
+                // Knocked along the ram, its way from the goat, and up.
+                val push = ram.ram!!
+                assertTrue(push[1] > 0f, "lifted")
+                world.ramMob(goat, sheep, push, Random(1), mutableListOf())
+                assertTrue(sheep.health < sheep.maxHealth, "hurt")
+                rammed = true
+                break
+            }
+            if (goat.brain.target == null && !goat.brain.goals().any { (g, on) -> on && g is org.koremc.entity.RamAttackGoal }) goat.brain.target = sheep.id
+        }
+        assertTrue(flag, "it wound up")
+        assertTrue(rammed, "it rammed the sheep")
+    }
+
     @Test
     fun `a grown tadpole becomes a frog`() {
         pool()

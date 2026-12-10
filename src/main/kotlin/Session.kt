@@ -257,6 +257,7 @@ import org.koremc.world.ChunkPos
 import org.koremc.world.Crafter as CrafterMachine
 import org.koremc.world.DISPENSER_SLOTS
 import org.koremc.world.DYE_COLOURS
+import org.koremc.world.ramMob
 import org.koremc.world.DamageCause
 import org.koremc.world.Dispenser
 import org.koremc.world.EFFECT_KINDS
@@ -2158,6 +2159,7 @@ class Session(
     private fun showOpening(open: Window, opening: Boolean) {
         val storage = open.storage ?: return
         if (world.stateAt(open.pos)?.storage != storage) return
+        if (opening) world.openChests += open.blocks else world.openChests -= open.blocks.toSet()
         val sound = open.pos to LevelSoundEvent(if (opening) storage.openSound else storage.closeSound, open.pos.centre, world.blockAt(open.pos))
         if (storage.lid) {
             showAround(open.blocks.map { it to BlockEvent(it, BlockEvent.CHANGE_STATE, if (opening) 1 else 0) } + sound)
@@ -4253,6 +4255,11 @@ class Session(
         send(SetActorMotion(entityId, Vec3(delta.x + push.x, delta.y + push.y, delta.z + push.z)))
     }
 
+    /** The mob that last hurt the player, the one they last hit, and how many hits they've made, which their pets' owner goals read. */
+    private var hurtByMob: Long? = null
+    private var hurtMob: Long? = null
+    private var mobHits = 0
+
     internal fun hitByMob(mob: Mob, random: kotlin.random.Random) {
         val attack = mob.traits.attack ?: return
         val (low, high) = attack.damage
@@ -4268,6 +4275,7 @@ class Session(
         if (damage <= 0f) return
         val fresh = !vitals.inGrace
         if (!hurt(damage, DamageCause.MOB, killer = "%entity.${mob.kind.entity.removePrefix("minecraft:")}.name")) return
+        hurtByMob = mob.id
         if (fresh) knockBack(mob.position, mob.traits.knockback?.let { (force, lift) -> HitPush(force, lift) } ?: HitPush.PLAIN)
         val effect = attack.effect?.removePrefix("minecraft:")?.let { name -> EFFECT_KINDS.find { it.name == name } } ?: return
         if (attack.effectSeconds > 0f) giveEffect(EffectLevel(effect.id), (attack.effectSeconds * TICKS_PER_SECOND).toInt(), ambient = false)
@@ -4281,7 +4289,28 @@ class Session(
         effects = effects.all.keys.mapNotNullTo(HashSet()) { id -> EFFECT_KINDS.find { it.id == id }?.name },
         sprinting = sprinting, sneaking = sneaking, riding = riding != null, spectator = gameMode == GameMode.SPECTATOR,
         swimming = swimming, motion = floatArrayOf(delta.x, delta.y, delta.z),
+        hurtBy = hurtByMob, hurtMob = hurtMob, hits = mobHits,
     )
+
+    /**
+     * A goat's ram hitting the player, as Basalt's ram_hit: the goat's
+     * attack damage, a whole number in its range, by the world's
+     * difficulty, and the ram's [push].
+     */
+    internal fun rammedBy(goat: Mob, push: FloatArray, random: kotlin.random.Random) {
+        val (low, high) = goat.traits.attack?.damage ?: (0f to 0f)
+        val base = low + random.nextInt((high - low).toInt() + 1)
+        val damage = when (world.difficulty) {
+            Difficulty.PEACEFUL -> 0f
+            Difficulty.EASY -> minOf(base / 2f + 1f, base)
+            Difficulty.NORMAL -> base
+            Difficulty.HARD -> base * 1.5f
+        }
+        if (damage > 0f && !hurt(damage, DamageCause.MOB, killer = "%entity.${goat.kind.entity.removePrefix("minecraft:")}.name")) return
+        hurtByMob = goat.id
+        if (flying && gameMode == GameMode.CREATIVE) return
+        send(SetActorMotion(entityId, Vec3(push[0], push[1], push[2])))
+    }
 
     private fun look() = Look(
         position, pitch, yaw, headYaw, onGround, sneaking, sprinting, swimming, gliding, heldSlot, inventory.items[heldSlot]?.stack,
@@ -4869,6 +4898,8 @@ class Session(
         val fresh = !mob.inGrace
         val news = mutableListOf<MobNews>()
         val hurt = mob.hurt(if (crit) critical(damage) else damage, news, byPlayer = true, attacker = entityId)
+        hurtMob = mob.id
+        mobHits++
         showAround(mob.position.toBlockPos(), LevelSoundEvent(if (hurt) ATTACK_STRONG else ATTACK_NO_DAMAGE, mob.eyes, -1, entityType = PLAYER_ENTITY))
         viewers().showMobNews(news)
         log.debug("{} hit a {} with {}, for {}{}", name, mob.kind.title, held?.item?.name ?: "their hand", damage, if (crit) ", critically" else "")
@@ -4945,6 +4976,16 @@ class Session(
                 mob.reshaped = true
                 useUpHeld()
             }
+            // A wild mob's tame items, then its trust items, then what heals it, before feeding, in BDS's order.
+            mob.tameWith(item, entityId, player?.uuid?.toString(), { id -> world.mobWith(id)?.owner == entityId }, news) != null -> useUpHeld()
+            mob.trustWith(item, news) != null -> useUpHeld()
+            mob.healWith(item)?.also { effects ->
+                for (effect in effects) {
+                    val kind = EFFECT_KINDS.find { it.name == effect.name.removePrefix("minecraft:") } ?: continue
+                    mob.effects.set(EffectLevel(kind.id, effect.amplifier), effect.ticks)
+                    mob.reshaped = true
+                }
+            } != null -> useUpHeld()
             item in mob.food && mob.baby -> {
                 mob.feedBaby(item)
                 viewers().showAround(listOf(mob.position.toBlockPos() to ActorEvent(mob.id, ActorEvent.BABY_AGE, 0)))
@@ -4957,6 +4998,14 @@ class Session(
                 sounds += EAT
                 useUpHeld()
             }
+            // A dye of another colour dyes a mob that takes one, a wolf's or cat's collar.
+            mob.traits.dyeable != null && mob.kind != MobKind.SHEEP && item in DYE_COLOURS -> {
+                val colour = COLOURS.indexOf(item.removePrefix("minecraft:").removeSuffix("_dye"))
+                if (colour < 0 || colour == mob.colour) return
+                mob.colour = colour
+                mob.reshaped = true
+                useUpHeld()
+            }
             mob.feedMount(item, news)?.let { fed ->
                 if (fed) {
                     sounds += EAT
@@ -4965,6 +5014,8 @@ class Session(
                 true
             } == true -> {}
             mount(mob) -> sounds += MOUNT
+            // Its owner sits it down, or stands it up.
+            mob.sitFor(entityId) -> {}
             // One crouching by a tame horse, which won't take them so, opens its window.
             openMount(mob) -> return
             else -> return
@@ -6186,7 +6237,7 @@ internal val Mob.eyes get() = Vec3(position.x, position.y + height * MOB_EYES, p
 private const val MOB_EYES = 0.85f
 
 /** A sheep's colour, which the client shows of a sheep only. */
-internal val Mob.shownColour get() = colour.takeIf { kind == MobKind.SHEEP }
+internal val Mob.shownColour get() = colour.takeIf { kind == MobKind.SHEEP || traits.colour != null || colour != 0 }
 
 /** The flags of [mob]'s own: a baby's, a sheared sheep's, one in love's and one burning's. */
 internal fun flagsOf(mob: Mob) = setOfNotNull(
@@ -6226,7 +6277,10 @@ internal fun mobExtra(mob: Mob): List<DataItem> {
     val slime = ByteItem(ActorDataId.SLIME_JUMP, mob.slimeJump.toByte()).takeIf { mob.traits.movement == "jump" }
     // A tropical fish's second colour, which its pattern's drawn in.
     val colour2 = mob.traits.colour2?.let { ByteItem(ActorDataId.COLOR_2, it.toByte()) }
-    return listOfNotNull(horse, target, effects, carried, slime, colour2) + container + strength
+    // A pet's owner, and a goat's horns.
+    val owner = mob.owner?.let { LongItem(ActorDataId.OWNER, it) }
+    val horns = IntItem(ActorDataId.GOAT_HORN_COUNT, mob.horns).takeIf { mob.kind == MobKind.GOAT }
+    return listOfNotNull(horse, target, effects, carried, slime, colour2, owner, horns) + container + strength
 }
 
 /** What those around see and hear of [news]: each sound as the mob's kind makes it, from its eyes, and its flinch, fall or hearts. */
@@ -6238,6 +6292,10 @@ private fun gearOf(mob: Mob): List<ServerPacket> = if (mob.kind == MobKind.ENDER
     (mob.shownHand ?: mob.mainhand)?.let { ShowEquipment(mob.id, it, 0) } ?: ShowEquipment(mob.id, null, 0).takeIf { mob.gearChanged },
     ShowArmour(mob.id, mob.worn.toList(), mob.bodyArmour).takeIf { mob.worn.any { it != null } },
 )
+
+/** The actor events for a wolf shaking itself dry, and for its shake cut short. */
+private const val SHAKE_WETNESS_EVENT = 8
+private const val SHAKE_STOP_EVENT = 79
 
 /** The actor event for a squid's ink cloud, which the client draws. */
 private const val SQUID_INK_EVENT = 15
@@ -6262,6 +6320,8 @@ internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
                         MobDoing.DRINK -> ActorEvent.DRINK_POTION
                         MobDoing.MERGE -> ActorEvent.SILVERFISH_MERGE
                         MobDoing.SQUID_INK -> SQUID_INK_EVENT
+                        MobDoing.SHAKE -> SHAKE_WETNESS_EVENT
+                        MobDoing.SHAKE_STOP -> SHAKE_STOP_EVENT
                     }
                     at to ActorEvent(mob.id, event, 0)
                 },
@@ -6306,7 +6366,13 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
         val target = hit.hit ?: continue
         if (hit.mob.dead) continue
         val player = find { it.entityId == target }
-        if (player != null) player.hitByMob(hit.mob, game.random) else world.mobWith(target)?.let { world.mobHitsMob(hit.mob, it, game.random, struck) }
+        val ram = hit.ram
+        when {
+            ram != null && player != null -> player.rammedBy(hit.mob, ram, game.random)
+            ram != null -> world.mobWith(target)?.let { world.ramMob(hit.mob, it, ram, game.random, struck) }
+            player != null -> player.hitByMob(hit.mob, game.random)
+            else -> world.mobWith(target)?.let { world.mobHitsMob(hit.mob, it, game.random, struck) }
+        }
     }
     showMobNews(struck)
     val eaten = news.mapNotNull { it.changed }

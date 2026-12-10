@@ -81,6 +81,17 @@ object Goals {
             "take_block" -> TakeBlockGoal(v)
             "place_block" -> PlaceBlockGoal(v)
             "nearest_prioritized_attackable_target" -> NearestAttackableTargetGoal(v)
+            "stay_while_sitting" -> SitGoal()
+            "follow_owner" -> FollowOwnerGoal(v)
+            "teleport_to_owner" -> TeleportToOwnerGoal(v)
+            "owner_hurt_by_target" -> OwnerTargetGoal(hits = false)
+            "owner_hurt_target" -> OwnerTargetGoal(hits = true)
+            "beg" -> BegGoal(v)
+            "ocelotattack" -> OcelotAttackGoal(v)
+            "ocelot_sit_on_block" -> OcelotSitOnBlockGoal(v)
+            "ram_attack" -> RamAttackGoal(v)
+            // A cat sleeping with its owner, and the gift it brings when they wake, wait for players sleeping in beds.
+            "pet_sleep_with_owner", "drop_item_for" -> IdleGoal()
             else -> null
         }
     }
@@ -91,6 +102,8 @@ object Goals {
     "squid_idle", "squid_dive", "squid_out_of_water", "squid_move_away_from_ground", "squid_flee",
     "move_to_water", "move_to_lava", "move_to_liquid", "move_to_land", "croak", "eat_mob", "jump_to_block", "lay_egg", "go_home", "play_dead",
     "swim_up_for_breath", "random_breach", "swim_with_entity",
+    "stay_while_sitting", "follow_owner", "teleport_to_owner", "owner_hurt_by_target", "owner_hurt_target", "beg", "ocelotattack", "ocelot_sit_on_block", "ram_attack",
+    "pet_sleep_with_owner", "drop_item_for",
     "move_through_village", "defend_village_target", "move_towards_dwelling_restriction", "offer_flower", "target_when_pushed")
 }
 

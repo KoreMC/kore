@@ -13,6 +13,8 @@ enum class ActorDataId(val id: Int) {
     COLOR(3),
     /** A mob's second colour, as a tropical fish's pattern's, as a byte. */
     COLOR_2(82),
+    /** A goat's horns, which show on its head. */
+    GOAT_HORN_COUNT(122),
     /** Which kind of an actor it is, like the block a falling block is, by its network ID. */
     VARIANT(2),
     /** A mob's second variant, like the flower a brown mooshroom last ate. */

@@ -111,6 +111,9 @@ interface Terrain {
     /** Whether the open sky is above a position, as a mob fleeing the sun looks for shade. */
     fun seesSky(x: Int, y: Int, z: Int): Boolean = true
 
+    /** Whether a player has the chest at a position open, which a cat won't sit on. */
+    fun chestOpen(x: Int, y: Int, z: Int): Boolean = false
+
     /** The lowest height blocks can be at, and the one above the highest. */
     val bottom: Int
     val top: Int

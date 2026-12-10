@@ -15,6 +15,8 @@ class MobTerrain(private val world: FlatWorld) : Terrain {
     private val facts = HashMap<Int, BlockFacts>()
 
     override val bottom get() = MIN_Y
+
+    override fun chestOpen(x: Int, y: Int, z: Int) = BlockPos(x, y, z) in world.openChests
     override val top get() = MAX_Y + 1
 
     private fun factsOf(state: BlockState): BlockFacts = facts.getOrPut(state.networkId) {

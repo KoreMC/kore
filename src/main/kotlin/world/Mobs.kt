@@ -31,6 +31,7 @@ import org.koremc.entity.Molang
 import org.koremc.entity.Mover
 import org.koremc.entity.PathFinder
 import org.koremc.entity.Probe
+import org.koremc.entity.GOAT_HORNS
 import org.koremc.entity.PropValue
 import org.koremc.entity.PropertyKind
 import org.koremc.entity.ProbeWorld
@@ -66,6 +67,8 @@ private const val STAND_TICKS = 20
 /** A horse's mad bit, in its flags, and the marker flags of a tame and a saddled mob. */
 private const val HORSE_MAD = 128
 private const val TAMED_FLAG = 28
+/** The trusting flag, `minecraft:trusting`'s. */
+private const val TRUSTING_FLAG = 66
 private const val SADDLED_FLAG = 8
 private const val CHESTED_FLAG = 36
 private const val GROUND_CONTROLLED_FLAG = 44
@@ -464,6 +467,10 @@ enum class MobKind(
     TURTLE("minecraft:turtle", "Turtle", 30f, 1.2f, 0.4f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     AXOLOTL("minecraft:axolotl", "Axolotl", 14f, 0.75f, 0.42f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     DOLPHIN("minecraft:dolphin", "Dolphin", 10f, 0.9f, 0.6f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    WOLF("minecraft:wolf", "Wolf", 8f, 0.6f, 0.8f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    CAT("minecraft:cat", "Cat", 10f, 0.6f, 0.7f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    OCELOT("minecraft:ocelot", "Ocelot", 10f, 0.6f, 0.7f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    GOAT("minecraft:goat", "Goat", 10f, 0.9f, 1.3f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ;
 
     /** Whether Kore had it before mobs ran their files, so it starts as Kore's always did, grown or a baby, never by chance. */
@@ -485,7 +492,7 @@ enum class MobKind(
 }
 
 /** What happened to a mob that those around it see: hurt, dying, hearts, as one in love or born has, or a sheep bowing its head to eat grass. */
-enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS, TAME_FAILED, TAMED, SWING, DRINK, MERGE, SQUID_INK }
+enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS, TAME_FAILED, TAMED, SWING, DRINK, MERGE, SQUID_INK, SHAKE, SHAKE_STOP }
 
 /**
  * Something a mob did this tick, for those around: a [sound], by the name
@@ -503,6 +510,8 @@ class MobNews(
     val broke: Pair<BlockPos, org.koremc.registry.BlockState>? = null,
     /** A particle effect at it, by name, as a fleeing squid's. */
     val particle: String? = null,
+    /** A ram's hit on [hit]: the push it gives, along the ram and up. */
+    val ram: FloatArray? = null,
 )
 
 /** An explosion a mob set off, as a creeper's: where, how strong, whether it sets fires, and whether it breaks blocks. */
@@ -557,6 +566,8 @@ class Mob(
     itemTags: Map<String, Set<String>> = emptyMap(),
     /** The event it comes into the world by, when not its file's own spawn event: a rider's `minecraft:addrider` names one. */
     spawnEvent: String? = null,
+    /** The player a tame parent's baby is born tame to, before its born event, which reads `is_tamed`. */
+    tamedBy: Long? = null,
 ) : GoalMob, EntityView {
     private val probeWorld = MobProbeWorld(random, itemTags)
     private val run = DefinedEntity(definition)
@@ -570,6 +581,14 @@ class Mob(
         it.headYaw = yaw
         it.bodyYaw = yaw
     }
+
+    /** The tamed flag set on its own, as a tame parent's baby is born with it. */
+    private var petTamed = tamedBy != null
+
+    /** Who tamed it, by entity ID, while they're here, and by UUID, which it's saved by. */
+    override var owner: Long? = tamedBy
+        internal set
+    internal var ownerUuid: String? = null
 
     init {
         // Kore's first four start by the groups for a grown one or a baby, as the game's spawn and birth events add them;
@@ -664,8 +683,8 @@ class Mob(
         this.temper = temper
     }
 
-    /** Whether it's tame, by its file's `minecraft:is_tamed`. */
-    val tamed get() = traits.flag(TAMED_FLAG)
+    /** Whether it's tame, by its file's `minecraft:is_tamed`, or born tame. */
+    override val tamed get() = petTamed || traits.flag(TAMED_FLAG)
 
     /**
      * `minecraft:tamemount`'s feeding, as the game's MountTamingComponent: a
@@ -713,13 +732,149 @@ class Mob(
         tame.tameEvent?.let { runTrigger(it, Other.Nobody) }
     }
 
-    /** Who tamed it, by their entity ID. */
-    var owner: Long? = null
+    /** Tamed to [player], as a sprung trap's horses are. */
+    internal fun tameTo(player: Long, uuid: String? = null) {
+        owner = player
+        ownerUuid = uuid ?: ownerUuid
+    }
+
+    /** Where its owner stands this tick, when they're here, which `owner_distance` reads. */
+    internal var ownerAt: Vec3? = null
+
+    override val ownerDistance2: Float? get() = ownerAt?.let { o -> (o.x - position.x).let { it * it } + (o.y - position.y).let { it * it } + (o.z - position.z).let { it * it } }
+
+    /** A goat's horns, which show, and which a ram breaks off. */
+    override var horns = 0
         internal set
 
-    /** Tamed to [player], as a sprung trap's horses are. */
-    internal fun tameTo(player: Long) {
-        owner = player
+    /** Its alleles, main and hidden, by `minecraft:genetics`'s genes. */
+    internal var genes: List<IntArray> = emptyList()
+
+    /**
+     * Its genes, as GeneticsComponent's start gives them: drawn new, or
+     * crossed from a bred one's parents', then the birth events they fit
+     * run, which make a goat a screamer or not.
+     */
+    internal fun startGenes(random: Random, parents: Pair<List<IntArray>, List<IntArray>>? = null) {
+        val genetics = traits.genetics ?: return
+        genes = parents?.let { (a, b) -> genetics.cross(a, b, random) } ?: genetics.draw(random)
+        for (trigger in genetics.birthEvents(genes)) runTrigger(trigger)
+    }
+
+    /**
+     * One of a wild mob's tame items from [player], as TameableComponent:
+     * at its chance it's theirs, drops them, or one of theirs, as its target,
+     * and runs its tame event; else smoke. Null if it isn't a tame item.
+     */
+    internal fun tameWith(held: String, player: Long, uuid: String?, theirs: (Long) -> Boolean, news: MutableList<MobNews>): Boolean? {
+        val tameable = traits.tameable ?: return null
+        if (tamed || dead || held !in tameable.items) return null
+        if (rideRandom.nextFloat() >= tameable.probability) {
+            news += MobNews(this, doing = MobDoing.TAME_FAILED)
+            return false
+        }
+        tameTo(player, uuid)
+        despawns = false
+        brain.target?.let { if (it == player || theirs(it)) brain.target = null }
+        news += MobNews(this, doing = MobDoing.TAMED)
+        tameable.event?.let(::runTrigger)
+        reshaped = true
+        return true
+    }
+
+    /** One of its trust items while it doesn't trust yet, as `minecraft:trusting`: at its chance, hearts, the trusting flag and its trust event; else smoke. */
+    internal fun trustWith(held: String, news: MutableList<MobNews>): Boolean? {
+        val trusting = traits.trusting ?: return null
+        if (brain.flag(TRUSTING_FLAG) || dead || held !in trusting.items) return null
+        if (rideRandom.nextFloat() >= trusting.probability) {
+            news += MobNews(this, doing = MobDoing.TAME_FAILED)
+            return false
+        }
+        despawns = false
+        news += MobNews(this, doing = MobDoing.TAMED)
+        brain.setFlag(TRUSTING_FLAG, true)
+        trusting.event?.let(::runTrigger)
+        reshaped = true
+        return true
+    }
+
+    /**
+     * `minecraft:healable`'s item: one it's missing health for, or one it
+     * takes anyway, heals it and gives its effects at their chances. The
+     * effects it gives, or null if it took nothing.
+     */
+    internal fun healWith(held: String): List<org.koremc.entity.HealEffect>? {
+        val healable = traits.healable ?: return null
+        if (health >= maxHealth && !healable.forceUse) return null
+        if (healable.filters?.let { !it.eval(probe()) } == true) return null
+        val item = healable.items.firstOrNull { it.item == held } ?: return null
+        health = minOf(maxHealth, health + item.heal)
+        return item.effects.filter { it.chance == 1f || rideRandom.nextFloat() <= it.chance }
+    }
+
+    /** Its owner sits it down, or stands it up, as SittableComponent; whether it was theirs to. */
+    internal fun sitFor(player: Long): Boolean {
+        if (!traits.hasComponent("minecraft:sittable") || owner != player) return false
+        sit(!sitting)
+        mover.stopNav()
+        brain.target = null
+        return true
+    }
+
+    /** When it last hit something, by the mobs' tick, which `attack_cooldown` counts from, and the tick that's over. */
+    internal var attackedAt: Long? = null
+    private var attackCooldownOver: Long? = null
+
+    /** AttackCooldownComponent: over the drawn time after its last attack, at once for one that never attacked. */
+    private fun attackCooldownTick(cx: GoalContext) {
+        val cooldown = traits.attackCooldown
+        if (cooldown == null) {
+            attackCooldownOver = null
+            return
+        }
+        val over = attackCooldownOver ?: run {
+            val (low, high) = cooldown.time
+            val drawn = low + cx.random.nextInt(maxOf(high - low, 1))
+            (attackedAt?.let { it + maxOf(drawn, 0) } ?: 0L).also { attackCooldownOver = it }
+        }
+        if (now >= over) {
+            attackCooldownOver = null
+            cooldown.complete?.let(::runTrigger)
+            takeUpTraits()
+        }
+    }
+
+    /** A wolf's wet coat, the shake it gives it, and the shake's progress. */
+    private var coatWet = false
+    private var shaking = false
+    private var shake = 0f
+
+    /**
+     * A wolf's shake: wet from water or rain, it shakes once out of both,
+     * on the ground at the end of its path, telling those who see it; a
+     * soaking cuts the shake off.
+     */
+    private fun shakeTick(news: MutableList<MobNews>) {
+        if (mover.inWater || rainedOn) {
+            coatWet = true
+            if (shaking) {
+                shaking = false
+                shake = 0f
+                news += MobNews(this, doing = MobDoing.SHAKE_STOP)
+            }
+        } else if (coatWet && !shaking && shake == 0f && onGround && mover.nav.done) {
+            shaking = true
+            shake = 0f
+            news += MobNews(this, doing = MobDoing.SHAKE)
+        }
+        if (shaking) {
+            shake += 0.05f
+            if (shake > 2f) {
+                coatWet = false
+                shaking = false
+                shake = 0f
+            }
+        }
     }
 
     /** The chance taming draws by. */
@@ -949,6 +1104,8 @@ class Mob(
         if (home == null && traits.hasComponent("minecraft:home")) home = intArrayOf(kotlin.math.floor(position.x).toInt(), kotlin.math.floor(position.y).toInt(), kotlin.math.floor(position.z).toInt())
         rainedOn = world.weather.raining && world.mobTerrain.seesSky(kotlin.math.floor(eye[0]).toInt(), kotlin.math.floor(eye[1]).toInt(), kotlin.math.floor(eye[2]).toInt())
         dryingSense()
+        attackCooldownTick(cx)
+        if (kind == MobKind.WOLF) shakeTick(news)
         // DamageOverTimeComponent's tick: the timer starts full, and a dead mob's keeps where it was.
         val dot = traits.damageOverTime
         if (dot != decayFrom) {
@@ -1328,7 +1485,8 @@ class Mob(
     /** How long until a baby grows up, in ticks. */
     var growingFor = if (this.baby) GROW_UP_TICKS else 0
         internal set
-    override var colour = colour
+    // Its file's `minecraft:color`, as a wolf's red collar, unless it's a sheep or was given its own.
+    override var colour = if (kind != MobKind.SHEEP && colour == WHITE) run.traits.colour ?: colour else colour
         internal set
     var sheared = false
         internal set
@@ -1491,6 +1649,8 @@ class Mob(
     private fun takeUpTraits() {
         // New traits may be a new coat or size, which those who see it are shown.
         if (mover.traits !== run.traits) reshaped = true
+        // A group bringing a new `minecraft:color` colours it, as taming a wolf gives it a red collar.
+        run.traits.colour?.takeIf { it != mover.traits.colour && kind != MobKind.SHEEP }?.let { colour = it }
         mover.traits = run.traits
         seatsFromTraits()
         // Tamed, a donkey or llama has slots it hadn't wild.
@@ -1499,6 +1659,8 @@ class Mob(
             baby = run.traits.baby
             growingFor = if (baby) GROW_UP_TICKS else 0
             reshaped = true
+            // A goat grown up has both its horns.
+            if (!baby && kind == MobKind.GOAT) horns = GOAT_HORNS
         }
     }
 
@@ -2096,6 +2258,10 @@ class Mob(
         fallDistance = 0f
     }
 
+    override fun teleport(to: FloatArray) = teleport(Vec3(to[0], to[1], to[2]))
+
+    override val onLead get() = leashHolder != null
+
     fun teleport(at: Vec3) {
         mover.teleport(at.x, at.y, at.z)
         mover.stopNav()
@@ -2246,13 +2412,23 @@ private val CLIMATE_EGGS = listOf("minecraft:egg", "minecraft:brown_egg", "minec
 fun FlatWorld.spawnMob(
     kind: MobKind, position: Vec3, yaw: Float = 0f, baby: Boolean = false, random: Random = Random.Default, variant: Int = climate.farmAnimals,
     spawnEvent: String? = null,
+    /** The owner a tame parent's baby is born tame to. */
+    tamedBy: Long? = null,
+    /** A bred baby's parents' genes, which it crosses in place of drawing its own. */
+    parentGenes: Pair<List<IntArray>, List<IntArray>>? = null,
 ): Mob {
     val colour = if (kind == MobKind.SHEEP && !baby) weighted(SHEEP_COLOURS[variant], random) else WHITE
     val voice = if (kind.voices.isEmpty()) 0 else random.nextInt(kind.voices.size)
-    val mob = addMob(Mob(newEntityId(), kind, position, yaw, if (kind.climate) variant else 0, voice, baby, colour, mobDefinition(kind), random, itemTags, spawnEvent))
+    val mob = addMob(Mob(newEntityId(), kind, position, yaw, if (kind.climate) variant else 0, voice, baby, colour, mobDefinition(kind), random, itemTags, spawnEvent, tamedBy))
+    // A goat's horns: none on a baby, both on a grown one, or now and then one.
+    if (kind == MobKind.GOAT) mob.horns = if (mob.baby) 0 else if (random.nextInt(ONE_HORN_ODDS) == 0) 1 else GOAT_HORNS
+    mob.startGenes(random, parentGenes)
     addRiders(mob, random)
     return mob
 }
+
+/** One goat in ten grows only one horn. */
+private const val ONE_HORN_ODDS = 10
 
 private fun weighted(choices: List<Pair<Int, Int>>, random: Random): Int {
     var roll = random.nextInt(choices.sumOf { it.second })
@@ -2282,6 +2458,9 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, playe
     val others: (Long) -> Mob? = ::mobWith
     for (mob in mobs.toList()) {
         mob.others = others
+        // Its owner, by the UUID it's saved by, and where they stand while they're here.
+        mob.ownerUuid?.let { uuid -> players.firstOrNull { it.uuid == uuid }?.let { mob.owner = it.id } }
+        mob.ownerAt = mob.owner?.let { id -> players.firstOrNull { it.id == id } }?.let { Vec3(it.feet[0], it.feet[1], it.feet[2]) }
         mob.sense(difficulty.ordinal, day, climate.temperature)
         if (!mob.geared) gear(mob, items, random)
         if (despawned(mob, players, random)) {
@@ -2400,6 +2579,7 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
         is GoalAct.SpringTrap -> if (!mob.hidden) springTrap(mob, act.player, items, random, news)
         GoalAct.Vanish -> mob.hidden = true
         is GoalAct.Melee -> {
+            mob.attackedAt = mobTicks
             if (act.boxed) mob.restartAngry(random)
             news += MobNews(mob, sound = ATTACK, doing = MobDoing.SWING, hit = act.target)
         }
@@ -2413,7 +2593,43 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
         is GoalAct.LayEgg -> layEgg(mob, BlockPos(act.x, act.y, act.z), act.block, act.count, news)
         is GoalAct.Effect -> EFFECT_KINDS.find { it.id == act.id }?.let { mob.effects.set(EffectLevel(act.id, act.amplifier), act.ticks); mob.reshaped = true }
         is GoalAct.Dust -> stateAt(BlockPos(act.x, act.y, act.z))?.let { news += MobNews(mob, broke = BlockPos(act.x, act.y, act.z) to it) }
+        is GoalAct.Ram -> {
+            mob.attackedAt = mobTicks
+            // The push along the ram, lifted up to its cap.
+            val length = kotlin.math.sqrt(act.dx * act.dx + act.dz * act.dz)
+            val (ux, uz) = if (length >= 1e-4f) act.dx / length to act.dz / length else 0f to 0f
+            news += MobNews(mob, hit = act.target, ram = floatArrayOf(-ux * act.power, minOf(act.lift, act.cap), -uz * act.power))
+        }
+        is GoalAct.DropHorn -> dropHorn(mob, act.at, items, news)
     }
+}
+
+/**
+ * A goat's horn breaking off where its ram ended, as Basalt's drop_horn:
+ * with mob loot on and a horn left, it loses one, and a goat horn comes
+ * out there, with the horn break sound.
+ */
+private fun FlatWorld.dropHorn(goat: Mob, at: FloatArray, items: ItemStacks, news: MutableList<MobNews>) {
+    if (!rules.doMobLoot || goat.horns <= 0) return
+    goat.horns--
+    goat.reshaped = true
+    items.of(GOAT_HORN)?.let { spawnItem(it, Vec3(at[0], at[1], at[2]), Vec3(0f, 0.2f, 0f), pickupDelay = 10) }
+    news += MobNews(goat, sound = HORN_BREAK)
+}
+
+private const val GOAT_HORN = "minecraft:goat_horn"
+private const val HORN_BREAK = "horn_break"
+
+/**
+ * A ram's hit on another mob, as Basalt's ram_hit: the goat's attack
+ * damage, a whole number in its range, and the push the ram gives.
+ */
+internal fun FlatWorld.ramMob(goat: Mob, victim: Mob, push: FloatArray, random: Random, news: MutableList<MobNews>) {
+    if (victim.dead) return
+    val (low, high) = goat.traits.attack?.damage ?: (0f to 0f)
+    val damage = low + random.nextInt((high - low).toInt() + 1)
+    victim.hurt(damage, news, false, goat.id, "ram_attack")
+    push.copyInto(victim.mover.velocity)
 }
 
 /**
@@ -2513,7 +2729,10 @@ private fun FlatWorld.breed(mob: Mob, mate: Mob, news: MutableList<MobNews>, ran
     }
     val between = Vec3((mob.position.x + mate.position.x) / 2, maxOf(mob.position.y, mate.position.y), (mob.position.z + mate.position.z) / 2)
     val parent = if (random.nextBoolean()) mob else mate
-    val baby = spawnMob(kind, between, mob.yaw, baby = true, random = random, variant = parent.climate)
+    // A tame parent's baby is tame and its owner's before its born event, which reads is_tamed.
+    val tamedBy = mob.owner?.takeIf { breedable?.inheritTamed == true && mob.tamed }
+    val baby = spawnMob(kind, between, mob.yaw, baby = true, random = random, variant = parent.climate, tamedBy = tamedBy, parentGenes = mob.genes to mate.genes)
+    if (tamedBy != null) baby.ownerUuid = mob.ownerUuid
     baby.colour = (if (random.nextBoolean()) mob else mate).colour
     baby.inherit(mob, mate, random)
     news += MobNews(baby, doing = MobDoing.HEARTS)

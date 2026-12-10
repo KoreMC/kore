@@ -319,6 +319,13 @@ private fun savedMob(mob: Mob, id: Long): NbtMap {
         .putInt("BreedCooldown", mob.breedCooldown)
         .putBoolean("IsPregnant", mob.brain.flag(org.koremc.entity.PREGNANT_FLAG))
         .apply { mob.home?.let { putList("HomePos", NbtType.FLOAT, it.map(Int::toFloat)) } }
+        // A pet's owner, by their UUID, and its sitting, a goat's horns, and its genes, as BDS keeps them.
+        .apply { mob.ownerUuid?.let { putString("OwnerUUID", it) } }
+        .putBoolean("Sitting", mob.sitting)
+        .apply { if (mob.kind == MobKind.GOAT) putInt("GoatHornCount", mob.horns) }
+        .apply {
+            if (mob.genes.isNotEmpty()) putList("GeneArray", NbtType.COMPOUND, mob.genes.map { NbtMap.builder().putInt("MainAllele", it[0]).putInt("HiddenAllele", it[1]).build() })
+        }
         .putShort("Fire", minOf(mob.fireTicks, Short.MAX_VALUE.toInt()).toShort())
         .putFloat("FallDistance", mob.fallDistance)
         .putBoolean("Persistent", !mob.despawns)
@@ -352,6 +359,8 @@ private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, ve
     val colour = data.getByte("Color", 0).toInt().coerceIn(0, COLOURS.size - 1)
     val mob = addMob(Mob(newEntityId(), kind, position, yaw, climate, voice, baby, colour, mobDefinition(kind), itemTags = itemTags))
     mob.restoreGroups(definitions.filter { it != "+${kind.entity}" })
+    // Its own colour, as a dyed collar, over the one its groups bring.
+    if (data.containsKey("Color")) mob.colour = colour
     val attributes = data.getList("Attributes", NbtType.COMPOUND, emptyList())
     fun base(name: String) = attributes.find { it.getString("Name") == name }?.getFloat("Base", Float.NaN)?.takeIf { it.isFinite() }
     mob.restoreMount(
@@ -377,6 +386,10 @@ private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, ve
     mob.fallDistance = data.getFloat("FallDistance", 0f)
     if (data.getBoolean("IsPregnant", false)) mob.brain.setFlag(org.koremc.entity.PREGNANT_FLAG, true)
     data.getList("HomePos", NbtType.FLOAT, emptyList()).takeIf { it.size == 3 }?.let { p -> mob.home = IntArray(3) { kotlin.math.floor(p[it]).toInt() } }
+    data.getString("OwnerUUID", "").takeIf { it.isNotEmpty() }?.let { mob.ownerUuid = it }
+    if (data.getBoolean("Sitting", false)) mob.sit(true)
+    if (data.containsKey("GoatHornCount")) mob.horns = data.getInt("GoatHornCount")
+    mob.genes = data.getList("GeneArray", NbtType.COMPOUND, emptyList()).map { intArrayOf(it.getInt("MainAllele", 0), it.getInt("HiddenAllele", 0)) }
     if (velocity.y != 0f || velocity.x != 0f || velocity.z != 0f) mob.knockedTo(velocity)
 }
 

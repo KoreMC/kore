@@ -130,9 +130,9 @@ class MoveToLandGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
     }
 
     private fun find(mob: GoalMob, cx: GoalContext): Boolean = if (search.count > 0) {
-        base.findRandom(mob, cx, search.range, search.height, search.count) { valid(cx.terrain, it) }
+        base.findRandom(mob, cx, search.range, search.height, search.count, valid = { valid(cx.terrain, it) })
     } else {
-        base.findBlock(mob, cx, search.range, search.height) { valid(cx.terrain, it) }
+        base.findBlock(mob, cx, search.range, search.height, valid = { valid(cx.terrain, it) })
     }
 
     override fun canUse(mob: GoalMob, cx: GoalContext) = mob.mover.inWater && base.canStart(cx) && find(mob, cx)

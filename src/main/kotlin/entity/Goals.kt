@@ -57,6 +57,14 @@ data class Seen(
     val effects: Set<String> = emptySet(),
     /** Its families, as `is_family` tests them: a player's is `player`. */
     val families: List<String> = if (mob) emptyList() else listOf("player"),
+    /**
+     * A player's fights, as their pets' owner goals read them: the mob that
+     * last hurt them, the one they last hit, and a count of their hits that
+     * tells a new one.
+     */
+    val hurtBy: Long? = null,
+    val hurtMob: Long? = null,
+    val hits: Int = 0,
 ) {
     val eye get() = floatArrayOf(feet[0], feet[1] + eyeHeight, feet[2])
 }
@@ -137,6 +145,10 @@ sealed interface GoalAct {
     data class Effect(val id: Int, val ticks: Int, val amplifier: Int = 0) : GoalAct
     /** The block-breaking particles of the block at a spot, as `lay_egg` digs. */
     data class Dust(val x: Int, val y: Int, val z: Int) : GoalAct
+    /** `behavior.ram_attack` hits [target], pushing it [power] along the ram's way, [dx] and [dz], and up by [lift], to at most [cap]. */
+    data class Ram(val target: Long, val dx: Float, val dz: Float, val power: Float, val lift: Float, val cap: Float) : GoalAct
+    /** A goat's horn breaks off against what it rammed, dropping at [at]. */
+    data class DropHorn(val at: FloatArray) : GoalAct
 }
 
 /** The world as a mob's goals see it this tick. */
@@ -211,6 +223,15 @@ interface GoalMob {
     /** Its box's width and height. */
     val width: Float get() = 0.6f
     val height: Float get() = 1.8f
+    /** Who tamed it, by entity ID, while they're here, and whether it's tame. */
+    val owner: Long? get() = null
+    val tamed: Boolean get() = false
+    /** Whether a lead holds it. */
+    val onLead: Boolean get() = false
+    /** Puts it at [to], its feet's middle, at once. */
+    fun teleport(to: FloatArray) {}
+    /** A goat's horns, which a ram breaks off. */
+    val horns: Int get() = 0
     /** Whether its fuse burns, as a creeper's does. */
     val fuseLit: Boolean get() = false
     fun sit(on: Boolean) {}

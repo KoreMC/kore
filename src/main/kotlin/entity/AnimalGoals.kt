@@ -54,7 +54,7 @@ internal class MoveToBlock(val speed: Float, radius: Float) {
         private set
     private var last = IntArray(3)
     var aim = FloatArray(3)
-    private val offset = floatArrayOf(0f, 1f, 0f)
+    var offset = floatArrayOf(0f, 1f, 0f)
 
     /** The base's start test without the search: a rest after being stuck, then every interval to twice it. */
     fun canStart(cx: GoalContext): Boolean {
@@ -108,7 +108,7 @@ internal class MoveToBlock(val speed: Float, radius: Float) {
      * [height] up from one below, the nearest valid block it can reach taken
      * as the aim; one within the goal radius ends it.
      */
-    fun findBlock(mob: GoalMob, cx: GoalContext, range: Int, height: Int, valid: (IntArray) -> Boolean): Boolean {
+    fun findBlock(mob: GoalMob, cx: GoalContext, range: Int, height: Int, valid: (IntArray) -> Boolean, reach: (IntArray) -> Boolean = { reachable(mob, cx, it) }): Boolean {
         if (height < 0 || range <= 0) return false
         val from = floorOf3(mob.mover.position)
         var found = false
@@ -123,7 +123,7 @@ internal class MoveToBlock(val speed: Float, radius: Float) {
                         val at = intArrayOf(from[0] + x, from[1] - 1 + k, from[2] + z)
                         if (valid(at)) {
                             val d = blockDist2(from, at)
-                            if (best > d && reachable(mob, cx, at)) {
+                            if (best > d && reach(at)) {
                                 aim = floatArrayOf(at[0].toFloat(), at[1].toFloat(), at[2].toFloat())
                                 found = true
                                 best = d
@@ -145,7 +145,7 @@ internal class MoveToBlock(val speed: Float, radius: Float) {
      * block under a spot [range] across and [height] up or down, the nearest
      * that passes kept.
      */
-    fun findRandom(mob: GoalMob, cx: GoalContext, range: Int, height: Int, count: Int, valid: (IntArray) -> Boolean): Boolean {
+    fun findRandom(mob: GoalMob, cx: GoalContext, range: Int, height: Int, count: Int, valid: (IntArray) -> Boolean, reach: (IntArray) -> Boolean = { reachable(mob, cx, it) }): Boolean {
         val from = floorOf3(mob.mover.position)
         var found = false
         var best = FAR
@@ -154,7 +154,7 @@ internal class MoveToBlock(val speed: Float, radius: Float) {
             val at = floorOf3(floatArrayOf(p[0], p[1] - 1f, p[2]))
             if (!valid(at)) return@repeat
             val d = blockDist2(from, at)
-            if (best > d && reachable(mob, cx, at)) {
+            if (best > d && reach(at)) {
                 aim = floatArrayOf(at[0].toFloat(), at[1].toFloat(), at[2].toFloat())
                 found = true
                 best = d
@@ -371,7 +371,7 @@ class RaidGardenGoal(v: JsonElement?) : Goal(MOVE or JUMP) {
             return false
         }
         if (!base.canStart(cx)) return false
-        return base.findBlock(mob, cx, searchRange, searchHeight) { valid(cx, it) }
+        return base.findBlock(mob, cx, searchRange, searchHeight, valid = { valid(cx, it) })
     }
 
     override fun canContinue(mob: GoalMob, cx: GoalContext) = !full() && base.keep(mob, valid(cx, base.targetBlock()))

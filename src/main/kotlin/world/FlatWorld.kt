@@ -238,6 +238,9 @@ class FlatWorld(
     fun newStackId() = nextStackId++
 
     /** Puts [stack] in the world at [position], moving at [velocity], for anyone to pick up after [pickupDelay] ticks. */
+    /** The containers players have open, which a cat won't sit on. */
+    val openChests = HashSet<BlockPos>()
+
     fun spawnItem(stack: ItemStack, position: Vec3, velocity: Vec3, pickupDelay: Int): ItemEntity =
         ItemEntity(newEntityId(), stack, position, velocity, pickupDelay).also { itemEntities[it.id] = it }
 
