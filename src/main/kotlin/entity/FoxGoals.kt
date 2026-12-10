@@ -518,10 +518,10 @@ class PickupItemsGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
     private var last = FloatArray(3)
     private var timer = 0
 
-    /** The chance roll, then the shareables. Kore's mobs keep nothing picked up in an inventory, so `pickup_same_items_as_in_hand` never takes. */
+    /** The chance roll, then with `pickup_same_items_as_in_hand` room in the inventory for the hand, else the shareables. */
     private fun allowed(mob: GoalMob): Boolean {
         if (basedOnChance && !mob.picksUpLoot) return false
-        if (sameItems) return false
+        if (sameItems) return mob.roomForHeld
         return mob.traits.shareables != null
     }
 
@@ -598,7 +598,7 @@ class PickupItemsGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
         }
         if (goalRadius2 < d2) return
         if (stopIfHolding && mob.heldItem != AIR) return
-        cx.acts += GoalAct.TakeItem(item.id, item.count)
+        cx.acts += GoalAct.TakeItem(item.id, item.count, store = sameItems)
         target = null
     }
 

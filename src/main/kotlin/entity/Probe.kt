@@ -88,6 +88,8 @@ interface PlayerView {
     /** Their entity ID, which `was_last_hurt_by` asks of, and their UUID, which a fox trusts them by. */
     val id: Long? get() = null
     val uuid: String? get() = null
+    /** What they hold in their other hand. */
+    val offhandItem: String get() = AIR
     /** What they hold carries Silk Touch, which a bee's block sensor asks. */
     val silkTouch: Boolean get() = false
 }
@@ -276,6 +278,18 @@ class Probe(
             "is_mark_variant" -> subject?.let { op.compare((it.traits.markVariant ?: 0).toFloat(), test.numberValue(0f)) }
             "has_tag" -> subject?.let { flag(test.textValue in it.tags) }
             "has_equipment" -> hasEquipment(test, subject, player)
+            // A mob's hands, armour or inventory, or a player's hands.
+            "all_slots_empty" -> when {
+                subject != null -> when (test.textValue) {
+                    "hand" -> has(subject.heldItem == AIR)
+                    "armor" -> has(subject.armour.all { it == AIR })
+                    "inventory" -> has(subject.inventoryItems.isEmpty())
+                    "any" -> has(subject.heldItem == AIR && subject.armour.all { it == AIR } && subject.inventoryItems.isEmpty())
+                    else -> null
+                }
+                player != null && test.textValue == "hand" -> has(player.heldItem == AIR && player.offhandItem == AIR)
+                else -> null
+            }
             "has_equipment_tag" -> hasEquipment(test, subject, player, tagged = true)
             "is_sitting" -> subject?.let { flag(it.sitting) }
             "is_tamed" -> subject?.let { flag(it.tamed) }

@@ -1603,6 +1603,109 @@ class MobsTest {
     }
 
     @Test
+    fun `a phantom with no target circles high over the ground, gliding with gravity off`() {
+        // By night: by day it burns, and a hurt phantom pulls out of its swoop.
+        world.time = 18000
+        val phantom = world.spawnMob(MobKind.PHANTOM, Vec3(0.5f, ground + 20, 0.5f), random = Least)
+        assertFalse(phantom.mover.hasGravity())
+        var lowest = Float.MAX_VALUE
+        for (t in 0 until 400) {
+            world.tickMobs(items, Random(t))
+            if (t > 300) lowest = minOf(lowest, phantom.position.y)
+        }
+        // Its anchor keeps over the sea level, 63, less its height offset, four at most.
+        assertTrue(lowest > 55f, "it climbed to circle: $lowest")
+        assertFalse(phantom.onGround)
+    }
+
+    @Test
+    fun `a phantom swoops down on a player and bites`() {
+        // By night: by day it burns, and a hurt phantom pulls out of its swoop.
+        world.time = 18000
+        val phantom = world.spawnMob(MobKind.PHANTOM, Vec3(0.5f, ground + 20, 0.5f), random = Least)
+        val player = Seen(1000, floatArrayOf(6.5f, ground, 0.5f))
+        var bit: Int? = null
+        for (t in 0 until 800) {
+            if (world.tickMobs(items, Random(t), listOf(player)).any { it.mob === phantom && it.hit == 1000L }) {
+                bit = t
+                break
+            }
+        }
+        assertNotNull(bit, "it bit")
+        assertEquals(1000L, phantom.brain.target)
+    }
+
+    @Test
+    fun `phantoms come over a player who hasn't rested in three days, at night`() {
+        val player = Vec3(0.5f, ground, 0.5f)
+        val eye = Vec3(0.5f, ground + 1.62f, 0.5f)
+        world.time = 18000
+        repeat(400) { world.spawnMonsters(listOf(player), Random(it)) }
+        assertTrue(world.mobs.none { it.kind == MobKind.PHANTOM }, "rested")
+        // The monsters that came instead are gone, under the cap again.
+        world.mobs.toList().forEach { world.removeMob(it.id) }
+        val spawned = (0 until 400).flatMap { world.spawnMonsters(listOf(player), Random(it), listOf(eye to INSOMNIA_TICKS * 10)) }
+        val phantoms = spawned.filter { it.kind == MobKind.PHANTOM }
+        assertTrue(phantoms.isNotEmpty(), "some came")
+        assertTrue(phantoms.all { it.position.y >= kotlin.math.floor(eye.y + 20) && it.position.y <= eye.y + 34 }, "20 to 34 over")
+        assertTrue(phantoms.all { kotlin.math.abs(it.position.x - eye.x) <= 10.5f && kotlin.math.abs(it.position.z - eye.z) <= 10.5f }, "up to 10 aside")
+        assertTrue(phantoms.all { it.position.x == kotlin.math.floor(it.position.x) }, "on a block's corner")
+    }
+
+    @Test
+    fun `an allay given an item gathers more of it and brings them to its owner`() {
+        val allay = world.spawnMob(MobKind.ALLAY, Vec3(0.5f, ground + 1, 0.5f), random = Least)
+        val owner = Seen(1000, floatArrayOf(10.5f, ground, 0.5f))
+        val diamond = items.of("minecraft:diamond")!!
+        assertTrue(allay.takeGiven(diamond.copy(count = 5), 1000, "someone"))
+        assertEquals(1, allay.mainhand?.count, "one of what was given")
+        assertEquals(1000L, allay.owner)
+        assertFalse(allay.tamed, "an allay's owner doesn't tame it")
+        world.spawnItem(diamond.copy(count = 2), Vec3(3.5f, ground, 3.5f), Vec3(0f, 0f, 0f), pickupDelay = 0)
+        world.spawnItem(items.of("minecraft:dirt")!!, Vec3(2.5f, ground, 2.5f), Vec3(0f, 0f, 0f), pickupDelay = 0)
+        var carried = false
+        var given = false
+        for (t in 0 until 1200) {
+            world.tickMobs(items, Random(t), listOf(owner))
+            if (allay.inventory.any { it?.item?.name == "minecraft:diamond" }) carried = true
+            given = world.items.any { it.stack.item.name == "minecraft:diamond" && kotlin.math.abs(it.position.x - owner.feet[0]) < 3f && kotlin.math.abs(it.position.z - owner.feet[2]) < 3f }
+            if (carried && given) break
+        }
+        assertTrue(carried, "it gathered the diamonds")
+        assertTrue(given, "and threw them to its owner")
+        assertTrue(world.items.any { it.stack.item.name == "minecraft:dirt" }, "but left the dirt")
+        // The owner's empty hand takes back what it holds, and it's nobody's.
+        assertEquals("minecraft:diamond", allay.giveUpHeld()?.item?.name)
+        assertNull(allay.owner)
+    }
+
+    @Test
+    fun `an allay hears a note block and takes what it carries there`() {
+        val note = BlockPos(6, ground.toInt(), 6)
+        world[note] = block("minecraft:noteblock")
+        val allay = world.spawnMob(MobKind.ALLAY, Vec3(0.5f, ground + 1, 0.5f), random = Least)
+        val diamond = items.of("minecraft:diamond")!!
+        allay.takeGiven(diamond, 1000, null)
+        allay.store(diamond, 1)
+        assertNotNull(world.playNote(note))
+        world.tickMobs(items, Random(0))
+        assertNull(allay.heardNote, "the vibration has yet to fly")
+        var heardAt: Int? = null
+        var thrown = false
+        for (t in 1 until 600) {
+            world.tickMobs(items, Random(t))
+            if (heardAt == null && allay.heardNote != null) heardAt = t
+            if (world.items.any { kotlin.math.abs(it.position.x - 6.5f) < 2f && kotlin.math.abs(it.position.z - 6.5f) < 2f }) {
+                thrown = true
+                break
+            }
+        }
+        assertNotNull(heardAt, "it heard the note")
+        assertContentEquals(intArrayOf(6, ground.toInt(), 6), allay.heardNote!!.first)
+        assertTrue(thrown, "it threw what it carried onto the note block")
+    }
+
+    @Test
     fun `a grown tadpole becomes a frog`() {
         pool()
         val tadpole = world.spawnMob(MobKind.TADPOLE, Vec3(12.5f, ground + 4f, 12.5f), random = Random(1))

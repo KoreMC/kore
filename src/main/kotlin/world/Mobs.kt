@@ -478,6 +478,8 @@ enum class MobKind(
     PANDA("minecraft:panda", "Panda", 20f, 1.3f, 1.25f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     PARROT("minecraft:parrot", "Parrot", 6f, 0.5f, 1f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     BEE("minecraft:bee", "Bee", 10f, 0.55f, 0.5f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    PHANTOM("minecraft:phantom", "Phantom", 20f, 0.9f, 0.5f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    ALLAY("minecraft:allay", "Allay", 20f, 0.35f, 0.6f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ;
 
     /** Whether Kore had it before mobs ran their files, so it starts as Kore's always did, grown or a baby, never by chance. */
@@ -1021,7 +1023,7 @@ class Mob(
     }
 
     /** The marker flags it shows: its file's, and its sitting and its dash cooling down. */
-    val shownMarkers get() = traits.flags + bodyFlags + listOfNotNull(USING_ITEM_FLAG.takeIf { drinking != null }, ANGRY_FLAG.takeIf { angryShown }, SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming }, IGNITED_FLAG.takeIf { fuse > 0 }, LEASHED_FLAG.takeIf { shownHolder != null })
+    val shownMarkers get() = traits.flags + bodyFlags + listOfNotNull(USING_ITEM_FLAG.takeIf { drinking != null || handGiven }, ANGRY_FLAG.takeIf { angryShown }, SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming }, IGNITED_FLAG.takeIf { fuse > 0 }, LEASHED_FLAG.takeIf { shownHolder != null })
 
     /** How bright it is where it stands, 0 to 1, as its file's `is_brightness` tests. */
     private var light = 1f
@@ -1330,13 +1332,84 @@ class Mob(
     }
 
     /**
-     * The shareables' test of an item on the ground, as Basalt ports BDS's:
-     * one it may take to its hand or wear. Kore's mobs keep nothing in an
-     * inventory, so nothing is taken to be stored.
+     * `pickup_items`' test of an item on the ground, as Basalt ports BDS's:
+     * the shareables' test when it has shareables, and with
+     * `pickup_same_items_as_in_hand` the hand's rule: a stackable hand takes
+     * what stacks with it, any other the same item and variant.
      */
     override fun pickupWanted(item: org.koremc.entity.GroundItem, anyItem: Boolean, toHand: Boolean, sameItems: Boolean): Boolean {
+        if (traits.shareables != null && !shareablesWant(item, anyItem)) return false
+        if (!sameItems) return traits.shareables != null
+        val held = mainhand ?: return false
+        return held.item.name == item.name && held.aux == item.aux
+    }
+
+    /** With `pickup_same_items_as_in_hand`: it holds something, and its inventory has room for more of it. */
+    override val roomForHeld get() = traits.inventory != null && mainhand?.let { held -> inventory.any { it == null || it.sameKindAs(held) && it.count < it.item.maxStackSize } } == true
+
+    override val carrying get() = traits.inventory != null && inventory.any { it != null }
+
+    override var heardNote: Pair<IntArray, Long>? = null
+
+    /** It was given what it holds, by `minecraft:interact`'s give_item, which shows as using it. */
+    internal var handGiven = false
+
+    /**
+     * `give_item`: an empty hand takes one of [held], an allay taking the
+     * giver, [by] of [uuid], as its owner. Whether it did.
+     */
+    internal fun takeGiven(held: ItemStack, by: Long, uuid: String?): Boolean {
+        if (mainhand != null) return false
+        mainhand = held.copy(count = 1)
+        handGiven = true
+        gearChanged = true
+        reshaped = true
+        if (kind == MobKind.ALLAY) {
+            owner = by
+            ownerUuid = uuid
+        }
+        return true
+    }
+
+    /** `take_item`: what it holds, handed over, an allay forgetting its owner. */
+    internal fun giveUpHeld(): ItemStack? {
+        val held = mainhand ?: return null
+        mainhand = null
+        handGiven = false
+        gearChanged = true
+        reshaped = true
+        if (kind == MobKind.ALLAY) {
+            owner = null
+            ownerUuid = null
+        }
+        return held
+    }
+
+    /** Its `minecraft:vibration_listener`, which an allay hears note blocks by. */
+    internal val hearing = Hearing()
+
+    /** Stores up to [n] of [stack] in its inventory, stacking first. Returns how many went in. */
+    internal fun store(stack: ItemStack, n: Int): Int {
+        var left = n
+        for (pass in 0..1) for (slot in inventory.indices) {
+            if (left == 0) break
+            val there = inventory[slot]
+            val room = when {
+                pass == 0 && there != null && there.sameKindAs(stack) -> there.item.maxStackSize - there.count
+                pass == 1 && there == null -> stack.item.maxStackSize
+                else -> 0
+            }
+            val put = minOf(room, left)
+            if (put <= 0) continue
+            inventory[slot] = (there ?: stack).copy(count = (there?.count ?: 0) + put)
+            left -= put
+        }
+        return n - left
+    }
+
+    /** The shareables' test: one it may take to its hand or wear. */
+    private fun shareablesWant(item: org.koremc.entity.GroundItem, anyItem: Boolean): Boolean {
         val shareables = traits.shareables ?: return false
-        if (sameItems) return false
         val entry = entryOf(shareables, item.name, item.aux)
         val maxAmount = entry?.maxAmount ?: shareables.allItemsMaxAmount
         val consume = entry?.consumeItem ?: false
@@ -1915,6 +1988,7 @@ class Mob(
             override val id get() = seen.id
             override val uuid get() = seen.uuid
             override val silkTouch get() = seen.silkTouch
+            override val offhandItem get() = seen.offhand
         })
     }
 
@@ -2102,6 +2176,14 @@ class Mob(
         val landed = aiTick(cx)
         growCropTick(cx)
         homeTick(cx)
+        // The allay hears note blocks, and heals a point each tenth tick of its age.
+        if (kind == MobKind.ALLAY) {
+            world.allayListens(this)
+            if (age % ALLAY_HEAL_EVERY == 0L && health < maxHealth) {
+                health = minOf(maxHealth, health + 1f)
+                reshaped = true
+            }
+        }
         sense(world, cx, news)
         if (mover.controls.hopper.hops != hops) reshaped = true
         // Its damage sensor weighs a fall's hurt, as a frog's takes 5 off.
@@ -2875,7 +2957,8 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
             news += MobNews(mob, hit = act.target, ram = floatArrayOf(-ux * act.power, minOf(act.lift, act.cap), -uz * act.power))
         }
         is GoalAct.DropHorn -> dropHorn(mob, act.at, items, news)
-        is GoalAct.TakeItem -> takeItem(mob, act.item, news)
+        is GoalAct.TakeItem -> takeItem(mob, act.item, news, act.store)
+        is GoalAct.ThrowAll -> throwAll(mob, act, random, news)
         is GoalAct.Equip -> mob.equipPendingStack().forEach { dropFrom(mob, it, random) }
         is GoalAct.Chew -> mob.mainhand?.let { news += MobNews(mob, chew = (it.item.runtimeId shl 16) or it.aux) }
         is GoalAct.EatHeld -> mob.eatHeld()
@@ -2954,15 +3037,41 @@ private fun FlatWorld.takeOff(mob: Mob, ground: ItemEntity, n: Int, news: Mutabl
 }
 
 /** `pickup_items`' take, once at the item: how many come off the ground, for `equip_item`. */
-private fun FlatWorld.takeItem(mob: Mob, id: Long, news: MutableList<MobNews>) {
+private fun FlatWorld.takeItem(mob: Mob, id: Long, news: MutableList<MobNews>, store: Boolean = false) {
     val ground = itemWith(id) ?: return
     val stack = ground.stack
+    // pickup_same_items_as_in_hand takes the stack into the inventory, what doesn't fit left on the ground.
+    if (store) {
+        val n = mob.store(stack, if (mob.traits.shareables != null) mob.pickupCount(stack) else stack.count)
+        if (n <= 0) return
+        mob.despawns = false
+        takeOff(mob, ground, n, news)
+        return
+    }
     var n = if (mob.traits.shareables != null) mob.pickupCount(stack) else stack.count
     mob.mainhand?.takeIf { it.sameKindAs(stack) }?.let { n = minOf(n, it.item.maxStackSize - it.count) }
     n = maxOf(0, n)
     mob.despawns = false
     mob.took(stack, n)
     takeOff(mob, ground, n, news)
+}
+
+/**
+ * One of every filled slot of [mob]'s inventory thrown towards the act's
+ * point from its eyes, as an allay gives what it gathered: the throw sound
+ * plays on ticks that divide by 7, by a 0.9 roll.
+ */
+private fun FlatWorld.throwAll(mob: Mob, act: GoalAct.ThrowAll, random: Random, news: MutableList<MobNews>) {
+    for (slot in mob.inventory.indices) {
+        val stack = mob.inventory[slot] ?: continue
+        mob.inventory[slot] = if (stack.count > 1) stack.copy(count = stack.count - 1) else null
+        val p = mob.position
+        val d = floatArrayOf(act.to[0] - p.x, act.to[1] - p.y, act.to[2] - p.z)
+        val l = kotlin.math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+        val n = if (l < 1e-4f) FloatArray(3) else floatArrayOf(d[0] / l, d[1] / l, d[2] / l)
+        spawnItem(stack.copy(count = 1), mob.mover.eye().let { Vec3(it[0], it[1], it[2]) }, Vec3(n[0] * act.force, n[1] * act.up * act.force, n[2] * act.force), pickupDelay = 10)
+        if (mobTicks % 7 == 0L && random.nextFloat() < 0.9f) news += MobNews(mob, sound = act.sound)
+    }
 }
 
 /** [stack] dropped by [mob], as what it let go of. */
@@ -3152,12 +3261,59 @@ private const val MONSTER_LIGHT = 7
 /** The monsters that appear in the dark, how often each, and how many come together. */
 private val MONSTER_WEIGHTS = listOf(
     MobKind.ZOMBIE to 95, MobKind.ZOMBIE_VILLAGER to 5, MobKind.SKELETON to 100, MobKind.SPIDER to 100, MobKind.CREEPER to 100,
-    MobKind.SLIME to 100, MobKind.ENDERMAN to 10, MobKind.WITCH to 5,
+    MobKind.SLIME to 100, MobKind.ENDERMAN to 10, MobKind.WITCH to 5, MobKind.PHANTOM to 100,
 )
 private val PACKS = mapOf(
     MobKind.ZOMBIE to 2..4, MobKind.ZOMBIE_VILLAGER to 1..1, MobKind.SKELETON to 1..3, MobKind.SPIDER to 1..2, MobKind.CREEPER to 1..1,
-    MobKind.SLIME to 4..4, MobKind.ENDERMAN to 1..4, MobKind.WITCH to 1..1,
+    MobKind.SLIME to 4..4, MobKind.ENDERMAN to 1..4, MobKind.WITCH to 1..1, MobKind.PHANTOM to 1..1,
 )
+
+/** The player's `minecraft:insomnia`: three days without rest, in ticks, before phantoms come. */
+const val INSOMNIA_TICKS = 3 * 24_000
+
+/**
+ * A phantom over the sleepless, as Basalt ports the game's
+ * Phantom::checkSpawnRules: a dark surface spot near [player], then each
+ * insomniac in turn, until one fails, within 100 blocks of it, at or over
+ * the ground below the sky, and awake long enough (a roll under their
+ * ticks since resting reaching three days), moves it 20 to 34 blocks over
+ * them and up to 10 aside, onto a block's corner, with no more than 4
+ * phantoms within 48 blocks there; it spawns at the last such spot if
+ * that's dark and clear.
+ */
+private fun FlatWorld.phantomOver(player: Vec3, insomniacs: List<Pair<Vec3, Int>>, random: Random): Mob? {
+    if (insomniacs.isEmpty()) return null
+    val angle = random.nextDouble(0.0, 2 * Math.PI)
+    val distance = random.nextInt(MONSTER_NEAREST, MONSTER_FURTHEST + 1)
+    val x = kotlin.math.floor(player.x + kotlin.math.cos(angle) * distance).toInt()
+    val z = kotlin.math.floor(player.z + kotlin.math.sin(angle) * distance).toInt()
+    val (ground, wet) = darkGround(x, kotlin.math.floor(player.y).toInt(), z) ?: return null
+    if (wet) return null
+    var position = Vec3(x + 0.5f, ground + 1f, z + 0.5f)
+    var passed = false
+    for ((eye, rest) in insomniacs) {
+        if (position.distanceTo(eye) >= 100f) break
+        val at = eye.toBlockPos()
+        if (at.y < MAX_Y) {
+            if (at.y < MIN_Y) break
+            if (skyLightAt(at) < 15) break
+        }
+        if (random.nextInt(rest) < INSOMNIA_TICKS) break
+        val spot = Vec3(
+            kotlin.math.floor(eye.x + random.nextInt(21) - 10),
+            kotlin.math.floor(eye.y + random.nextInt(15) + 20),
+            kotlin.math.floor(eye.z + random.nextInt(21) - 10),
+        )
+        val crowd = mobs.count { it.kind == MobKind.PHANTOM && !it.dead && kotlin.math.abs(it.position.x - spot.x) <= 48f && kotlin.math.abs(it.position.y - spot.y) <= 48f && kotlin.math.abs(it.position.z - spot.z) <= 48f }
+        if (crowd > 4) break
+        position = spot
+        val above = spot.toBlockPos()
+        passed = blockLightAt(above) == 0 && internalLightAt(above) <= MONSTER_LIGHT && isClear(spot, MobKind.PHANTOM.width, MobKind.PHANTOM.height)
+        if (!passed) break
+    }
+    if (!passed) return null
+    return spawnMob(MobKind.PHANTOM, position, random.nextFloat() * 360, random = random).also { it.despawns = true }
+}
 
 /** The swamps, by the numbers the game gives biomes, where the bogged come among the skeletons. */
 private val SWAMPS = setOf(6, 134, 191)
@@ -3194,7 +3350,7 @@ fun slimeChunk(cx: Int, cz: Int): Boolean {
  * are mostly husks, and a snowy place's skeletons strays. They despawn
  * when nobody's near.
  */
-fun FlatWorld.spawnMonsters(players: List<Vec3>, random: Random = Random.Default): List<Mob> {
+fun FlatWorld.spawnMonsters(players: List<Vec3>, random: Random = Random.Default, insomniacs: List<Pair<Vec3, Int>> = emptyList()): List<Mob> {
     if (difficulty == Difficulty.PEACEFUL) return emptyList()
     val spawned = mutableListOf<Mob>()
     for (player in players) {
@@ -3207,6 +3363,10 @@ fun FlatWorld.spawnMonsters(players: List<Vec3>, random: Random = Random.Default
         // Slimes come deep in slime chunks, in any light, and in a flat world a quarter as often.
         val slime = kind == MobKind.SLIME
         if (slime && random.nextInt(FLAT_SLIME_ODDS) != 0) continue
+        if (kind == MobKind.PHANTOM) {
+            phantomOver(player, insomniacs, random)?.let { spawned += it }
+            continue
+        }
         val angle = random.nextDouble(0.0, 2 * Math.PI)
         val distance = random.nextInt(MONSTER_NEAREST, MONSTER_FURTHEST + 1)
         val centreX = player.x + kotlin.math.cos(angle) * distance

@@ -12,7 +12,7 @@ import kotlinx.serialization.json.JsonElement
  * a bee's going into its hive does.
  */
 
-private fun triggerList(value: JsonElement?): List<Trigger> = when (value) {
+internal fun triggerList(value: JsonElement?): List<Trigger> = when (value) {
     null -> emptyList()
     is JsonArray -> value.mapNotNull(Trigger::parse)
     else -> listOfNotNull(Trigger.parse(value))

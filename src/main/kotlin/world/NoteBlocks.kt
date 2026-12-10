@@ -73,9 +73,11 @@ private fun FlatWorld.noteData(pos: BlockPos): NbtMap = blockEntityAt(pos) ?: no
 internal fun FlatWorld.playNote(pos: BlockPos): NotePlayed? {
     if (stateAt(pos)?.isNoteBlock != true) return null
     val above = stateAt(pos.side(Face.UP))?.name
-    HEAD_INSTRUMENTS[above]?.let { return NotePlayed(pos, it, UNTUNED) }
-    if (above != AIR) return null
-    return NotePlayed(pos, instrumentOn(stateAt(pos.side(Face.DOWN))), noteData(pos).getByte(NOTE).toInt())
+    val played = HEAD_INSTRUMENTS[above]?.let { NotePlayed(pos, it, UNTUNED) }
+        ?: if (above != AIR) return null else NotePlayed(pos, instrumentOn(stateAt(pos.side(Face.DOWN))), noteData(pos).getByte(NOTE).toInt())
+    // The note's game event, which allays near hear.
+    allaysHear(pos)
+    return played
 }
 
 /**

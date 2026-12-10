@@ -158,6 +158,13 @@ Each release, newest first, with the client version it's for. What's done since 
 - The properties a mob's entity file gives it, like a bee's nectar, are kept when saved
 - `behavior.move_towards_home_restriction` and `minecraft:home`'s restriction now run, as in BDS, so mobs with a home, like
   turtles, guardians and the wandering trader, keep near it. The `has_silk_touch` and `is_waterlogged` filter tests are answered
+- Phantoms glide as the game's own do, ported from Basalt: they circle high over their target, or over the ground with none,
+  and now and then swoop down and bite, pulling up when hurt or bumped. They burn by day and keep away from cats. They come
+  at night over players who haven't rested in three days, 20 to 34 blocks up, as the game counts it with `doInsomnia`.
+  Kore keeps each player's time since they rested, saved with them, but has no sleeping yet, so only the game rule resets it
+- Allays: one given an item takes the giver as its owner, gathers more of that item from the ground and brings them to its
+  owner, or to a note block it heard play within 16 blocks. The owner's empty hand takes back what it holds. It heals a point
+  every half second. The `all_slots_empty` filter test is answered
 - `/summon zombie_villager` and `type=zombie_villager` now name the zombie villager, which is BDS's zombie_villager_v2, as
   BDS's do; `/summon zombie_villager_v2` no longer works, as in BDS
 - Endermen, witches, zombie villagers and slimes join the monsters that appear in the dark, and in swamps the bogged among the

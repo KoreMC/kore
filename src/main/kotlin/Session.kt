@@ -518,6 +518,7 @@ import org.koremc.world.shouldersOff
 import org.koremc.world.isHive
 import org.koremc.world.useHive
 import org.koremc.world.hiveBroken
+import org.koremc.world.INSOMNIA_TICKS
 import org.koremc.world.releaseSilverfish
 import org.koremc.world.golemBuilt
 import org.koremc.world.mobHitsMob
@@ -5104,6 +5105,7 @@ class Session(
         override val sneaking get() = this@Session.sneaking
         override val sprinting get() = this@Session.sprinting
         override val riding get() = this@Session.riding != null
+        override val offhandItem get() = inventory.offhand[0]?.stack?.item?.name ?: AIR
     })
 
     /**
@@ -5146,6 +5148,19 @@ class Session(
             world.spawnItem(dropped, Vec3(mob.position.x, mob.position.y + interaction.dropOffset, mob.position.z), Vec3(0f, 0.2f, 0f), pickupDelay = 10)
         }
         if (interaction.hurtItem > 0 && !creative) wearHeld(interaction.hurtItem, unforeseen = true)
+        // give_item: an empty hand takes one of what the player holds; take_item: the player's empty hand takes what it holds.
+        val held = heldStack
+        when {
+            interaction.giveItem && held != null -> if (mob.takeGiven(held, entityId, player?.uuid?.toString())) {
+                sounds += "item_given"
+                useUpHeld()
+            }
+            interaction.takeItem && held == null -> mob.giveUpHeld()?.let { taken ->
+                inventory.items[heldSlot] = SlotStack(taken, inventory.newStackId())
+                send(slotOf(heldSlot))
+                sounds += "item_taken"
+            }
+        }
         val transformed = interaction.transformToItem?.let { game.items.of(itemName(it)) }
         val given = added.toMutableList()
         when {
@@ -5417,9 +5432,15 @@ class Session(
      * rain put out their fire. They see what changes of their breath and fire.
      * Run once a tick.
      */
+    /** The ticks since the player rested, as the game keeps them for its phantoms. */
+    internal var sinceRest = 0
+        private set
+
     fun tickHealth() {
         if (state != State.IN_GAME || dead) return
         aliveTicks++
+        // The ticks since they rested, which phantoms come by, back to one without doInsomnia. Kore has no sleeping yet.
+        if (gameMode != GameMode.SPECTATOR) sinceRest = if (!world.rules.doInsomnia) 1 else (sinceRest + 1).coerceAtMost(Int.MAX_VALUE - 1)
         vitals.tick()
         val flags = playerFlags()
         val air = vitals.air
@@ -5836,6 +5857,7 @@ class Session(
             .putList("Attributes", NbtType.COMPOUND, savedAttributes())
             .putShort("Air", vitals.air.coerceAtLeast(0).toShort())
             .putShort("Fire", vitals.fireTicks.toShort())
+            .putInt("TimeSinceRest", sinceRest)
             .putList("ActiveEffects", NbtType.COMPOUND, savedEffects())
             .build()
     }
@@ -5893,6 +5915,7 @@ class Session(
         experience = PlayerExperience(data.getInt("PlayerLevel", 0).coerceAtLeast(0), data.getFloat("PlayerLevelProgress", 0f).coerceIn(0f, 1f))
         if (listOf("SpawnX", "SpawnY", "SpawnZ").all(data::containsKey)) spawnPoint = BlockPos(data.getInt("SpawnX"), data.getInt("SpawnY"), data.getInt("SpawnZ"))
         restoreEffects(data.getList("ActiveEffects", NbtType.COMPOUND, emptyList()))
+        sinceRest = data.getInt("TimeSinceRest", 0).coerceAtLeast(0)
         val attributes = data.getList("Attributes", NbtType.COMPOUND, emptyList()).associateBy { it.getString("Name") }
         attributes[HEALTH]?.let { vitals.health = it.getFloat("Current", MAX_HEALTH).coerceIn(0f, vitals.maxHealth) }
         attributes[ABSORPTION]?.let { vitals.absorption = it.getFloat("Current", 0f).coerceAtLeast(0f) }
@@ -6408,9 +6431,12 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
     if (world.hiveSounds.isNotEmpty()) showAround(world.hiveSounds.map { (sound, at) -> at.toBlockPos() to PlaySound(sound, at, 1f, 1f) })
     world.hiveSounds.clear()
     if (world.rules.doMobSpawning) {
-        val feet = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }.map { it.feet }
+        val awake = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }
+        val feet = awake.map { it.feet }
         world.spawnAnimals(feet, game.random)
-        world.spawnMonsters(feet, game.random)
+        // Phantoms come over those who haven't rested in three days.
+        val insomniacs = awake.filter { it.sinceRest > INSOMNIA_TICKS }.map { it.position to it.sinceRest }
+        world.spawnMonsters(feet, game.random, insomniacs)
     }
 }
 

@@ -62,6 +62,16 @@ class Controls {
     var hovering = false
         internal set
     internal var lastWanted: FloatArray? = null
+    /** A yaw and pitch the look control turns the head to this tick, as the glide asks. */
+    internal var lookGlide: Pair<Float, Float>? = null
+    /** `movement.glide`'s state: its speed, the wanted position it was first turned back from a wall at, and the bumps since. */
+    internal val glider = Glider()
+}
+
+class Glider {
+    internal var speed = 0f
+    internal var saved: FloatArray? = null
+    internal var bumped = 0
 }
 
 /**
@@ -186,6 +196,83 @@ private fun Mover.turnYaw(dx: Float, dz: Float, newSpeed: Float): Float {
     return approach(yaw, target, turn)
 }
 
+private const val GLIDE_TURN = 4f
+private const val GLIDE_LOOK_YAW = 60f
+private const val GLIDE_LOOK_PITCH = 20f
+private const val GLIDE_EASE = 0.2f
+private const val RAD = 0.017_453_292f
+private const val SIN_SCALE = 10_430.378f
+private const val SIN_QUARTER = 16_384f
+
+private fun tableSin(i: Float): Float = kotlin.math.sin((i.toInt() and 0xFFFF) * (2.0 * Math.PI / 65536.0)).toFloat()
+
+/**
+ * `minecraft:movement.glide`, the phantom's, after Basalt's port of the
+ * game's: it swoops towards the wanted position, turning at most 4 degrees
+ * a tick, slowing in turns and turning back from a wall, by easing its
+ * velocity a fifth of the way to the speed along the way. Its travel then
+ * takes the usual drag.
+ */
+private fun Mover.glideControl() {
+    val (start, turning) = traits.glide
+    val glider = controls.glider
+    val wanted = controls.wanted ?: return
+    val modifier = controls.wantedSpeed
+    if (glider.speed == 0f) glider.speed = start
+    var check = glider.bumped > 3
+    if (bumped) {
+        yaw += 180f
+        glider.speed = start
+        if (glider.bumped == 0) glider.saved = wanted.copyOf()
+        glider.bumped++
+        check = glider.bumped > 3
+    }
+    if (check) {
+        if (glider.saved?.contentEquals(wanted) == true) controls.wanted = null
+        glider.bumped = 0
+    }
+    if (controls.wanted == null) return
+    var dx = wanted[0] - position[0]
+    val dy = wanted[1] - position[1]
+    var dz = wanted[2] - position[2]
+    val flat0 = dx * dx + dz * dz
+    val f = if (flat0 != 0f) 1f - abs(0.7f * dy) / sqrt(flat0) else 1f
+    dx *= f
+    dz *= f
+    val flat = sqrt(dx * dx + dz * dz)
+    val dist = sqrt(dy * dy + flat * flat)
+
+    val before = yaw
+    val current = wrap(before + 90f)
+    val target = wrap(atan2(dz, dx) * DEGREES)
+    val turn = wrap(target - current)
+    val turned0 = approach(current, turn + current, GLIDE_TURN) - 90f
+    yaw = turned0
+    bodyYaw = turned0
+
+    val turned = wrap(before - turned0)
+    val cruise = speed() * modifier
+    glider.speed = if (abs(turned) >= 3f) {
+        approachLinear(glider.speed, turning * modifier, 0.025f)
+    } else {
+        approachLinear(glider.speed, cruise, abs(1.8f / glider.speed * 0.005f))
+    }
+    val speed = glider.speed
+    val pitch = atan2(-dy, flat) * DEGREES
+    if (controls.look == null) controls.lookGlide = turned0 to -pitch
+    val along = (turned0 + 90f) * RAD * SIN_SCALE
+    val push = if (abs(dist) >= 1.192_092_9e-7f) floatArrayOf(
+        abs(dx / dist) * (tableSin(along + SIN_QUARTER) * speed),
+        abs(dy / dist) * (tableSin(pitch * -RAD * SIN_SCALE) * speed),
+        abs(dz / dist) * (tableSin(along) * speed),
+    ) else FloatArray(3)
+    for (axis in 0..2) velocity[axis] += (push[axis] - velocity[axis]) * GLIDE_EASE
+    fall = 0f
+}
+
+/** Moves [from] towards [to] by at most [step], as BDS's linear approach. */
+private fun approachLinear(from: Float, to: Float, step: Float) = if (from < to) minOf(from + step, to) else maxOf(from - step, to)
+
 /** The move control its `minecraft:movement.*` component gives it. Kore has the basic one so far, which every walker uses. */
 fun Mover.moveControl() {
     val jump = traits.dynamicJump
@@ -198,6 +285,7 @@ fun Mover.moveControl() {
         traits.movement == "amphibious" && inWater -> amphibiousControl()
         traits.movement == "fly" -> flyControl()
         traits.movement == "hover" -> hoverControl()
+        traits.movement == "glide" -> glideControl()
         else -> basicControl()
     }
 }
@@ -525,7 +613,12 @@ fun Mover.breathingPoint(): FloatArray {
 fun Mover.lookControl() {
     val look = controls.look
     controls.look = null
-    if (look != null) {
+    val glided = controls.lookGlide
+    controls.lookGlide = null
+    if (look == null && glided != null) {
+        pitch = approach(pitch, glided.second, GLIDE_LOOK_PITCH)
+        headYaw = approach(headYaw, glided.first, GLIDE_LOOK_YAW)
+    } else if (look != null) {
         val from = breathingPoint()
         val (dx, dy, dz) = Triple(look[0] - from[0], look[1] - from[1], look[2] - from[2])
         val flat = sqrt(dx * dx + dz * dz)

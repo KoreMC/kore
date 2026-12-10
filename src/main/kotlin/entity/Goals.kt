@@ -158,7 +158,7 @@ sealed interface GoalAct {
     /** A goat's horn breaks off against what it rammed, dropping at [at]. */
     data class DropHorn(val at: FloatArray) : GoalAct
     /** `behavior.pickup_items` takes [count] of the item [item] off the ground, for `equip_item` to put on. */
-    data class TakeItem(val item: Long, val count: Int) : GoalAct
+    data class TakeItem(val item: Long, val count: Int, val store: Boolean = false) : GoalAct
     /** `behavior.equip_item` puts on what it took, dropping what was in its place. */
     data object Equip : GoalAct
     /** The eating effect of what it holds, as a fox or a panda chews. */
@@ -175,6 +175,8 @@ sealed interface GoalAct {
     data class BlockEvent(val x: Int, val y: Int, val z: Int, val event: String) : GoalAct
     /** `minecraft:grows_crop` grows the crop at a place a stage. */
     data class GrowCrop(val x: Int, val y: Int, val z: Int) : GoalAct
+    /** One of everything it carries thrown towards [to], at [force], [up] times that upwards, with now and then [sound]. */
+    class ThrowAll(val to: FloatArray, val force: Float, val up: Float, val sound: String) : GoalAct
 }
 
 /** The world as a mob's goals see it this tick. */
@@ -282,6 +284,14 @@ interface GoalMob {
     val equipPending: Boolean get() = false
     /** Whether `minecraft:shareables` and its hand take [item]: `pickup_items`' test of it. */
     fun pickupWanted(item: GroundItem, anyItem: Boolean, toHand: Boolean, sameItems: Boolean): Boolean = false
+    /** With `pickup_same_items_as_in_hand`: it holds something, and its inventory has room for more of it. */
+    val roomForHeld: Boolean get() = false
+    /** Its `minecraft:inventory` holds something, which an allay gives away. */
+    val carrying: Boolean get() = false
+    /** The note block it last heard, and the tick it did, which an allay stays by. */
+    var heardNote: Pair<IntArray, Long>?
+        get() = null
+        set(_) {}
 
     /** The potion it's drinking, by its number, as a witch does, or null for none: it holds it up, and drinks it as [finishDrinking] says. */
     var drinking: Int?

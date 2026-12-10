@@ -445,6 +445,8 @@ data class Traits(
     val preferredPath: PreferredPath? = null,
     /** Which `minecraft:movement.*` it moves by, `basic` without one. */
     val movement: String = "basic",
+    /** `minecraft:movement.glide`'s `start_speed` and `speed_when_turning`. */
+    val glide: Pair<Float, Float> = 0.1f to 0.2f,
     /** Which `minecraft:jump.*` it jumps by, if any. */
     val jump: String? = null,
     /** `minecraft:jump.dynamic`'s hops, a rabbit's, if it hops. */
@@ -610,6 +612,7 @@ data class Traits(
                 pathing = pathing,
                 preferredPath = PreferredPath.parse(get("minecraft:preferred_path")),
                 movement = movement?.first?.removePrefix("minecraft:movement.") ?: "basic",
+                glide = get("minecraft:movement.glide").let { g -> g.at("start_speed").float(0.1f) to g.at("speed_when_turning").float(0.2f) },
                 jump = jump?.first?.removePrefix("minecraft:jump."),
                 dynamicJump = get("minecraft:jump.dynamic")?.let(DynamicJump::parse),
                 jumpDelay = get("minecraft:movement.jump")?.obj?.get("jump_delay").let { d ->
