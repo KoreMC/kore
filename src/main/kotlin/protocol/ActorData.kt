@@ -71,6 +71,12 @@ enum class ActorDataId(val id: Int) {
     ALWAYS_SHOW_NAME(81),
     /** The rest of the [ActorFlag]s, from bit 64 up. */
     FLAGS_2(92),
+    /** A player's flags, as a byte: their sleeping bit. */
+    PLAYER_FLAGS(26),
+    /** The bed a player sleeps in, as a block position. */
+    BED_POSITION(28),
+    /** Where a player stood as they got into bed, as a vector. */
+    ENTER_BED_POSITION(133),
     /** The effects whose particles show around an actor, packed into a long. */
     VISIBLE_MOB_EFFECTS(131),
     /** Where a rider sits on what it rides, from the vehicle's position, as a vector. */
@@ -121,6 +127,7 @@ enum class ActorFlag(val bit: Int) {
     SWIMMING(57),
     /** Holding up a shield. */
     BLOCKING(72),
+    SLEEPING(76),
 }
 
 /** One item of an actor's synced data: an ID, and a value of one of the types Mojang allows. */
@@ -141,6 +148,8 @@ data class LongItem(override val id: ActorDataId, val value: Long) : DataItem
 data class Vec3Item(override val id: ActorDataId, val value: org.koremc.world.Vec3) : DataItem
 
 data class StringItem(override val id: ActorDataId, val value: String) : DataItem
+
+data class BlockPosItem(override val id: ActorDataId, val value: org.koremc.world.BlockPos) : DataItem
 
 data class NbtItem(override val id: ActorDataId, val value: NbtMap) : DataItem
 
@@ -187,6 +196,7 @@ private const val INT = 2
 private const val FLOAT = 3
 private const val STRING = 4
 private const val COMPOUND = 5
+private const val BLOCK_POS = 6
 private const val LONG = 7
 private const val VEC3 = 8
 
@@ -204,6 +214,7 @@ internal fun ByteBuf.writeActorData(items: List<DataItem>): ByteBuf {
             is LongItem -> writeType(LONG).writeVarLong(item.value)
             is Vec3Item -> writeType(VEC3).writeFloatLE(item.value.x).writeFloatLE(item.value.y).writeFloatLE(item.value.z)
             is StringItem -> writeType(STRING).writeString(item.value)
+            is BlockPosItem -> writeType(BLOCK_POS).writeBlockPos(item.value)
             is NbtItem -> writeType(COMPOUND).writeNbt(item.value)
         }
     }

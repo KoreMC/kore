@@ -133,6 +133,9 @@ class FlatWorld(
     /** The item registry the mobs' tick last had, for bees fleeing a burning hive with what they carry. */
     internal var hiveItems: ItemStacks? = null
 
+    /** Who sleeps in a bed, and how long since the last of them lay down. */
+    val sleepers = Sleepers()
+
     /** The hives with bees in them, or bees to come, which tick. */
     val hives = HashSet<BlockPos>()
 

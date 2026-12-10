@@ -15,6 +15,7 @@ private const val LEVEL_EVENT = 25
 internal const val INVENTORY_TRANSACTION = 30
 internal const val MOB_EQUIPMENT = 31
 internal const val PLAYER_ACTION = 36
+internal const val LEVEL_EVENT_GENERIC = 124
 internal const val LEVEL_SOUND_EVENT = 123
 
 /** Where an item's NBT keeps how worn it is. */
@@ -137,6 +138,9 @@ data class PlayerAction(val runtimeId: Long, val action: Int, val position: Bloc
         /** A survival player starting to break a block. */
         const val START_DESTROY_BLOCK = 0
 
+        /** The player asking to get out of bed. */
+        const val STOP_SLEEPING = 6
+
         /** A survival player giving up on breaking a block. */
         const val ABORT_DESTROY_BLOCK = 1
 
@@ -193,6 +197,32 @@ data class BlockActorData(val position: BlockPos, val data: NbtMap) : ServerPack
 }
 
 /** Something happening at a point in the world that the client shows, like a block's particles as it breaks. */
+/**
+ * A level event with its data as named values, as the sleep count the
+ * bed screen shows comes: [data] as a compound, written without its
+ * header and end.
+ */
+data class LevelEventGeneric(val event: Int, val data: org.cloudburstmc.nbt.NbtMap) : ServerPacket {
+    override val id get() = LEVEL_EVENT_GENERIC
+
+    override fun encodeBody(out: ByteBuf) {
+        out.writeVarInt(event)
+        val whole = io.netty.buffer.Unpooled.buffer()
+        try {
+            whole.writeNbt(data)
+            // The compound's type and empty name, and its end, go.
+            out.writeBytes(whole, whole.readerIndex() + 2, whole.readableBytes() - 3)
+        } finally {
+            whole.release()
+        }
+    }
+
+    companion object {
+        /** The bed screen's count: whether one may sleep, how many must, and how many do. */
+        const val SLEEPING_PLAYERS = 9801
+    }
+}
+
 data class LevelEvent(val event: Int, val position: Vec3, val data: Int) : ServerPacket {
     override val id get() = LEVEL_EVENT
 

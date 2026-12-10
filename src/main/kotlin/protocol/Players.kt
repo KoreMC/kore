@@ -42,14 +42,14 @@ data class Respawn(val position: Vec3, val state: Int, val entityId: Long) : Ser
  * which compasses point to, as [type] says: at [position], in the
  * overworld.
  */
-data class SetSpawnPosition(val type: Int, val position: BlockPos) : ServerPacket {
+data class SetSpawnPosition(val type: Int, val position: BlockPos, val from: BlockPos = position) : ServerPacket {
     override val id get() = SET_SPAWN_POSITION
 
     override fun encodeBody(out: ByteBuf) {
         out.writeVarInt(type)
         out.writeBlockPos(position)
         out.writeVarInt(0) // The overworld
-        out.writeBlockPos(position) // Where the spawn was set from, the same
+        out.writeBlockPos(from) // Where the spawn was set from: a bed's head, or the spot itself
     }
 
     companion object {
@@ -266,6 +266,9 @@ data class Animate(
 
     companion object {
         const val SWING_ARM = 1
+
+        /** A sleeper getting out of bed. */
+        const val WAKE_UP = 3
 
         /** The sparks of a critical hit, around the entity hit, and the glints of an enchanted weapon's hit, as many as the data says. */
         const val CRITICAL_HIT = 4

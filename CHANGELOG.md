@@ -161,7 +161,14 @@ Each release, newest first, with the client version it's for. What's done since 
 - Phantoms glide as the game's own do, ported from Basalt: they circle high over their target, or over the ground with none,
   and now and then swoop down and bite, pulling up when hurt or bumped. They burn by day and keep away from cats. They come
   at night over players who haven't rested in three days, 20 to 34 blocks up, as the game counts it with `doInsomnia`.
-  Kore keeps each player's time since they rested, saved with them, but has no sleeping yet, so only the game rule resets it
+  Each player's time since they rested is saved with them, and sleeping, or the game rule off, resets it
+- Sleeping in beds, ported from Basalt: using a bed sets the player's spawn beside it, saved as BDS saves it, and at night or in
+  a thunderstorm lies them down, unless it's too far, boxed in, someone else's, under water, or a monster is within 8 blocks
+  (but on peaceful, or in creative). Others see them lie in it, and those awake are told how many more must sleep. Once enough
+  of those online have slept five seconds, by `playersSleepingPercentage`, the night ends at sunrise, with the rain and thunder
+  if the weather cycles, and everyone gets up beside their bed. Leaving, dying, being teleported or the bed being broken gets a
+  sleeper up too, and a straw bed falls apart once slept in. A bed's spawn stands its player up beside it, and one found broken
+  is forgotten; `/spawnpoint` takes its place
 - Allays: one given an item takes the giver as its owner, gathers more of that item from the ground and brings them to its
   owner, or to a note block it heard play within 16 blocks. The owner's empty hand takes back what it holds. It heals a point
   every half second. The `all_slots_empty` filter test is answered

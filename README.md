@@ -125,7 +125,7 @@ Packages leave out the common root, so `org.koremc.network` lives in `src/main/k
 - [x] Beacons, maps and cartography tables
 - [x] Water, lava and fire
 - [x] Growth, time and weather
-- [x] Health, damage and respawning
+- [x] Health, damage and respawning, and sleeping in beds
 - [x] Hunger and eating
 - [x] Players fighting each other
 - [ ] Mobs: farm animals, mounts, leads, golems, pets, goats, foxes, pandas, parrots, bees and hives, allays, phantoms, fish, squid, frogs, turtles, axolotls, dolphins, bats, and the overworld's first monsters so far

@@ -517,6 +517,24 @@ import org.koremc.world.tickMobs
 import org.koremc.world.shouldersOff
 import org.koremc.world.isHive
 import org.koremc.world.useHive
+import org.koremc.world.isBed
+import org.koremc.world.bedHalves
+import org.koremc.world.BED_REACH_SIDE
+import org.koremc.world.BED_REACH_UP
+import org.koremc.world.standUpSpot
+import org.koremc.world.STRAW_BED
+import org.koremc.world.maySleep
+import org.koremc.world.monstersNear
+import org.koremc.world.setOccupied
+import org.koremc.world.SLEEP_YAWS
+import org.koremc.world.bedDirection
+import org.koremc.world.sleepersNeeded
+import org.koremc.world.skipNight
+import org.koremc.world.SLEEP_TICKS
+import org.koremc.world.bedRespawn
+import org.koremc.world.BedRespawn
+import org.koremc.protocol.BlockPosItem
+import org.koremc.protocol.LevelEventGeneric
 import org.koremc.world.hiveBroken
 import org.koremc.world.INSOMNIA_TICKS
 import org.koremc.world.releaseSilverfish
@@ -568,6 +586,19 @@ private val log = LoggerFactory.getLogger(Session::class.java)
 private val packetLog = LoggerFactory.getLogger(PACKET_LOG)
 
 /** Batches this size or larger are compressed. Small ones cost more to compress than they save. */
+/** The bed's messages, of which one shows also as a respawn finds the bed gone. */
+private const val BED_NOT_VALID = "tile.bed.notValid"
+
+/** How high above a bed's head block a sleeper's eyes lie, and the size of a sleeper's box. */
+private const val BED_HEIGHT = 0.90625f
+private const val SLEEP_SIZE = 0.2f
+
+/** A player's flags' sleep bit. */
+private const val PLAYER_FLAG_SLEEP: Byte = 0x2
+
+/** How far over the spot beside the bed a sleeper is stood up. */
+private const val STAND_LIFT = 0.1f
+
 private const val COMPRESSION_THRESHOLD = 256
 
 /** How long the game's tick is. */
@@ -1404,7 +1435,10 @@ class Session(
                 is ContainerClose -> onContainerClose(packet)
                 is ItemStackRequest -> onStackRequests(packet.requests)
                 is InventoryTransaction -> onTransaction(packet)
-                is PlayerAction -> if (packet.action == PlayerAction.CREATIVE_DESTROY_BLOCK) onBreak(packet.position, creativeOnly = true)
+                is PlayerAction -> when (packet.action) {
+                    PlayerAction.CREATIVE_DESTROY_BLOCK -> onBreak(packet.position, creativeOnly = true)
+                    PlayerAction.STOP_SLEEPING -> wake()
+                }
                 is MobEquipment -> onEquip(packet)
                 is ActorEvent -> if (packet.event == ActorEvent.EATING_ITEM) onEating()
                 is Animate -> if (packet.action == Animate.SWING_ARM) viewers().forEach { it.showSwing(entityId, packet.swingSource, packet.hand) }
@@ -1740,7 +1774,7 @@ class Session(
             ActorFlag.BREATHING.takeIf { breathing }, ActorFlag.SPRINTING.takeIf { sprinting }, ActorFlag.SNEAKING.takeIf { sneaking },
             ActorFlag.ON_FIRE.takeIf { vitals.fireTicks > 0 }, ActorFlag.SWIMMING.takeIf { swimming }, ActorFlag.GLIDING.takeIf { gliding },
             ActorFlag.USING_ITEM.takeIf { eating != null || drawing != null || loading != null }, ActorFlag.BLOCKING.takeIf { shieldRaisedAt != null },
-            ActorFlag.DAMAGE_NEARBY_MOBS.takeIf { spinning },
+            ActorFlag.DAMAGE_NEARBY_MOBS.takeIf { spinning }, ActorFlag.SLEEPING.takeIf { sleepingIn != null },
         )
 
     /** Whether the player breathes, rather than holding their breath underwater. */
@@ -3056,6 +3090,11 @@ class Session(
         }
         // With something in hand, sneaking passes over what a block does when it's clicked, but not what the item does to it.
         val blockFirst = !sneaking || use.heldItem == 0
+        if (blockFirst && isBed(clicked?.name)) {
+            // Not each time the client tries again, as the button's held.
+            if (!use.repeated) useBed(use.position)
+            return
+        }
         if (!use.predictedToWork) {
             // A spawn egg is the server's to use, whatever the client foresaw.
             heldSpawnEgg(use)?.let { kind -> Face.of(use.face)?.let { return useSpawnEgg(use, it, kind) } }
@@ -3445,6 +3484,110 @@ class Session(
     /** Where the player's feet are, if they're in the game and standing on something. */
     internal val standingAt: Vec3? get() = if (isInGame && onGround && !dead) Vec3(position.x, position.y - PLAYER_EYE_HEIGHT, position.z) else null
 
+    /** A bed's message to the player, in grey but for a few, as the game shows them. */
+    private fun bedMessage(key: String, values: List<String> = emptyList(), grey: Boolean = true) =
+        send(Text(Text.TRANSLATION, if (grey) "§7%$key" else "%$key", parameters = values, needsTranslation = true))
+
+    /**
+     * Uses the bed at [pos], as the game's BedBlock and startSleepInBed:
+     * one someone else sleeps in is occupied; then the bed under water, the
+     * reach, somewhere to get up, the spawn point, which a coloured bed
+     * sets, the time of day, and last, out of creative and peaceful,
+     * monsters near. A bed that may be slept in lies the player down.
+     */
+    private fun useBed(pos: BlockPos) {
+        if (dead || gameMode == GameMode.SPECTATOR) return
+        val (head, _, headBlock) = world.bedHalves(pos) ?: return bedMessage(BED_NOT_VALID)
+        if (world.sleepers.beds.any { (who, bed) -> bed == head && who != entityId }) return bedMessage("tile.bed.occupied")
+        val flooded = world.liquidAt(head)?.name?.endsWith("water") == true && effects[Effect.WATER_BREATHING] == null
+        if (flooded || sleepingIn != null) return
+        val feetY = position.y - PLAYER_EYE_HEIGHT
+        val near = kotlin.math.abs(position.x - head.x) <= BED_REACH_SIDE && kotlin.math.abs(feetY - head.y) <= BED_REACH_UP && kotlin.math.abs(position.z - head.z) <= BED_REACH_SIDE
+        if (!near) return bedMessage("tile.bed.tooFar")
+        if (world.standUpSpot(head) == null) return bedMessage("tile.bed.obstructed")
+        // Every use sets the spawn, but only a move of it says so. A straw bed sets none.
+        if (headBlock.name != STRAW_BED && spawnBed != head) {
+            val stand = BlockPos(kotlin.math.floor(position.x).toInt(), kotlin.math.ceil(feetY).toInt(), kotlin.math.floor(position.z).toInt())
+            spawnBed = head
+            bedStand = stand
+            spawnPoint = null
+            send(SetSpawnPosition(SetSpawnPosition.PLAYER, stand, head))
+            bedMessage("tile.bed.respawnSet")
+        }
+        if (!world.maySleep()) return bedMessage("tile.bed.noSleep")
+        if (!creative && world.difficulty != Difficulty.PEACEFUL && world.monstersNear(head)) return bedMessage("tile.bed.notSafe")
+        lieDown(head, headBlock)
+    }
+
+    /**
+     * Lies the player down in the bed at [head]: the bed occupied, them on
+     * it, turned the way it lies, with a sleeper's flags and box, the count
+     * on everyone's bed screen, and a word to those awake of how many more
+     * must sleep.
+     */
+    private fun lieDown(head: BlockPos, headBlock: BlockState) {
+        world.sleepers.beds[entityId] = head
+        world.sleepers.asleepFor = 0
+        showAround(world.packetsFor(Changes(emptyMap(), world.setOccupied(head, true))))
+        val entered = position
+        enteredBed = entered
+        sleepingIn = head
+        yaw = SLEEP_YAWS[bedDirection(headBlock)]
+        headYaw = yaw
+        position = Vec3(head.x + 0.5f, head.y + BED_HEIGHT, head.z + 0.5f)
+        teleportedTo = position
+        fallDistance = 0f
+        send(MovePlayer(entityId, position, pitch, yaw, yaw, onGround = false, teleport = true))
+        send(SetActorData(entityId, listOf(
+            ByteItem(ActorDataId.PLAYER_FLAGS, PLAYER_FLAG_SLEEP), BlockPosItem(ActorDataId.BED_POSITION, head),
+            FloatItem(ActorDataId.WIDTH, SLEEP_SIZE), FloatItem(ActorDataId.HEIGHT, SLEEP_SIZE), Vec3Item(ActorDataId.ENTER_BED_POSITION, entered),
+            secondFlagsItem(playerFlags()),
+        )))
+        val everyone = viewers().filter { it.isInGame }
+        everyone.showSleepers(world)
+        val still = maxOf(world.sleepersNeeded(everyone.size) - world.sleepers.beds.size, 0)
+        everyone.filter { it.sleepingIn == null }.forEach { it.send(Text(Text.TRANSLATION, "%chat.type.sleeping", parameters = listOf(name, still.toString()), needsTranslation = true)) }
+        log.debug("{} lay down in the bed at {}", name, head)
+    }
+
+    /**
+     * Gets the player out of bed, if they're in one, as the game's
+     * stopSleepInBed: the bed left empty, a straw bed used up, the getting
+     * up shown, the flag and box back, and them standing a little over the
+     * spot beside the bed where there's room.
+     */
+    fun wake() {
+        val head = sleepingIn ?: return
+        world.sleepers.beds.remove(entityId)
+        sleepingIn = null
+        enteredBed = null
+        val stand = world.standUpSpot(head)
+        if (head !in world.sleepers.beds.values) {
+            showAround(world.packetsFor(Changes(emptyMap(), world.setOccupied(head, false))))
+            useUpStrawBed(head)
+        }
+        send(Animate(Animate.WAKE_UP, entityId))
+        send(SetActorData(entityId, listOf(ByteItem(ActorDataId.PLAYER_FLAGS, 0), flagsItem(playerFlags()), secondFlagsItem(playerFlags()))))
+        send(SetActorData(entityId, listOf(FloatItem(ActorDataId.WIDTH, PLAYER_WIDTH), FloatItem(ActorDataId.HEIGHT, playerHeight()))))
+        stand?.let {
+            position = Vec3(it.x + 0.5f, it.y + STAND_LIFT + PLAYER_EYE_HEIGHT, it.z + 0.5f)
+            teleportedTo = position
+            send(MovePlayer(entityId, position, pitch, yaw, headYaw, onGround = false, teleport = true))
+        }
+        viewers().filter { it.isInGame }.showSleepers(world)
+        log.debug("{} got out of bed", name)
+    }
+
+    /** A straw bed slept in falls apart as its sleeper gets up, both halves going, nothing dropped. */
+    private fun useUpStrawBed(head: BlockPos) {
+        val (h, f, block) = world.bedHalves(head) ?: return
+        if (block.name != STRAW_BED) return
+        val air = world.blocks.stateOf(AIR)
+        world[h] = air
+        world[f] = air
+        showAround(world.packetsFor(Changes(emptyMap(), listOf(h, f))) + (h to LevelEvent(LevelEvent.PARTICLES_DESTROY_BLOCK, Vec3(h.x.toFloat(), h.y.toFloat(), h.z.toFloat()), block.networkId)))
+    }
+
     /**
      * Breaks the block at [pos], as the client predicted, if the player
      * can: their game mode breaks blocks and it's in reach. A [creativeOnly]
@@ -3481,6 +3624,8 @@ class Session(
             send(UpdateBlock(pos, world.blockAt(pos)))
             return
         }
+        // A bed broken wakes whoever sleeps in it.
+        if (isBed(state.name)) world.bedHalves(pos)?.first?.let { head -> viewers().filter { it.sleepingIn == head }.forEach { it.wake() } }
         // A hive broken without Silk Touch sends its bees out angry, and the bees about hear it.
         val silk = (heldStack?.levelOf(org.koremc.world.SILK_TOUCH) ?: 0) > 0
         world.hiveBroken(pos, state.name, creative, silk, game.items, game.random)
@@ -4252,6 +4397,8 @@ class Session(
         val shieldUp: Boolean,
         /** Whether they spin, launched by Riptide. */
         val spinning: Boolean,
+        /** The head of the bed they sleep in. */
+        val sleeping: BlockPos? = null,
     )
 
     /**
@@ -4340,7 +4487,7 @@ class Session(
     private fun look() = Look(
         position, pitch, yaw, headYaw, onGround, sneaking, sprinting, swimming, gliding, heldSlot, inventory.items[heldSlot]?.stack,
         inventory.offhand[0]?.stack, inventory.armour.contents().map { it?.stack }, effects.visible(), effects[Effect.INVISIBILITY] != null,
-        vitals.fireTicks > 0, eating != null || drawing != null || loading != null, shieldRaisedAt != null, spinning,
+        vitals.fireTicks > 0, eating != null || drawing != null || loading != null, shieldRaisedAt != null, spinning, sleepingIn,
     )
 
     /**
@@ -4378,6 +4525,7 @@ class Session(
                 packets += other.addPlayer(now)
                 if (now.offhand != null) packets += ShowEquipment(other.entityId, now.offhand, 0, OFFHAND_WINDOW)
                 if (now.armour.any { it != null }) packets += ShowArmour(other.entityId, now.armour)
+                if (now.sleeping != null) packets += SetActorData(other.entityId, sleepData(now))
                 log.debug("{} sees {}", player?.displayName, other.player?.displayName)
                 continue
             }
@@ -4394,6 +4542,7 @@ class Session(
             if (now.armour != before.armour) packets += ShowArmour(other.entityId, now.armour)
             if (now.effects != before.effects) packets += SetActorData(other.entityId, listOf(LongItem(ActorDataId.VISIBLE_MOB_EFFECTS, now.effects)))
             if (now.shieldUp != before.shieldUp) packets += SetActorData(other.entityId, listOf(secondFlagsItem(shownFlags(now))))
+            if (now.sleeping != before.sleeping) packets += SetActorData(other.entityId, sleepData(now))
         }
         if (packets.isNotEmpty()) send(*packets.toTypedArray())
     }
@@ -4452,8 +4601,15 @@ class Session(
     private fun shownFlags(look: Look) = PLAYER_FLAGS + ActorFlag.SHOW_NAME + ActorFlag.ALWAYS_SHOW_NAME +
         listOfNotNull(ActorFlag.SPRINTING.takeIf { look.sprinting }, ActorFlag.SNEAKING.takeIf { look.sneaking }, ActorFlag.INVISIBLE.takeIf { look.invisible }, ActorFlag.ON_FIRE.takeIf { look.onFire },
             ActorFlag.SWIMMING.takeIf { look.swimming }, ActorFlag.GLIDING.takeIf { look.gliding }, ActorFlag.USING_ITEM.takeIf { look.eating },
-            ActorFlag.BLOCKING.takeIf { look.shieldUp }, ActorFlag.DAMAGE_NEARBY_MOBS.takeIf { look.spinning },
+            ActorFlag.BLOCKING.takeIf { look.shieldUp }, ActorFlag.DAMAGE_NEARBY_MOBS.takeIf { look.spinning }, ActorFlag.SLEEPING.takeIf { look.sleeping != null },
         )
+
+    /** What shows of a player asleep: their flags, their bed, and a sleeper's small box, or a standing player's. */
+    private fun sleepData(look: Look) = listOfNotNull(
+        flagsItem(shownFlags(look)), secondFlagsItem(shownFlags(look)), ByteItem(ActorDataId.PLAYER_FLAGS, if (look.sleeping != null) PLAYER_FLAG_SLEEP else 0),
+        look.sleeping?.let { BlockPosItem(ActorDataId.BED_POSITION, it) },
+        FloatItem(ActorDataId.WIDTH, if (look.sleeping != null) SLEEP_SIZE else PLAYER_WIDTH), FloatItem(ActorDataId.HEIGHT, if (look.sleeping != null) SLEEP_SIZE else heightOf(look)),
+    )
 
     private fun heightOf(look: Look) = when {
         look.swimming || look.gliding -> PLAYER_SWIMMING_HEIGHT
@@ -4663,6 +4819,8 @@ class Session(
         state = State.IN_GAME
         send(*playerState(), commands.map.availableTo(permission), SetTime(world.time), *weatherNow())
         spawnPoint?.let { send(SetSpawnPosition(SetSpawnPosition.PLAYER, it)) }
+        spawnBed?.let { bed -> send(SetSpawnPosition(SetSpawnPosition.PLAYER, bedStand ?: bed, bed)) }
+        viewers().showSleepers(world)
         showSavedItems()
         showSavedEffects()
         log.info("{} joined the game", player?.displayName)
@@ -4749,6 +4907,7 @@ class Session(
      * around them it doesn't have.
      */
     fun teleport(feet: Vec3, yaw: Float, pitch: Float) {
+        wake()
         leaveVehicle(land = false)
         position = Vec3(feet.x, feet.y + PLAYER_EYE_HEIGHT, feet.z)
         this.yaw = yaw
@@ -5432,6 +5591,15 @@ class Session(
      * rain put out their fire. They see what changes of their breath and fire.
      * Run once a tick.
      */
+    /** The head of the bed the player sleeps in, and where they stood as they got in. */
+    internal var sleepingIn: BlockPos? = null
+        private set
+    private var enteredBed: Vec3? = null
+
+    /** The bed the player respawns at, by its head, which takes the place of a `/spawnpoint` spot, and where they stood as they set it. */
+    private var spawnBed: BlockPos? = null
+    private var bedStand: BlockPos? = null
+
     /** The ticks since the player rested, as the game keeps them for its phantoms. */
     internal var sinceRest = 0
         private set
@@ -5439,8 +5607,8 @@ class Session(
     fun tickHealth() {
         if (state != State.IN_GAME || dead) return
         aliveTicks++
-        // The ticks since they rested, which phantoms come by, back to one without doInsomnia. Kore has no sleeping yet.
-        if (gameMode != GameMode.SPECTATOR) sinceRest = if (!world.rules.doInsomnia) 1 else (sinceRest + 1).coerceAtMost(Int.MAX_VALUE - 1)
+        // The ticks since they rested, which phantoms come by, back to one asleep or without doInsomnia.
+        if (gameMode != GameMode.SPECTATOR) sinceRest = if (sleepingIn != null || !world.rules.doInsomnia) 1 else (sinceRest + 1).coerceAtMost(Int.MAX_VALUE - 1)
         vitals.tick()
         val flags = playerFlags()
         val air = vitals.air
@@ -5640,6 +5808,7 @@ class Session(
      * screen says how they died, and waits for them to respawn.
      */
     private fun die(cause: String, killer: String? = null, weapon: String? = null) {
+        wake()
         val message = if (killer != null && weapon != null) "$cause.item" else cause
         val parameters = listOfNotNull(name, killer, weapon.takeIf { killer != null })
         leaveVehicle(land = false)
@@ -5706,6 +5875,19 @@ class Session(
 
     /** Where the player respawns, at their eyes: the middle of their spawn point, or of the world's spawn. */
     private fun spawnEyes(): Vec3 {
+        // A bed's spawn stands them up beside it; one found gone is forgotten, and one boxed in kept, the world's spawn taking its place.
+        spawnBed?.let { head ->
+            when (val found = world.bedRespawn(head)) {
+                is BedRespawn.At -> return Vec3(found.feet.x, found.feet.y + PLAYER_EYE_HEIGHT, found.feet.z)
+                BedRespawn.Blocked -> bedMessage(BED_NOT_VALID, grey = false)
+                BedRespawn.Gone -> {
+                    bedMessage(BED_NOT_VALID, grey = false)
+                    spawnBed = null
+                    bedStand = null
+                }
+            }
+            return world.spawn.let { Vec3(it.x + 0.5f, it.y + PLAYER_EYE_HEIGHT, it.z + 0.5f) }
+        }
         val spawn = spawnPoint ?: world.spawn
         return Vec3(spawn.x + 0.5f, spawn.y + PLAYER_EYE_HEIGHT, spawn.z + 0.5f)
     }
@@ -5713,6 +5895,8 @@ class Session(
     /** Sets where the player respawns, as `/spawnpoint` does, or, for null, back to the world's spawn. */
     fun setSpawnPoint(pos: BlockPos?) {
         spawnPoint = pos
+        spawnBed = null
+        bedStand = null
         tell(SetSpawnPosition(SetSpawnPosition.PLAYER, pos ?: world.spawn))
     }
 
@@ -5854,6 +6038,13 @@ class Session(
             .putInt("PlayerLevel", experience.level)
             .putFloat("PlayerLevelProgress", experience.progress)
             .apply { spawnPoint?.let { putInt("SpawnX", it.x).putInt("SpawnY", it.y).putInt("SpawnZ", it.z) } }
+            .apply {
+                spawnBed?.let { bed ->
+                    val stand = bedStand ?: bed
+                    putInt("SpawnBlockPositionX", bed.x).putInt("SpawnBlockPositionY", bed.y).putInt("SpawnBlockPositionZ", bed.z)
+                    putInt("SpawnX", stand.x).putInt("SpawnY", stand.y).putInt("SpawnZ", stand.z)
+                }
+            }
             .putList("Attributes", NbtType.COMPOUND, savedAttributes())
             .putShort("Air", vitals.air.coerceAtLeast(0).toShort())
             .putShort("Fire", vitals.fireTicks.toShort())
@@ -5913,7 +6104,14 @@ class Session(
             }
         }
         experience = PlayerExperience(data.getInt("PlayerLevel", 0).coerceAtLeast(0), data.getFloat("PlayerLevelProgress", 0f).coerceIn(0f, 1f))
-        if (listOf("SpawnX", "SpawnY", "SpawnZ").all(data::containsKey)) spawnPoint = BlockPos(data.getInt("SpawnX"), data.getInt("SpawnY"), data.getInt("SpawnZ"))
+        // A bed's spawn, if one's saved, takes the place of a /spawnpoint spot.
+        val bed = listOf("SpawnBlockPositionX", "SpawnBlockPositionY", "SpawnBlockPositionZ")
+        if (bed.all(data::containsKey) && bed.none { data.getInt(it) == Int.MIN_VALUE }) {
+            spawnBed = BlockPos(data.getInt(bed[0]), data.getInt(bed[1]), data.getInt(bed[2]))
+            if (listOf("SpawnX", "SpawnY", "SpawnZ").all(data::containsKey)) bedStand = BlockPos(data.getInt("SpawnX"), data.getInt("SpawnY"), data.getInt("SpawnZ"))
+        } else if (listOf("SpawnX", "SpawnY", "SpawnZ").all(data::containsKey)) {
+            spawnPoint = BlockPos(data.getInt("SpawnX"), data.getInt("SpawnY"), data.getInt("SpawnZ"))
+        }
         restoreEffects(data.getList("ActiveEffects", NbtType.COMPOUND, emptyList()))
         sinceRest = data.getInt("TimeSinceRest", 0).coerceAtLeast(0)
         val attributes = data.getList("Attributes", NbtType.COMPOUND, emptyList()).associateBy { it.getString("Name") }
@@ -5977,6 +6175,7 @@ class Session(
         if (state != State.IN_GAME) return
         closeWindow(reply = false)
         leaveVehicle(land = false)
+        wake()
         // A player who leaves dead comes back as if they'd respawned.
         if (dead) {
             position = spawnEyes()
@@ -5985,6 +6184,8 @@ class Session(
         }
         game.players.save(identity.uuid, savedData())
         state = State.CLOSED
+        // One fewer online, the share that must sleep may be fewer too.
+        viewers().showSleepers(world)
         if (!announce) return log.debug("{} left as the server stopped", identity.displayName)
         log.info("{} left the game", identity.displayName)
         tellEveryone(Text(Text.TRANSLATION, LEFT, parameters = listOf(identity.displayName), needsTranslation = true))
@@ -6728,6 +6929,40 @@ private fun FlatWorld.mapData(map: MapData, patch: MapPatch?) = ClientboundMapIt
  * filling with rain or snow, and daylight detectors changing. They hear the time once a second. Run once a tick,
  * before redstone, which answers what the sky powered.
  */
+/**
+ * The sleep count on the bed screens of those of these players in bed,
+ * the only ones who see it: whether one may sleep, how many must, and how
+ * many do.
+ */
+internal fun Collection<Session>.showSleepers(world: FlatWorld) {
+    val online = filter { it.isInGame }
+    val asleep = online.filter { it.sleepingIn != null }
+    if (asleep.isEmpty()) return
+    val needed = world.sleepersNeeded(online.size)
+    val data = org.cloudburstmc.nbt.NbtMap.builder().putInt("ableToSleep", 1).putInt("overworldPlayerCount", needed).putInt("sleepingPlayerCount", world.sleepers.beds.size).build()
+    asleep.forEach { it.tell(LevelEventGeneric(LevelEventGeneric.SLEEPING_PLAYERS, data)) }
+}
+
+/**
+ * Ends the night once enough of those online have slept long enough, as
+ * the game's ServerPlayerSleepManager: the clock goes on to sunrise, the
+ * rain stops, and everyone gets up. Run once a tick.
+ */
+internal fun Collection<Session>.tickSleep(game: GameData) {
+    val world = game.world
+    val sleepers = world.sleepers
+    // Whoever's gone is asleep no longer.
+    sleepers.beds.keys.retainAll(filter { it.isInGame && it.sleepingIn != null }.mapTo(HashSet()) { it.entityId })
+    if (sleepers.beds.isEmpty()) return
+    sleepers.asleepFor++
+    val online = count { it.isInGame }
+    if (sleepers.asleepFor < SLEEP_TICKS || sleepers.beds.size < world.sleepersNeeded(online) || !world.maySleep()) return
+    world.skipNight(game.random)
+    forEach { it.showTime() }
+    forEach { it.showWeather() }
+    filter { it.sleepingIn != null }.forEach { it.wake() }
+}
+
 internal fun Collection<Session>.tickSky(game: GameData) {
     val world = game.world
     val sky = world.tickSky(filter { it.isInGame }.map { it.feet.toBlockPos().chunk })
@@ -6882,6 +7117,7 @@ class Sessions(
         sessions.values.showAround(game.world.tickItems().map { it.toBlockPos() to LevelSoundEvent(FIZZ, it, -1) })
         sessions.values.tickMachines(game)
         sessions.values.tickSky(game)
+        sessions.values.tickSleep(game)
         sessions.values.tickGrowth(game, dropItems = config.gameMode != GameMode.CREATIVE)
         sessions.values.tickPower(game)
         sessions.values.forEach { it.tickHealth() }
