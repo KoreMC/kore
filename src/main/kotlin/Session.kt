@@ -5422,7 +5422,8 @@ class Session(
 
     /**
      * The player using a spawn egg of [kind] on the face [face] of the block
-     * [use] clicks: the mob appears in the space beyond it, standing on
+     * [use] clicks: the mob appears in the space beyond it, or in the water
+     * clicked, standing on
      * whatever's there, facing the player, unless mobs are switched off or
      * it's out of reach. Outside creative, the egg is used up.
      */
@@ -5431,7 +5432,8 @@ class Session(
         if (use.repeated || !world.features.mobs || !inReach(use.position)) return
         // Only survival and creative players hatch eggs, as in BDS, whatever CanPlaceOn says.
         if (gameMode != GameMode.SURVIVAL && gameMode != GameMode.CREATIVE) return
-        val at = use.position.side(face)
+        // Water clicked has the mob hatch in it, as BDS does; anything else, in the space beyond the face clicked.
+        val at = if (world.stateAt(use.position)?.liquid != null) use.position else use.position.side(face)
         val ground = world.collisionAt(at).maxOfOrNull { it.max[1] }?.toFloat() ?: at.y.toFloat()
         // It faces any way, as BDS turns it, and wears the name the egg was given.
         val mob = world.spawnMob(kind, Vec3(at.x + 0.5f, ground, at.z + 0.5f), game.random.nextFloat() * 360f, random = game.random)

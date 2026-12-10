@@ -167,7 +167,7 @@ Each release, newest first, with the client version it's for. What's done since 
   goes with it as it transforms, and is saved as BDS saves it
 - Spawn eggs as BDS has them: the mob hatches facing any way, and adventure players hatch nothing. One used on its own kind brings
   a baby, over its feet, only for those whose file has `spawn_egg_interaction`. A dispenser hatches a spawn egg's mob just out of
-  its front
+  its front. One clicked on water hatches its mob in the water, as BDS does; one used in the air hatches nothing
 - Guardians and elder guardians, ported from Basalt: they swim about near home and go for players, squid and axolotls
   they can see within 16 blocks. Stopping and staring, a guardian charges its beam for four seconds, an elder for three, then
   hits with its attack and 1 magic damage on top, which no grace after a hurt holds off: 2 more on hard, and 2 more from an

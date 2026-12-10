@@ -1019,6 +1019,22 @@ class SessionTest {
     }
 
     @Test
+    fun `a spawn egg clicked on water hatches in the water, but used in the air hatches nothing, as in BDS`() {
+        spawn()
+        session.give(ItemStack(cowEgg, 2))
+        world[BlockPos(1, -64, 0)] = water[0]
+        // Looking straight at the water, but using the egg in the air.
+        session.teleport(Vec3(0.5f, -62.38f, 0.5f), yaw = -90f, pitch = 45f)
+        clientSends(usesInAir(held = COW_EGG_ITEM))
+        assertTrue(world.mobs.isEmpty())
+
+        clientSends(placeBlock(against = BlockPos(1, -64, 0), face = 1, slot = 0, held = COW_EGG_ITEM))
+        val cow = world.mobs.single()
+        assertEquals(Vec3(1.5f, -64f, 0.5f), cow.position)
+        assertEquals(1, session.heldStack?.count)
+    }
+
+    @Test
     fun `a renamed name tag names a mob and is used up, but one with no name does nothing`() {
         assumeGameData()
         world.entities = vanillaData.entities
@@ -2205,6 +2221,14 @@ class SessionTest {
             .heldItem(held, 1)
             .writeFloatLE(standing.x).writeFloatLE(standing.y).writeFloatLE(standing.z)
             .writeFloatLE(0f).writeFloatLE(0f).writeFloatLE(0f)
+            .writeVarUInt(0).writeBoolean(false).writeByte(0),
+    )
+
+    /** Uses the item [held], in hotbar slot 0, in the air, with no legacy request, as throwing a snowball does. */
+    private fun usesInAir(held: Int) = ByteBufUtil.getBytes(
+        Unpooled.buffer().writeVarUInt(30).writeVarInt(0).writeBoolean(false).writeVarUInt(2).writeVarUInt(0)
+            .writeVarInt(1).writeByte(1).writeBlockPos(BlockPos(0, 0, 0)).writeByte(255).writeVarInt(0).writeByte(0).heldItem(held, 1)
+            .writeZero(24)
             .writeVarUInt(0).writeBoolean(false).writeByte(0),
     )
 
