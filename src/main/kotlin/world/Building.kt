@@ -261,6 +261,8 @@ fun FlatWorld.place(block: BlockState, clicked: BlockPos, face: Face, clickY: Fl
 
     val placed = listOfNotNull(target, second?.first)
     placed.forEach { at -> blockEntityFor(stateAt(at) ?: return@forEach, at, placer, item)?.let { setBlockEntity(at, it) } }
+    // An egg put down starts waiting to hatch.
+    placed.forEach(::eggLaid)
     return placed + when {
         RAIL_DIRECTION in state.properties -> railPlaced(target, placer.facing)
         state.isChest -> pairChest(target)

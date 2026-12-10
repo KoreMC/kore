@@ -372,6 +372,10 @@ data class Traits(
     val knockback: Pair<Float, Float>? = null,
     /** `minecraft:flocking`. */
     val flocking: Flocking? = null,
+    /** `minecraft:drying_out_timer`: how long it lasts out of water, as an axolotl or dolphin. */
+    val dryingOut: DryingOut? = null,
+    /** `minecraft:damage_over_time`: the hurt, and the ticks between. */
+    val damageOverTime: Pair<Float, Int>? = null,
     /** `minecraft:entity_sensor`: its subsensors, each firing its event when the count of those round it its filters pass is within bounds. */
     val entitySensor: EntitySensor? = null,
     /** `minecraft:trail`, unshaped: the block it leaves, the filter where, and the offset turned to its facing. */
@@ -531,6 +535,13 @@ data class Traits(
                 trail = get("minecraft:trail")?.obj?.let(::trail),
                 entitySensor = get("minecraft:entity_sensor")?.obj?.let(::entitySensor),
                 flocking = get("minecraft:flocking")?.obj?.let(Flocking::parse),
+                dryingOut = get("minecraft:drying_out_timer")?.obj?.let { d ->
+                    DryingOut(
+                        (d["total_time"].float(0f) * 20).toInt(), (d["water_bottle_refill_time"].float(0f) * 20).toInt(),
+                        Trigger.parse(d["dried_out_event"]), Trigger.parse(d["stopped_drying_out_event"]), Trigger.parse(d["recover_after_dried_out_event"]),
+                    )
+                },
+                damageOverTime = get("minecraft:damage_over_time")?.obj?.let { d -> d["damage_per_hurt"].int(1).toFloat() to (d["time_between_hurt"].float(0f) * 20).toInt() },
                 knockback = get("minecraft:apply_knockback_rules")?.obj?.get("presets").objects().firstOrNull()?.let {
                     it["horizontal_power"].float(0f) to it["vertical_power"].float(0f)
                 },

@@ -107,8 +107,21 @@ Each release, newest first, with the client version it's for. What's done since 
 - Cod, salmon, pufferfish and tropical fish, which wander, idle and swim about the water, flop about on land, and gather
   into flocks that steer together. A tropical fish shows its second colour
 - Squid and glow squid, which swim about the water, dive and drift out of it, flee who hurt them and squirt ink
-- Tadpoles, which swim about, panic and follow slime balls; growing into frogs waits for the frog
+- Tadpoles, which swim about, panic and follow slime balls, and grow into frogs
 - Bats, which flutter about the air by `float_wander`
+- Frogs, which swim with the amphibious move control, get out of the water, croak now and then, leap from block to block, and
+  catch small slimes with their tongue, leaving a slimeball. A pregnant one lays frogspawn on the water, which hatches two to six
+  tadpoles
+- Turtles, which make for the water and back to land, and have a home where they first came into the world. Two in love make a
+  pregnancy, not a baby: the pregnant one heads home, digs, and lays one to four eggs on sand, which crack before dawn and hatch
+  baby turtles whose home is there. Eggs a player puts down hatch too
+- Axolotls, which swim, idle and dry out on land, and play dead when hurt in water, regenerating as they lie still
+- Dolphins, which swim with their own move control, breach, swim beside swimming and boating players, and swim up to the surface
+  when short of air
+- Mobs breathe, as Basalt's do: under water, or out of it for what breathes water, a mob's air runs down and it's hurt as it
+  drowns or suffocates. `drying_out_timer` and `damage_over_time` run, and the `in_water_or_rain` filter test is answered
+- A mob's damage sensor now weighs its falls, as a frog's takes 5 off, and filters testing another mob see that mob itself, not
+  only its families, so `is_variant` on the other passes
 - Endermen, witches, zombie villagers and slimes join the monsters that appear in the dark, and in swamps the bogged among the
   skeletons. Mobs' `hurt_on_condition` hurts them, as water does an enderman
 - Picking a mob gives its spawn egg, as picking a block gives the block: from the inventory, or in creative, a new one

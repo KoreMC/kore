@@ -53,6 +53,19 @@ object Goals {
             "float_wander" -> FloatWanderGoal(v)
             "squid_idle", "squid_dive", "squid_out_of_water", "squid_move_away_from_ground", "squid_flee" -> SquidGoal(behavior.name, v)
             "follow_flock" -> FollowFlockGoal(v.at("speed").float(0.1f))
+            "move_to_water" -> MoveToLiquidGoal(v, Fluid.WATER)
+            "move_to_lava" -> MoveToLiquidGoal(v, Fluid.LAVA)
+            "move_to_liquid" -> MoveToLiquidGoal(v, null)
+            "move_to_land" -> MoveToLandGoal(v)
+            "croak" -> CroakGoal(v)
+            "eat_mob" -> EatMobGoal(v)
+            "jump_to_block" -> JumpToBlockGoal(v)
+            "lay_egg" -> LayEggGoal(v)
+            "go_home" -> GoHomeGoal(v)
+            "play_dead" -> PlayDeadGoal(v)
+            "swim_up_for_breath" -> SwimUpForBreathGoal(v)
+            "random_breach" -> RandomBreachGoal(v)
+            "swim_with_entity" -> SwimWithEntityGoal(v)
             "swim_wander" -> SwimWanderGoal(v)
             "random_swim" -> RandomSwimGoal(v)
             "silverfish_wake_up_friends" -> SilverfishWakeGoal()
@@ -76,6 +89,8 @@ object Goals {
     fun runs(name: String) = name in setOf("float", "panic", "breed", "tempt", "follow_parent", "random_stroll", "look_at_player", "random_look_around", "eat_block", "avoid_mob_type", "raid_garden", "controlled_by_player", "run_around_like_crazy", "player_ride_tamed", "random_look_around_and_sit", "nearest_attackable_target", "hurt_by_target", "melee_attack", "melee_box_attack", "ranged_attack", "flee_sun", "leap_at_target", "swell", "drink_potion", "nearest_prioritized_attackable_target", "slime_keep_on_jumping", "slime_float", "slime_random_direction", "slime_attack", "take_block", "place_block", "silverfish_merge_with_stone", "silverfish_wake_up_friends", "find_mount", "mount_pathing", "move_towards_target", "stomp_attack", "skeleton_horse_trap",
     "swim_idle", "swim_wander", "random_swim", "follow_flock", "float_wander",
     "squid_idle", "squid_dive", "squid_out_of_water", "squid_move_away_from_ground", "squid_flee",
+    "move_to_water", "move_to_lava", "move_to_liquid", "move_to_land", "croak", "eat_mob", "jump_to_block", "lay_egg", "go_home", "play_dead",
+    "swim_up_for_breath", "random_breach", "swim_with_entity",
     "move_through_village", "defend_village_target", "move_towards_dwelling_restriction", "offer_flower", "target_when_pushed")
 }
 

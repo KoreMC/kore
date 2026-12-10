@@ -460,6 +460,10 @@ enum class MobKind(
     GLOW_SQUID("minecraft:glow_squid", "Glow Squid", 10f, 0.8f, 0.8f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     TADPOLE("minecraft:tadpole", "Tadpole", 6f, 0.8f, 0.6f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     BAT("minecraft:bat", "Bat", 6f, 0.5f, 0.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    FROG("minecraft:frog", "Frog", 10f, 0.5f, 0.55f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    TURTLE("minecraft:turtle", "Turtle", 30f, 1.2f, 0.4f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    AXOLOTL("minecraft:axolotl", "Axolotl", 14f, 0.75f, 0.42f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    DOLPHIN("minecraft:dolphin", "Dolphin", 10f, 0.9f, 0.6f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ;
 
     /** Whether Kore had it before mobs ran their files, so it starts as Kore's always did, grown or a baby, never by chance. */
@@ -941,6 +945,25 @@ class Mob(
             takeUpTraits()
         }
         entitySensorTick(cx)
+        // HomeComponent's home, first where it came into the world.
+        if (home == null && traits.hasComponent("minecraft:home")) home = intArrayOf(kotlin.math.floor(position.x).toInt(), kotlin.math.floor(position.y).toInt(), kotlin.math.floor(position.z).toInt())
+        rainedOn = world.weather.raining && world.mobTerrain.seesSky(kotlin.math.floor(eye[0]).toInt(), kotlin.math.floor(eye[1]).toInt(), kotlin.math.floor(eye[2]).toInt())
+        dryingSense()
+        // DamageOverTimeComponent's tick: the timer starts full, and a dead mob's keeps where it was.
+        val dot = traits.damageOverTime
+        if (dot != decayFrom) {
+            decayFrom = dot
+            decay = dot?.second ?: 0
+        }
+        if (dot != null) {
+            val left = decay - 1
+            if (left > 0) {
+                decay = left
+            } else if (!dead) {
+                decay = dot.second
+                hurt(dot.first, news, cause = "magic")
+            }
+        }
         // A transformation waits out its delay, shaking, as a zombie that's drowning does.
         transformingFor = if (traits.transformation != null) transformingFor + 1 else 0
         val target = brain.target
@@ -994,6 +1017,50 @@ class Mob(
                 fuse = 0
                 reshaped = true
             }
+        }
+    }
+
+    /**
+     * `minecraft:drying_out_timer`, as Basalt's: a timer that comes again
+     * starts full; in water or rain it stops drying out for good, else it
+     * counts down to its dried-out event.
+     */
+    private fun dryingSense() {
+        val timer = traits.dryingOut
+        if (timer != dryingFrom) {
+            dryingFrom = timer
+            drying = null
+        }
+        if (timer == null) return
+        val state = drying ?: org.koremc.entity.Drying(timer.total, org.koremc.entity.Drying.State.DRYING_OUT).also { drying = it }
+        val trigger = org.koremc.entity.dryingTick(timer, state, mover.inWater || rainedOn, !dead && health > 0f, splashed = false) ?: return
+        runTrigger(trigger)
+    }
+
+    /**
+     * `minecraft:breathable`, as Basalt's: out of the water, or breathing
+     * what it's in, its air fills at once; else one goes a tick, and at its
+     * suffocate time it's hurt by 2, drowning or suffocating, and its air
+     * starts over.
+     */
+    private fun breathe(world: FlatWorld, news: MutableList<MobNews>) {
+        val eye = mover.eye()
+        val at = world.mobTerrain.block(kotlin.math.floor(eye[0]).toInt(), kotlin.math.floor(eye[1]).toInt(), kotlin.math.floor(eye[2]).toInt())
+        inSolid = !mover.headInWater && at?.ground == true
+        val b = traits.breathable
+        val breathing = when {
+            mover.headInWater -> b.breathesWater
+            inSolid -> b.breathesSolids
+            else -> b.breathesAir
+        }
+        if (breathing) {
+            air = b.total
+            return
+        }
+        air--
+        if (air <= b.suffocate) {
+            air = 0
+            hurt(2f, news, cause = if (mover.headInWater) "drowning" else "suffocation")
         }
     }
 
@@ -1516,7 +1583,7 @@ class Mob(
 
     /** [seen] as a filter's other. */
     private fun otherOf(seen: Seen): Other = if (seen.mob) {
-        Other.Families(seen.families, seen.id)
+        others(seen.id)?.let { Other.Entity(it, seen.id) } ?: Other.Families(seen.families, seen.id)
     } else {
         Other.Player(object : PlayerView {
             override val heldItem get() = seen.held
@@ -1529,6 +1596,9 @@ class Mob(
         })
     }
 
+    /** The other mobs of its world by ID, which its filters ask of as their `other`. */
+    internal var others: (Long) -> Mob? = { null }
+
     override val lastHurtBy get() = brain.hurtBy?.first
     override val levitating get() = effects.all.containsKey(LEVITATION_ID)
 
@@ -1538,6 +1608,28 @@ class Mob(
     override var flock: org.koremc.entity.Flock? = null
     override val looks get() = listOf(variant, markVariant, colour, traits.colour2 ?: 0)
     override val panicking get() = brain.panicking
+    override val healthNow get() = health
+    override fun effectLevel(effect: Int) = effects.level(effect)
+
+    /** Its air, in ticks: full out of the water, or breathing what it's in; under it, one less a tick. */
+    override var air = run.traits.breathable.total
+        internal set
+
+    /** Its eyes in a block it can't breathe in. */
+    private var inSolid = false
+
+    /** Its home block, with `minecraft:home`: first where it came into the world. */
+    override var home: IntArray? = if (run.traits.hasComponent("minecraft:home")) intArrayOf(kotlin.math.floor(position.x).toInt(), kotlin.math.floor(position.y).toInt(), kotlin.math.floor(position.z).toInt()) else null
+
+    /** Out in the rain under the open sky at its eyes, which `in_water_or_rain` reads. */
+    private var rainedOn = false
+    override val inWaterOrRain get() = mover.inWater || rainedOn
+
+    /** Its drying-out timer, with `minecraft:drying_out_timer`, and the ticks until `damage_over_time` hurts it next. */
+    private var drying: org.koremc.entity.Drying? = null
+    private var dryingFrom: org.koremc.entity.DryingOut? = null
+    private var decay = 0
+    private var decayFrom: Pair<Float, Int>? = null
 
     /** When each `entity_sensor` subsensor may sense next, by world tick. */
     private var senses = LongArray(0)
@@ -1654,6 +1746,8 @@ class Mob(
         burnInDaylight(world, minds.random)
         burn(world, news)
         if (dead) return acts
+        breathe(world, news)
+        if (dead) return acts
         // A bat that isn't resting keeps 0.6 of its rise or fall a tick, as Bat::normalTick.
         if (kind == MobKind.BAT && !resting) mover.velocity[1] *= BAT_LIFT_KEEP
         // A fish out of the water flops about on the ground, as Basalt's fish_step.
@@ -1686,7 +1780,13 @@ class Mob(
         val landed = aiTick(cx)
         sense(world, cx, news)
         if (mover.controls.hopper.hops != hops) reshaped = true
-        if (landed != null && !fallsSafely && landed > SAFE_FALL && world.rules.fallDamage) hurt(ceil(landed - SAFE_FALL), news, cause = "fall")
+        // Its damage sensor weighs a fall's hurt, as a frog's takes 5 off.
+        if (landed != null && !fallsSafely && landed > SAFE_FALL && world.rules.fallDamage) {
+            run.senseDamage("fall", ceil(landed - SAFE_FALL), { Probe(this, probeWorld, Other.Nobody, it) }, health)?.let { sensed ->
+                takeUpTraits()
+                if (sensed.damage > 0f) hurt(sensed.damage, news, cause = "fall")
+            }
+        }
         settle()
         moved = snapped || !before.contentEquals(mover.position) || turned != Triple(mover.yaw, mover.headYaw, mover.pitch)
         return cx.acts
@@ -1760,6 +1860,7 @@ class Mob(
         if (brain.tempted) add(TEMPTED_FLAG)
         if (brain.standing) add(STANDING_FLAG)
         if (mover.nav.swimming) add(SWIMMING_FLAG)
+        addAll(brain.flags)
         if (traits.transformation != null) add(TRANSFORMING_FLAG)
     }
 
@@ -1877,6 +1978,7 @@ class Mob(
         if (byPlayer) hitByPlayerAt = age
         brain.hurtAt = now
         brain.hurtCause = cause
+        brain.hurtAmount = taken
         if (attacker != null) brain.hurtBy = attacker to now
         health = maxOf(0f, health - taken)
         // Hurt by an entity, a squid squirts its ink, as BDS's.
@@ -2177,7 +2279,9 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, playe
     flockTick(random)
     val minds = Minds(mobTerrain, mobFinder, GoalWorld(players, mobs.map { it.kin() }, ++mobTicks, skyDarkness = darkness, mobGriefing = rules.mobGriefing), random)
     val day = (time % DAY_TICKS) !in NIGHT
+    val others: (Long) -> Mob? = ::mobWith
     for (mob in mobs.toList()) {
+        mob.others = others
         mob.sense(difficulty.ordinal, day, climate.temperature)
         if (!mob.geared) gear(mob, items, random)
         if (despawned(mob, players, random)) {
@@ -2304,7 +2408,41 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
         is GoalAct.Raid -> raid(mob, BlockPos(act.x, act.y, act.z), news)
         is GoalAct.TakeBlock -> takeBlock(mob, BlockPos(act.x, act.y, act.z), items, news)
         is GoalAct.PlaceBlock -> placeBlock(mob, BlockPos(act.x, act.y, act.z), news)
+        is GoalAct.Pull -> mobWith(act.target)?.mover?.velocity?.let { act.velocity.copyInto(it) }
+        is GoalAct.EatPrey -> eatPrey(mob, act, items, random)
+        is GoalAct.LayEgg -> layEgg(mob, BlockPos(act.x, act.y, act.z), act.block, act.count, news)
+        is GoalAct.Effect -> EFFECT_KINDS.find { it.id == act.id }?.let { mob.effects.set(EffectLevel(act.id, act.amplifier), act.ticks); mob.reshaped = true }
+        is GoalAct.Dust -> stateAt(BlockPos(act.x, act.y, act.z))?.let { news += MobNews(mob, broke = BlockPos(act.x, act.y, act.z) to it) }
     }
+}
+
+/**
+ * `behavior.eat_mob`'s meal, as Basalt's: the prey is gone and the frog's
+ * table is rolled where it was, the frog the roller and the prey what it
+ * killed, as a magma cube gives a froglight by the frog's variant.
+ */
+private fun FlatWorld.eatPrey(frog: Mob, act: GoalAct.EatPrey, items: ItemStacks, random: Random) {
+    val eaten = mobWith(act.prey) ?: return
+    removeMob(eaten.id)
+    val table = act.table?.takeIf { loot[it] != null } ?: return
+    val at = Vec3(act.at[0], act.at[1], act.at[2])
+    for (drop in loot.roll(table, frog.death(byPlayer = false).copy(killed = eaten.kind.entity), random)) {
+        if (drop.count <= 0) continue
+        val item = items.of(drop.name, drop.count, drop.data) ?: continue
+        spawnItem(item, at, Vec3(random.nextDouble(-0.1, 0.1).toFloat(), 0.2f, random.nextDouble(-0.1, 0.1).toFloat()), pickupDelay = 10)
+    }
+}
+
+/**
+ * `behavior.lay_egg`'s eggs on top of the nest: a turtle egg with
+ * [count] + 1 eggs, or frog spawn, which starts waiting to hatch.
+ */
+private fun FlatWorld.layEgg(mob: Mob, at: BlockPos, block: String, count: Int, news: MutableList<MobNews>) {
+    val eggs = listOf("one_egg", "two_egg", "three_egg", "four_egg").getOrNull(count)
+    val state = (if (eggs != null) blocks.find(block, mapOf("cracked_state" to "no_cracks", "turtle_egg_count" to eggs)) else null) ?: blocks.defaultOf(block) ?: return
+    this[at] = state
+    news += MobNews(mob, changed = at)
+    eggLaid(at)
 }
 
 /**
@@ -2363,6 +2501,15 @@ private fun FlatWorld.breed(mob: Mob, mate: Mob, news: MutableList<MobNews>, ran
         parent.inLove = 0
         parent.breedCooldown = BREED_COOLDOWN
         parent.reshaped = true
+    }
+    // A pregnancy makes no baby: the mob runs its breed event, takes the Pregnant flag, and lays its young as its file says.
+    val breedable = mob.traits.breedable
+    if (breedable?.causesPregnancy == true) {
+        (type ?: breedable.breedType(mob.kind.entity))?.event?.let { mob.runTrigger(it) }
+        mob.brain.setFlag(org.koremc.entity.PREGNANT_FLAG, true)
+        news += MobNews(mob, doing = MobDoing.HEARTS)
+        dropExperience(mob.position, random.nextInt(1, 8))
+        return
     }
     val between = Vec3((mob.position.x + mate.position.x) / 2, maxOf(mob.position.y, mate.position.y), (mob.position.z + mate.position.z) / 2)
     val parent = if (random.nextBoolean()) mob else mate

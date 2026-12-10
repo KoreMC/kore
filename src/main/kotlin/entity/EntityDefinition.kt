@@ -134,12 +134,14 @@ data class EntityDefinition(
     fun traits(state: EntityState): Traits = traitsByGroups.getOrPut(state.groups.toList()) { Traits.of(state.components(this) + classComponents) }
 
     /** What its class adds of its own, as the fish's follow-flock goal. */
-    private val classComponents: List<Pair<String, kotlinx.serialization.json.JsonElement>> = followFlockGoal(identifier)?.let { (priority, speed) ->
+    private val classComponents: List<Pair<String, kotlinx.serialization.json.JsonElement>> = (followFlockGoal(identifier)?.let { (priority, speed) ->
         listOf("minecraft:behavior.follow_flock" to kotlinx.serialization.json.buildJsonObject {
             put("priority", kotlinx.serialization.json.JsonPrimitive(priority))
             put("speed", kotlinx.serialization.json.JsonPrimitive(speed))
         })
-    } ?: emptyList()
+    } ?: emptyList()) +
+        // The dolphin's file names no movement.* component, but its class steers it with the dolphin's own.
+        listOfNotNull(("minecraft:movement.dolphin" to kotlinx.serialization.json.JsonObject(emptyMap())).takeIf { identifier == "minecraft:dolphin" })
 
     /** The version an entity of the kind is saved at once every upgrade has run. */
     val version: Int get() = upgrades.lastOrNull()?.version ?: 0

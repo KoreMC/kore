@@ -33,6 +33,8 @@ data class Death(
     val vehicle: String? = null,
     /** The world's time, whose moon the regional difficulty counts. */
     val time: Long = 0,
+    /** What the roller killed, by identifier, as a frog rolls its table for what it ate. */
+    val killed: String? = null,
 )
 
 /** One stack a roll gives: an item by today's name, how many, and its data, a suspicious stew's kind, if a function set it. */
@@ -41,6 +43,7 @@ data class Drop(val name: String, val count: Int, val data: Int = 0, val durabil
 internal sealed interface Condition {
     data object KilledByPlayer : Condition
     data class KilledBy(val kind: String) : Condition
+    data class Killed(val kind: String) : Condition
     data class Chance(val chance: Float) : Condition
     data class LootingChance(val chance: Float, val per: Float) : Condition
     data class DifficultyChance(val by: List<Float>) : Condition
@@ -168,6 +171,7 @@ private fun condition(value: JsonElement): Condition {
     return when (o["condition"].text?.removePrefix("minecraft:")) {
         "killed_by_player", "killed_by_player_or_pets" -> Condition.KilledByPlayer
         "killed_by_entity" -> Condition.KilledBy(o["entity_type"].text.orEmpty())
+        "entity_killed" -> Condition.Killed(o["entity_type"].text.orEmpty())
         "random_chance" -> Condition.Chance(float("chance", 1f))
         "random_chance_with_looting" -> Condition.LootingChance(float("chance", 1f), float("looting_multiplier", 0f))
         "random_difficulty_chance" -> {
@@ -298,6 +302,7 @@ private fun passes(conditions: List<Condition>, death: Death, random: Random) = 
     when (condition) {
         Condition.KilledByPlayer -> death.byPlayer
         is Condition.KilledBy -> death.killer == condition.kind
+        is Condition.Killed -> death.killed == condition.kind
         is Condition.Chance -> condition.chance >= 1f || random.nextFloat() < condition.chance
         is Condition.LootingChance -> random.nextFloat() < condition.chance + condition.per * death.looting
         is Condition.DifficultyChance -> condition.by[death.difficulty.coerceIn(0, 3)].let { it >= 1f || random.nextFloat() < it }

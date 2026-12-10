@@ -17,6 +17,8 @@ interface EntityView {
     val inLava: Boolean get() = false
     /** Whether it touches water: in it, or out in the rain. */
     val inContactWithWater: Boolean get() = inWater
+    /** In water, or out in the rain under the open sky at its eyes. */
+    val inWaterOrRain: Boolean get() = inWater
     val onFire: Boolean get() = false
     val onGround: Boolean get() = true
     val riding: Boolean get() = false
@@ -76,7 +78,7 @@ interface PlayerView {
 sealed interface Other {
     data object Nobody : Other
     data class Player(val player: PlayerView) : Other
-    data class Entity(val entity: EntityView) : Other
+    data class Entity(val entity: EntityView, val id: Long? = null) : Other
     data class Family(val family: String) : Other
     /** A mob a goal sees, known only by its families. */
     data class Families(val families: List<String>, val id: Long? = null) : Other
@@ -190,6 +192,7 @@ class Probe(
     private fun otherId(): Long? = when (other) {
         is Other.Player -> other.player.id
         is Other.Families -> other.id
+        is Other.Entity -> other.id
         else -> null
     }
 
@@ -224,6 +227,7 @@ class Probe(
             "is_panicking" -> subject?.let { flag(it.panicking) } ?: player?.let { flag(false) }
             "in_lava" -> subject?.let { flag(it.inLava) }
             "in_contact_with_water" -> subject?.let { flag(it.inContactWithWater) }
+            "in_water_or_rain" -> subject?.let { flag(it.inWaterOrRain) }
             "on_fire" -> subject?.let { flag(it.onFire) }
             "on_ground" -> subject?.let { flag(it.onGround) }
             "has_target" -> subject?.let { flag(it.hasTarget) }

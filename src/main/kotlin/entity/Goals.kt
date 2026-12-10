@@ -41,6 +41,9 @@ data class Seen(
     val sneaking: Boolean = false,
     val riding: Boolean = false,
     val spectator: Boolean = false,
+    /** A player swimming, and how they move a tick, as a dolphin swimming beside them reads. */
+    val swimming: Boolean = false,
+    val motion: FloatArray = FloatArray(3),
     /** Its pitch and yaw, which a tempted mob that scares reads. */
     val pitch: Float = 0f,
     val yaw: Float = 0f,
@@ -124,6 +127,16 @@ sealed interface GoalAct {
     data class Ride(val vehicle: Long) : GoalAct
     /** `behavior.raid_garden` eats from the crop at a block: it grows back a stage. */
     data class Raid(val x: Int, val y: Int, val z: Int) : GoalAct
+    /** `behavior.eat_mob`'s tongue pulls [target] in at [velocity]. */
+    data class Pull(val target: Long, val velocity: FloatArray) : GoalAct
+    /** `behavior.eat_mob` ate [prey]: it's gone, and [table] is rolled at [at]. */
+    data class EatPrey(val prey: Long, val table: String?, val at: FloatArray) : GoalAct
+    /** `behavior.lay_egg` lays [block] at a spot: a turtle egg with [count] + 1 eggs. */
+    data class LayEgg(val x: Int, val y: Int, val z: Int, val block: String, val count: Int) : GoalAct
+    /** An effect on the mob itself, as `play_dead`'s regeneration. */
+    data class Effect(val id: Int, val ticks: Int, val amplifier: Int = 0) : GoalAct
+    /** The block-breaking particles of the block at a spot, as `lay_egg` digs. */
+    data class Dust(val x: Int, val y: Int, val z: Int) : GoalAct
 }
 
 /** The world as a mob's goals see it this tick. */
@@ -185,6 +198,16 @@ interface GoalMob {
 
     /** Whether it sits, as a camel does, and its sitting down or getting up. */
     val sitting: Boolean get() = false
+    /** Its health now. */
+    val healthNow: Float get() = 1f
+    /** Its air, in ticks, which `swim_up_for_breath` watches. */
+    val air: Int get() = 300
+    /** Its home block, with `minecraft:home`. */
+    var home: IntArray?
+        get() = null
+        set(_) {}
+    /** The level of an effect on it, 0 for none. */
+    fun effectLevel(effect: Int): Int = 0
     /** Its box's width and height. */
     val width: Float get() = 0.6f
     val height: Float get() = 1.8f
@@ -234,6 +257,16 @@ class Brain {
     var standing = false
     /** Who it means to attack, by entity ID, as its target goals chose. */
     var target: Long? = null
+    /** How much the last hurt took. */
+    var hurtAmount = 0f
+    /** The actor flags its goals raise, as a frog's croaking or a turtle's pregnancy. */
+    val flags = HashSet<Int>()
+
+    fun setFlag(flag: Int, on: Boolean) {
+        if (on) flags += flag else flags -= flag
+    }
+
+    fun flag(flag: Int) = flag in flags
     internal var goals: List<GoalEntry> = emptyList()
     /** The behaviours its goals were made from, to tell when its components change. */
     internal var madeFrom: List<Behavior>? = null

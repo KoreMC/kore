@@ -102,6 +102,9 @@ enum class BlockUpdate {
 
     /** Fire burning what's around it, spreading or burning out. */
     FIRE,
+
+    /** A turtle egg cracking or hatching, or frog spawn hatching. */
+    HATCH,
 }
 
 /**
@@ -126,6 +129,7 @@ internal val BlockState.dueFor: List<BlockUpdate>
             isLectern -> BlockUpdate.LECTERN
             isLivingCoral -> BlockUpdate.CORAL
             name == BIG_DRIPLEAF -> BlockUpdate.TILT
+            name == org.koremc.entity.TURTLE_EGG || name == org.koremc.entity.FROG_SPAWN_BLOCK -> BlockUpdate.HATCH
             name.endsWith("button") -> BlockUpdate.BUTTON
             name == COMPOSTER -> BlockUpdate.COMPOST
             rodPowered -> BlockUpdate.ROD
@@ -420,6 +424,7 @@ fun FlatWorld.tickBlocks(random: Random = Random.Default): Changes {
             BlockUpdate.SONG -> endSong(at)
             BlockUpdate.ROD -> if (endRodPower(at, state)) reshaped += at
             BlockUpdate.FIRE -> changed += tickFire(at, state, random)
+            BlockUpdate.HATCH -> hatchTick(at, sounds, events, changed, random)
         }
     }
     if (features.liquids) changed += fillFromAbove(since, events)

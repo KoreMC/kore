@@ -317,6 +317,8 @@ private fun savedMob(mob: Mob, id: Long): NbtMap {
         .putBoolean("Sheared", mob.sheared)
         .putInt("InLove", mob.inLove)
         .putInt("BreedCooldown", mob.breedCooldown)
+        .putBoolean("IsPregnant", mob.brain.flag(org.koremc.entity.PREGNANT_FLAG))
+        .apply { mob.home?.let { putList("HomePos", NbtType.FLOAT, it.map(Int::toFloat)) } }
         .putShort("Fire", minOf(mob.fireTicks, Short.MAX_VALUE.toInt()).toShort())
         .putFloat("FallDistance", mob.fallDistance)
         .putBoolean("Persistent", !mob.despawns)
@@ -373,6 +375,8 @@ private fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, ve
         data.getInt("BreedCooldown", 0), data.getShort("Fire", 0).toInt(),
     )
     mob.fallDistance = data.getFloat("FallDistance", 0f)
+    if (data.getBoolean("IsPregnant", false)) mob.brain.setFlag(org.koremc.entity.PREGNANT_FLAG, true)
+    data.getList("HomePos", NbtType.FLOAT, emptyList()).takeIf { it.size == 3 }?.let { p -> mob.home = IntArray(3) { kotlin.math.floor(p[it]).toInt() } }
     if (velocity.y != 0f || velocity.x != 0f || velocity.z != 0f) mob.knockedTo(velocity)
 }
 

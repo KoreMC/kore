@@ -982,6 +982,195 @@ class MobsTest {
         assertTrue(flops > 3, "it flopped $flops times")
     }
 
+    /**
+     * Stone two high over 24 by 24 blocks, with a pond two deep in its
+     * middle, 8 across from 6 to 13: land stands at [ground] + 2.
+     */
+    private fun shore() {
+        val water = world.blocks.defaultOf("minecraft:water")!!
+        val stone = world.blocks.defaultOf("minecraft:stone")!!
+        val g = ground.toInt()
+        for (x in 0 until 24) for (z in 0 until 24) for (y in 0..1) {
+            world[BlockPos(x, g + y, z)] = if (x in 6..13 && z in 6..13) water else stone
+        }
+    }
+
+    private fun inPond(p: Vec3) = p.x in 6f..14f && p.z in 6f..14f && p.y < ground + 2f
+
+    @Test
+    fun `a frog in a pond swims out onto the land`() {
+        shore()
+        val frog = world.spawnMob(MobKind.FROG, Vec3(9.5f, ground + 0.5f, 9.5f), random = Random(1))
+        assertEquals("amphibious", frog.traits.movement)
+        var out = -1
+        for (t in 0 until 1200) {
+            world.tickMobs(items, Random(t))
+            if (!inPond(frog.position) && !frog.mover.inWater) {
+                out = t
+                break
+            }
+        }
+        assertTrue(out >= 0, "it got out: ${frog.position}")
+    }
+
+    @Test
+    fun `a turtle on land heads for the water`() {
+        shore()
+        val turtle = world.spawnMob(MobKind.TURTLE, Vec3(2.5f, ground + 2f, 9.5f), random = Random(1))
+        assertNotNull(turtle.home, "it has a home where it came into the world")
+        var wet = -1
+        for (t in 0 until 1200) {
+            world.tickMobs(items, Random(t))
+            if (turtle.mover.inWater) {
+                wet = t
+                break
+            }
+        }
+        assertTrue(wet >= 0, "it reached the water: ${turtle.position}")
+    }
+
+    @Test
+    fun `a frog croaks now and then, and leaps about`() {
+        val frog = world.spawnMob(MobKind.FROG, Vec3(8.5f, ground, 8.5f), random = Random(1))
+        var croaked = false
+        var leapt = false
+        for (t in 0 until 800) {
+            world.tickMobs(items, Random(t))
+            if (frog.brain.flag(org.koremc.entity.CROAKING_FLAG)) croaked = true
+            if (frog.brain.flag(org.koremc.entity.JUMP_GOAL_FLAG)) leapt = true
+        }
+        assertTrue(croaked, "it croaked")
+        assertTrue(leapt, "it leapt to a block")
+        assertEquals(frog.maxHealth, frog.health, "its leaps didn't hurt it")
+    }
+
+    @Test
+    fun `a frog eats a small slime and leaves a slimeball`() {
+        val frog = world.spawnMob(MobKind.FROG, Vec3(8.5f, ground, 8.5f), random = Random(1))
+        val slime = world.spawnMob(MobKind.SLIME, Vec3(11.5f, ground, 8.5f), random = Random(2))
+        slime.runEvent("spawn_small")
+        slime.health = slime.maxHealth
+        assertEquals(1, slime.traits.variant)
+        var eaten = -1
+        for (t in 0 until 600) {
+            world.tickMobs(items, Random(t))
+            if (world.mobWith(slime.id) == null) {
+                eaten = t
+                break
+            }
+        }
+        assertTrue(eaten >= 0, "the slime was eaten: frog at ${frog.position}, slime at ${slime.position}")
+        assertTrue(world.items.any { it.stack.item.name == "minecraft:slime_ball" }, "a slimeball dropped: ${world.items.map { it.stack.item.name }}")
+    }
+
+    @Test
+    fun `turtles in love make a pregnancy, not a baby, and a turtle egg hatches baby turtles at dawn`() {
+        val a = world.spawnMob(MobKind.TURTLE, Vec3(8.5f, ground, 8.5f), random = Random(1))
+        val b = world.spawnMob(MobKind.TURTLE, Vec3(9.5f, ground, 8.5f), random = Random(2))
+        a.inLove = 600
+        b.inLove = 600
+        for (t in 0 until 200) world.tickMobs(items, Random(t))
+        assertTrue(a.inLove == 0 && b.inLove == 0, "they bred")
+        assertEquals(2, world.mobs.count { it.kind == MobKind.TURTLE }, "no baby came")
+        val pregnant = listOf(a, b).filter { it.brain.flag(org.koremc.entity.PREGNANT_FLAG) }
+        assertEquals(1, pregnant.size, "one is pregnant")
+        assertTrue(pregnant.single().traits.behaviors.any { it.name == "go_home" }, "and heads home")
+
+        val sand = world.blocks.defaultOf("minecraft:sand")!!
+        val at = BlockPos(20, ground.toInt() + 1, 20)
+        world[BlockPos(20, ground.toInt(), 20)] = sand
+        world[at] = world.blocks.find("minecraft:turtle_egg", mapOf("turtle_egg_count" to "two_egg", "cracked_state" to "no_cracks"))!!
+        world.eggLaid(at)
+        world.time = 21500
+        val before = world.mobs.count { it.kind == MobKind.TURTLE }
+        for (t in 0 until 6000) {
+            world.tickBlocks(Random(t))
+            if (world.stateAt(at)?.name != "minecraft:turtle_egg") break
+        }
+        val babies = world.mobs.filter { it.kind == MobKind.TURTLE }.drop(before)
+        assertEquals(2, babies.size, "two eggs, two turtles")
+        assertTrue(babies.all { it.baby && it.home?.contentEquals(intArrayOf(at.x, at.y, at.z)) == true }, "babies, at home by the eggs")
+    }
+
+    @Test
+    fun `a pregnant frog lays spawn on the water, which hatches tadpoles`() {
+        shore()
+        val frog = world.spawnMob(MobKind.FROG, Vec3(4.5f, ground + 2f, 9.5f), random = Random(1))
+        frog.brain.setFlag(org.koremc.entity.PREGNANT_FLAG, true)
+        frog.runEvent("become_pregnant")
+        assertTrue(frog.traits.behaviors.any { it.name == "lay_egg" })
+        var spawn: BlockPos? = null
+        for (t in 0 until 2400) {
+            world.tickMobs(items, Random(t))
+            spawn = (6..13).flatMap { x -> (6..13).map { z -> BlockPos(x, ground.toInt() + 2, z) } }.firstOrNull { world.stateAt(it)?.name == "minecraft:frog_spawn" }
+            if (spawn != null) break
+        }
+        assertNotNull(spawn, "it laid spawn: frog at ${frog.position}")
+        assertFalse(frog.brain.flag(org.koremc.entity.PREGNANT_FLAG), "it's no longer pregnant")
+        val before = world.mobs.count { it.kind == MobKind.TADPOLE }
+        for (t in 0 until 12100) {
+            world.tickBlocks(Random(t))
+            if (world.stateAt(spawn)?.name != "minecraft:frog_spawn") break
+        }
+        val tadpoles = world.mobs.count { it.kind == MobKind.TADPOLE } - before
+        assertTrue(tadpoles in 2..6, "two to six tadpoles hatched: $tadpoles")
+    }
+
+    @Test
+    fun `a dolphin short of air swims up to the surface`() {
+        pool()
+        val dolphin = world.spawnMob(MobKind.DOLPHIN, Vec3(12.5f, ground + 1f, 12.5f), random = Random(1))
+        assertEquals("dolphin", dolphin.traits.movement)
+        // Its four minutes of air nearly gone.
+        dolphin.air = 160
+        var rose = false
+        var top = ground
+        for (t in 0 until 300) {
+            world.tickMobs(items, Random(t))
+            if (dolphin.brain.goals().any { (goal, running) -> running && goal is org.koremc.entity.SwimUpForBreathGoal }) rose = true
+            top = maxOf(top, dolphin.position.y)
+        }
+        assertTrue(rose, "it swam up for breath")
+        assertTrue(top >= ground + 6.5f, "it reached the surface: ${top - ground}")
+    }
+
+    @Test
+    fun `a hurt axolotl in water plays dead, regenerating`() {
+        pool()
+        val axolotl = world.spawnMob(MobKind.AXOLOTL, Vec3(12.5f, ground + 1f, 12.5f), random = Random(1))
+        for (t in 0 until 5) world.tickMobs(items, Random(t))
+        axolotl.hurt(7f, mutableListOf(), attacker = 1001)
+        var dead = false
+        for (t in 0 until 5) {
+            world.tickMobs(items, Random(10 + t))
+            if (axolotl.brain.flag(org.koremc.entity.PLAYING_DEAD_FLAG)) dead = true
+        }
+        assertTrue(dead, "it plays dead")
+        assertNotNull(axolotl.effects[Effect.REGENERATION], "it regenerates")
+    }
+
+    @Test
+    fun `a grown tadpole becomes a frog`() {
+        pool()
+        val tadpole = world.spawnMob(MobKind.TADPOLE, Vec3(12.5f, ground + 4f, 12.5f), random = Random(1))
+        tadpole.runEvent("ageable_grow_up")
+        var frog: Mob? = null
+        for (t in 0 until 40) {
+            world.tickMobs(items, Random(t))
+            frog = world.mobs.firstOrNull { it.kind == MobKind.FROG }
+            if (frog != null) break
+        }
+        assertNotNull(frog, "it became a frog")
+        assertNull(world.mobWith(tadpole.id), "the tadpole is gone")
+    }
+
+    @Test
+    fun `a fish out of water runs out of air and is hurt`() {
+        val cod = world.spawnMob(MobKind.COD, Vec3(8.5f, ground, 8.5f), random = Random(1))
+        for (t in 0 until 320) world.tickMobs(items, Random(t))
+        assertTrue(cod.health < cod.maxHealth, "it suffocated: ${cod.health}, air ${cod.air}")
+    }
+
     @Test
     fun `an armadillo rolls up when a player sprints near, and unrolls once they're gone, showing its state`() {
         val armadillo = world.spawnMob(MobKind.ARMADILLO, Vec3(8.5f, ground, 8.5f), random = Random(1))

@@ -53,7 +53,7 @@ internal class MoveToBlock(val speed: Float, radius: Float) {
     var reached = false
         private set
     private var last = IntArray(3)
-    private var aim = FloatArray(3)
+    var aim = FloatArray(3)
     private val offset = floatArrayOf(0f, 1f, 0f)
 
     /** The base's start test without the search: a rest after being stuck, then every interval to twice it. */
@@ -79,6 +79,11 @@ internal class MoveToBlock(val speed: Float, radius: Float) {
 
     fun begin(mob: GoalMob, cx: GoalContext) {
         mob.mover.moveTo(cx.finder, cx.terrain, targetPos(), speed)
+        beginFrom(mob)
+    }
+
+    /** The start after a goal's own walk. */
+    fun beginFrom(mob: GoalMob) {
         last = floorOf3(mob.mover.position)
         tries = 0
         stay = 0
@@ -135,6 +140,29 @@ internal class MoveToBlock(val speed: Float, radius: Float) {
         return found
     }
 
+    /**
+     * The search_count form: that many random spots around it, each the
+     * block under a spot [range] across and [height] up or down, the nearest
+     * that passes kept.
+     */
+    fun findRandom(mob: GoalMob, cx: GoalContext, range: Int, height: Int, count: Int, valid: (IntArray) -> Boolean): Boolean {
+        val from = floorOf3(mob.mover.position)
+        var found = false
+        var best = FAR
+        repeat(count) {
+            val p = mob.randomPosition(cx, range, height, collision = true, tries = 1) ?: return@repeat
+            val at = floorOf3(floatArrayOf(p[0], p[1] - 1f, p[2]))
+            if (!valid(at)) return@repeat
+            val d = blockDist2(from, at)
+            if (best > d && reachable(mob, cx, at)) {
+                aim = floatArrayOf(at[0].toFloat(), at[1].toFloat(), at[2].toFloat())
+                found = true
+                best = d
+            }
+        }
+        return found
+    }
+
     fun retryIn(ticks: Int) {
         nextStart = ticks
     }
@@ -149,7 +177,7 @@ internal class MoveToBlock(val speed: Float, radius: Float) {
      * again every 100 ticks or when the last is done, resting when the new
      * path starts where the last did.
      */
-    fun tick(mob: GoalMob, cx: GoalContext) {
+    fun tick(mob: GoalMob, cx: GoalContext, walk: (GoalMob, GoalContext) -> Unit = { m, c -> m.mover.moveTo(c.finder, c.terrain, targetPos(), speed) }) {
         val p = mob.mover.position
         if (dist2(targetPos(), floatArrayOf(p[0], p[1] + mob.mover.height * 0.5f, p[2])) <= radius2) {
             reached = true
@@ -159,7 +187,7 @@ internal class MoveToBlock(val speed: Float, radius: Float) {
         reached = false
         tries++
         if (!mob.mover.nav.done && tries % REPATH != 0) return
-        mob.mover.moveTo(cx.finder, cx.terrain, targetPos(), speed)
+        walk(mob, cx)
         val start = mob.mover.nav.path.firstOrNull()?.let { intArrayOf(it.x, it.y, it.z) }
         val stuck = when {
             start == null -> mob.mover.nav.done
@@ -180,6 +208,39 @@ internal class MoveToBlock(val speed: Float, radius: Float) {
         private const val REST = 8 * 20
         private const val FAR = 99999.99f
     }
+}
+
+/**
+ * BDS's region block search, after Basalt: every block within [height] up
+ * and down of [c] and a circle of [range] across that [wanted] keeps, the
+ * block itself and then the liquid in it, chunk by chunk, with its squared
+ * distance.
+ */
+internal fun regionSearch(terrain: Terrain, c: IntArray, range: Int, height: Int, wanted: (BlockFacts) -> Boolean): List<Pair<IntArray, Int>> {
+    val r = range
+    val h = height
+    val low = maxOf(c[1] - h, terrain.bottom)
+    val high = minOf(c[1] + h, terrain.top - 1)
+    val hits = ArrayList<Pair<IntArray, Int>>()
+    for (chunkX in ((c[0] - r) shr 4)..((c[0] + r) shr 4)) for (chunkZ in ((c[2] - r) shr 4)..((c[2] + r) shr 4)) {
+        for (section in ((c[1] - h) shr 4)..((c[1] + h) shr 4)) for (layer in 0..1) {
+            val ox = chunkX shl 4
+            val oy = section shl 4
+            val oz = chunkZ shl 4
+            for (x in maxOf(ox, c[0] - r)..minOf(ox + 15, c[0] + r)) for (z in maxOf(oz, c[2] - r)..minOf(oz + 15, c[2] + r)) {
+                val dx = x - c[0]
+                val dz = z - c[2]
+                if (dx * dx + dz * dz > r * r) continue
+                for (y in maxOf(oy, low)..minOf(oy + 15, high)) {
+                    val block = (if (layer == 0) terrain.block(x, y, z) else terrain.fluid(x, y, z)?.takeIf { terrain.block(x, y, z)?.fluid == null }) ?: continue
+                    if (layer == 1 && block.isAir || !wanted(block)) continue
+                    val dy = y - c[1]
+                    hits += intArrayOf(x, y, z) to dx * dx + dy * dy + dz * dz
+                }
+            }
+        }
+    }
+    return hits
 }
 
 /** One of `behavior.avoid_mob_type`'s entity types: who, how far it's noticed, and how fast it's fled. */

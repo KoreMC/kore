@@ -4280,6 +4280,7 @@ class Session(
         creative = gameMode == GameMode.CREATIVE, uuid = player?.uuid?.toString().orEmpty(),
         effects = effects.all.keys.mapNotNullTo(HashSet()) { id -> EFFECT_KINDS.find { it.id == id }?.name },
         sprinting = sprinting, sneaking = sneaking, riding = riding != null, spectator = gameMode == GameMode.SPECTATOR,
+        swimming = swimming, motion = floatArrayOf(delta.x, delta.y, delta.z),
     )
 
     private fun look() = Look(

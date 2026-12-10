@@ -185,6 +185,8 @@ fun Mover.moveControl() {
         traits.movement == "jump" -> slimeControl()
         // movement.sway is the swim control plus a sway every vanilla fish sets to nothing.
         traits.movement == "swim" || traits.movement == "sway" -> swimControl()
+        traits.movement == "dolphin" -> dolphinControl()
+        traits.movement == "amphibious" && inWater -> amphibiousControl()
         else -> basicControl()
     }
 }
@@ -373,6 +375,69 @@ private fun Mover.swimControl() {
     if (inWater && hasGravity() && traits.body.sinks && !noSink) velocity[1] += 0.02f
     val eye = eye()
     lookAt(floatArrayOf(dx / d * 2f + position[0], eye[1] + dy / d, dz / d * 2f + position[2]), 10f, 40f)
+}
+
+/**
+ * The dolphin's move control, as Basalt's dolphin_control: it turns to
+ * where it's going 10 degrees a tick, its head and body with it, looks
+ * along the slope there, at most 85 degrees up or down, and swims along
+ * its pitch.
+ */
+private fun Mover.dolphinControl() {
+    val wanted = controls.wanted ?: run {
+        input.fill(0f)
+        controls.moveSpeed = 0f
+        return
+    }
+    controls.wanted = null
+    val modifier = controls.wantedSpeed
+    val dx = wanted[0] - position[0]
+    val dy = wanted[1] - position[1]
+    val dz = wanted[2] - position[2]
+    if (sqrt(dx * dx + dy * dy + dz * dz) < 0.000_000_25f) return
+    yaw = approach(yaw, atan2(dz, dx) * DEGREES - 90f, 10f)
+    bodyYaw = yaw
+    headYaw = yaw
+    val s = speed() * modifier
+    controls.moveSpeed = s
+    val flat = sqrt(dx * dx + dz * dz)
+    val slope = (atan2(dy, flat) * DEGREES).coerceIn(-85f, 85f)
+    // The look control turns the pitch to what it is shown, from the breathing point.
+    val from = breathingPoint()
+    val hx = if (flat > 0f) dx / flat else 0f
+    val hz = if (flat > 0f) dz / flat else 0f
+    val rise = kotlin.math.tan(slope / DEGREES)
+    lookAt(floatArrayOf(from[0] + hx, from[1] + rise, from[2] + hz), 10f, 5f)
+    val p = pitch / DEGREES
+    input[0] = 0f
+    input[1] = -sin(p) * s
+    input[2] = cos(p) * s
+}
+
+/**
+ * `minecraft:movement.amphibious` in water, as Basalt's
+ * amphibious_control: it swims along its path at its underwater speed,
+ * lifted or sunk towards the next node.
+ */
+private fun Mover.amphibiousControl() {
+    val wanted = controls.wanted
+    if (wanted == null || nav.done) {
+        controls.moveSpeed = 0f
+        input[2] = 0f
+        return
+    }
+    val modifier = controls.wantedSpeed
+    val half = height * 0.5f
+    val dx = wanted[0] - position[0]
+    val dy = wanted[1] - position[1]
+    val dz = wanted[2] - position[2]
+    val up = dy + if (dy > 0f) half else -half
+    val rise = up / sqrt(dz * dz + (dx * dx + up * up))
+    yaw = approach(yaw, atan2(dz, dx) * DEGREES - 90f, MAX_TURN)
+    bodyYaw = yaw
+    val speed = moveSpeedTo(wanted, modifier * traits.body.underwater)
+    input[2] = speed
+    velocity[1] += speed * rise * 0.1f
 }
 
 /** Its breathing point: up its box by a share of its height and forward by one of its width, turned with its body. */

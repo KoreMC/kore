@@ -142,8 +142,19 @@ class Mover(traits: Traits, x: Float, y: Float, z: Float, val kind: String = "")
     internal val breath: FloatArray = breathOf(kind)
     private val wingFlap = kind == "minecraft:chicken" || kind == "minecraft:parrot"
 
-    val width get() = traits.scaledWidth
-    val height get() = traits.scaledHeight
+    val width get() = traits.scaledWidth * (boxScale ?: 1f)
+    val height get() = traits.scaledHeight * (boxScale ?: 1f)
+
+    /** What `jump_to_block` shrinks its box by while it leaps, or null for its own size. */
+    var boxScale: Float? = null
+        private set
+
+    /** Shrinks its box by [scale] for a leap, or back to its own size for null, keeping its middle where it was. */
+    fun jumpBox(scale: Float?) {
+        val before = height
+        boxScale = scale
+        position[1] += (before - height) * 0.5f
+    }
 
     /** It bumped into something sideways this tick. */
     val bumped get() = horizontal[0] || horizontal[1]
