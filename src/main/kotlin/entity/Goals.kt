@@ -117,6 +117,10 @@ sealed interface GoalAct {
     /** `behavior.melee_attack` hits [target]. */
     /** A hit at [target]; a box attack's starts its anger over, as BDS shows: an enderman stays angry while it keeps hitting. */
     data class Melee(val target: Long, val boxed: Boolean = false) : GoalAct
+    /** `behavior.guardian_attack`'s charged beam on [target]: the attack damage, then magic damage, more on hard and for an elder. */
+    data class GuardianBeam(val target: Long, val magic: Int, val hardExtra: Int, val elderExtra: Int) : GoalAct
+    /** An actor event the mob plays, by its number, as a guardian's beam sound. */
+    data class ActorEvent(val event: Int) : GoalAct
     /** `behavior.ranged_attack` shoots at the point [at], the middle of its target, [target]. */
     data class Shoot(val at: FloatArray, val target: Long) : GoalAct
     /** A sound event, by name, at the mob. */

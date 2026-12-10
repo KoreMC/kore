@@ -599,6 +599,16 @@ private const val PLAYER_FLAG_SLEEP: Byte = 0x2
 /** How far over the spot beside the bed a sleeper is stood up. */
 private const val STAND_LIFT = 0.1f
 
+/** What a still guardian's spikes do to whoever hits it. */
+private const val GUARDIAN_SPIKES = 2f
+
+/** An elder guardian's curse: Mining Fatigue III for 6000 ticks, kept if 1200 are left, over 50 blocks, with its actor event. */
+private const val CURSE_LEVEL = 2
+private const val CURSE_TICKS = 6000
+private const val CURSE_KEPT = 1200
+private const val ELDER_CURSE_REACH = 50f
+private const val ELDER_CURSE_EVENT = 35
+
 private const val COMPRESSION_THRESHOLD = 256
 
 /** How long the game's tick is. */
@@ -4453,6 +4463,34 @@ class Session(
         if (attack.effectSeconds > 0f) giveEffect(EffectLevel(effect.id), (attack.effectSeconds * TICKS_PER_SECOND).toInt(), ambient = false)
     }
 
+    /** A mob, [by], hit by [guardian]'s spikes. */
+    internal fun spikeMob(by: Long, guardian: Mob) {
+        val attacker = world.mobWith(by) ?: return
+        val news = mutableListOf<MobNews>()
+        attacker.hurt(GUARDIAN_SPIKES, news, attacker = guardian.id, cause = "thorns")
+        viewers().showMobNews(news)
+    }
+
+    /** Hurts the player by [amount] of [cause] past the grace after their last hurt, as a guardian's beam's magic does. */
+    internal fun hurtPastGrace(amount: Float, cause: DamageCause) {
+        vitals.endGrace()
+        hurt(amount, cause)
+    }
+
+    /**
+     * An elder guardian's curse, as the game's Guardian: Mining Fatigue III
+     * for five minutes, unless one as strong with a minute or more left is
+     * on them already, and the elder's face across their screen, with its
+     * sound. Only those in survival or adventure are cursed.
+     */
+    internal fun cursedByElder() {
+        if (dead || gameMode == GameMode.CREATIVE || gameMode == GameMode.SPECTATOR) return
+        val had = effects[Effect.MINING_FATIGUE]
+        if (had != null && had.amplifier >= CURSE_LEVEL && (had.ticksLeft >= CURSE_KEPT || had.ticksLeft == INFINITE_EFFECT)) return
+        giveEffect(EffectLevel(Effect.MINING_FATIGUE, CURSE_LEVEL), CURSE_TICKS, ambient = false)
+        send(ActorEvent(entityId, ELDER_CURSE_EVENT, 0))
+    }
+
     /** The player as mobs' minds see them: where they stand, what they hold, and whether they can be seen. */
     internal fun seenByMobs() = Seen(
         entityId, floatArrayOf(feet.x, feet.y, feet.z), held = heldStack?.item?.name ?: AIR, offhand = inventory.offhand[0]?.stack?.item?.name ?: AIR,
@@ -6487,8 +6525,10 @@ private const val MOB_EYES = 0.85f
 /** A sheep's colour, which the client shows of a sheep only. */
 internal val Mob.shownColour get() = colour.takeIf { kind == MobKind.SHEEP || traits.colour != null || colour != 0 }
 
-/** The flags of [mob]'s own: a baby's, a sheared sheep's, one in love's and one burning's. */
+/** The flags of [mob]'s own: a baby's, a sheared sheep's, one in love's, one burning's, and a guardian's. */
 internal fun flagsOf(mob: Mob) = setOfNotNull(
+    ActorFlag.ELDER.takeIf { mob.kind == MobKind.ELDER_GUARDIAN },
+    ActorFlag.MOVING.takeIf { mob.isGuardian && mob.guardianMoving },
     ActorFlag.SPRINTING.takeIf { mob.sprinting },
     ActorFlag.STANDING.takeIf { mob.standing },
     ActorFlag.BABY.takeIf { mob.baby },
@@ -6548,8 +6588,28 @@ private const val SHAKE_STOP_EVENT = 79
 /** The actor event for a squid's ink cloud, which the client draws. */
 private const val SQUID_INK_EVENT = 15
 
+/**
+ * What guardians did to those about them: a still one's spikes hurt
+ * whoever hit it close up, 2 as thorns, and an elder's curse reaches the
+ * players within 50 blocks.
+ */
+private fun Collection<Session>.guardianNews(news: List<MobNews>) {
+    for (told in news) {
+        told.spiked?.let { by ->
+            val player = find { it.entityId == by && it.isInGame }
+            if (player != null) player.hurt(GUARDIAN_SPIKES, DamageCause.THORNS)
+            else firstOrNull { it.isInGame }?.spikeMob(by, told.mob)
+        }
+        if (told.curse) {
+            val at = told.mob.position
+            filter { it.isInGame && it.feet.distanceTo(at) < ELDER_CURSE_REACH }.forEach { it.cursedByElder() }
+        }
+    }
+}
+
 internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
     if (news.isEmpty()) return
+    guardianNews(news)
     showAround(
         news.flatMap { told ->
             val mob = told.mob
@@ -6580,6 +6640,7 @@ internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
                 told.particle?.let { at to SpawnParticleEffect(it, mob.position) },
                 told.chew?.let { at to ActorEvent(mob.id, ActorEvent.EATING_ITEM, it) },
                 told.event?.let { (event, where, data) -> at to LevelEvent(event, where, data) },
+                told.actorEvent?.let { at to ActorEvent(mob.id, it, 0) },
             ) + told.teleportedFrom?.let { from ->
                 // An enderman's teleport is heard where it left and where it landed.
                 listOf(from.toBlockPos() to LevelEvent(ENDERMAN_TELEPORT_EVENT, from, 0), at to LevelEvent(ENDERMAN_TELEPORT_EVENT, mob.position, 0))
@@ -6620,8 +6681,18 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
         when {
             ram != null && player != null -> player.rammedBy(hit.mob, ram, game.random)
             ram != null -> world.mobWith(target)?.let { world.ramMob(hit.mob, it, ram, game.random, struck) }
-            player != null -> player.hitByMob(hit.mob, game.random)
-            else -> world.mobWith(target)?.let { world.mobHitsMob(hit.mob, it, game.random, struck) }
+            player != null -> {
+                player.hitByMob(hit.mob, game.random)
+                // A guardian's beam's magic damage comes on top, whatever grace the hit started.
+                hit.magic?.let { player.hurtPastGrace(it, DamageCause.MAGIC) }
+            }
+            else -> world.mobWith(target)?.let { victim ->
+                world.mobHitsMob(hit.mob, victim, game.random, struck)
+                hit.magic?.let { magic ->
+                    victim.endGrace()
+                    victim.hurt(magic, struck, attacker = hit.mob.id, cause = "magic")
+                }
+            }
         }
     }
     showMobNews(struck)

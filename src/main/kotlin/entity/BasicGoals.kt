@@ -85,6 +85,7 @@ object Goals {
             "follow_owner" -> FollowOwnerGoal(v)
             "circle_around_anchor" -> CircleAroundAnchorGoal(v)
             "swoop_attack" -> SwoopAttackGoal(v)
+            "guardian_attack" -> GuardianAttackGoal(v)
             "stay_near_noteblock" -> StayNearNoteblockGoal(v)
             "go_and_give_items_to_noteblock" -> GiveToNoteblockGoal(v)
             "go_and_give_items_to_owner" -> GiveToOwnerGoal(v)
@@ -130,7 +131,7 @@ object Goals {
     "squid_idle", "squid_dive", "squid_out_of_water", "squid_move_away_from_ground", "squid_flee",
     "move_to_water", "move_to_lava", "move_to_liquid", "move_to_land", "croak", "eat_mob", "jump_to_block", "lay_egg", "go_home", "play_dead",
     "swim_up_for_breath", "random_breach", "swim_with_entity",
-    "stay_while_sitting", "follow_owner", "circle_around_anchor", "swoop_attack", "stay_near_noteblock", "go_and_give_items_to_noteblock", "go_and_give_items_to_owner", "random_fly", "random_hover", "follow_mob", "move_to_block", "move_towards_home_restriction", "timer_flag_1", "timer_flag_2", "timer_flag_3", "teleport_to_owner", "owner_hurt_by_target", "owner_hurt_target", "beg", "ocelotattack", "ocelot_sit_on_block", "ram_attack",
+    "stay_while_sitting", "follow_owner", "circle_around_anchor", "swoop_attack", "guardian_attack", "stay_near_noteblock", "go_and_give_items_to_noteblock", "go_and_give_items_to_owner", "random_fly", "random_hover", "follow_mob", "move_to_block", "move_towards_home_restriction", "timer_flag_1", "timer_flag_2", "timer_flag_3", "teleport_to_owner", "owner_hurt_by_target", "owner_hurt_target", "beg", "ocelotattack", "ocelot_sit_on_block", "ram_attack",
     "pet_sleep_with_owner", "drop_item_for",
     "nap", "find_cover", "stalk_and_pounce_on_target", "eat_carried_item", "defend_trusted_target", "pickup_items", "equip_item", "stroll_towards_village",
     "lay_down", "scared", "sneeze", "random_sitting", "roll", "snacking",

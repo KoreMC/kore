@@ -162,6 +162,12 @@ Each release, newest first, with the client version it's for. What's done since 
   and now and then swoop down and bite, pulling up when hurt or bumped. They burn by day and keep away from cats. They come
   at night over players who haven't rested in three days, 20 to 34 blocks up, as the game counts it with `doInsomnia`.
   Each player's time since they rested is saved with them, and sleeping, or the game rule off, resets it
+- Guardians and elder guardians, ported from Basalt: they swim about near home and go for players, squid and axolotls
+  they can see within 16 blocks. Stopping and staring, a guardian charges its beam for four seconds, an elder for three, then
+  hits with its attack and 1 magic damage on top, which no grace after a hurt holds off: 2 more on hard, and 2 more from an
+  elder. Hit close up while it's still, its spikes hurt back for 2. Out of water it flops about. Every five seconds an elder
+  curses the survival and adventure players within 50 blocks with Mining Fatigue III for five minutes, its face across their
+  screen. With no ocean monuments yet, they come only by `/summon`
 - Sleeping in beds, ported from Basalt: using a bed sets the player's spawn beside it, saved as BDS saves it, and at night or in
   a thunderstorm lies them down, unless it's too far, boxed in, someone else's, under water, or a monster is within 8 blocks
   (but on peaceful, or in creative). Others see them lie in it, and those awake are told how many more must sleep. Once enough

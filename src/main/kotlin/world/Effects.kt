@@ -5,6 +5,7 @@ object Effect {
     const val SPEED = 1
     const val SLOWNESS = 2
     const val HASTE = 3
+    const val MINING_FATIGUE = 4
     const val STRENGTH = 5
     const val JUMP_BOOST = 8
     const val INSTANT_HEALTH = 6

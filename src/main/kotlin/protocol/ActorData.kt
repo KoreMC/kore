@@ -112,6 +112,10 @@ enum class ActorFlag(val bit: Int) {
     SHEARED(31),
     /** Flying with an elytra. */
     GLIDING(32),
+    /** An elder guardian's: its beam's quicker and stronger. */
+    ELDER(33),
+    /** A guardian on its way somewhere, which keeps its spikes in. */
+    MOVING(34),
     /** Without this, the client counts the player's air down as though they were underwater. */
     BREATHING(35),
     /** A thrown potion that's lingering, which the client draws as one. */

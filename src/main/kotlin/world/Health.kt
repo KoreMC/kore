@@ -179,6 +179,12 @@ class Vitals {
         return true
     }
 
+    /** Ends the grace after the last hurt, as a guardian's beam's magic goes past it. */
+    fun endGrace() {
+        grace = 0
+        lastHurt = 0f
+    }
+
     /** Counts the grace after a hurt down a tick. */
     fun tick() {
         if (grace > 0) grace--

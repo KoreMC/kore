@@ -2168,6 +2168,79 @@ class MobsTest {
         assertFalse(camel.dashCooling)
     }
 
+
+    @Test
+    fun `a guardian stares a player down, its beam charging, then hits them with magic on top`() {
+        pool()
+        val guardian = world.spawnMob(MobKind.GUARDIAN, Vec3(4.5f, ground + 3f, 12.5f), random = Random(1))
+        val player = Seen(1000, floatArrayOf(13.5f, ground + 3f, 12.5f))
+        var sound: Int? = null
+        var beam: Int? = null
+        var magic: Float? = null
+        for (t in 0 until 400) {
+            val news = world.tickMobs(items, Random(t), listOf(player))
+            if (sound == null && news.any { it.mob === guardian && it.actorEvent == org.koremc.entity.GUARDIAN_BEAM_EVENT }) sound = t
+            news.firstOrNull { it.mob === guardian && it.hit == 1000L }?.let {
+                beam = t
+                magic = it.magic
+            }
+            if (beam != null) break
+        }
+        val heard = assertNotNull(sound, "its beam's sound")
+        val hit = assertNotNull(beam, "its beam hit")
+        assertEquals(80, hit - heard, "charged 80 ticks from its sound")
+        assertEquals(1f, magic, "1 magic on normal")
+        assertNull(guardian.brain.target, "it lets go of its target, to charge again")
+    }
+
+    @Test
+    fun `an elder guardian's beam is quicker and stronger, and it curses the players near`() {
+        pool()
+        world.difficulty = org.koremc.protocol.Difficulty.HARD
+        val elder = world.spawnMob(MobKind.ELDER_GUARDIAN, Vec3(4.5f, ground + 3f, 12.5f), random = Random(1))
+        assertTrue(org.koremc.protocol.ActorFlag.ELDER in org.koremc.flagsOf(elder))
+        val player = Seen(1000, floatArrayOf(13.5f, ground + 3f, 12.5f))
+        var sound: Int? = null
+        var beam: Pair<Int, Float?>? = null
+        var curses = 0
+        for (t in 0 until 400) {
+            val news = world.tickMobs(items, Random(t), listOf(player))
+            if (sound == null && news.any { it.mob === elder && it.actorEvent == org.koremc.entity.GUARDIAN_BEAM_EVENT }) sound = t
+            curses += news.count { it.mob === elder && it.curse }
+            if (beam == null) news.firstOrNull { it.mob === elder && it.hit == 1000L }?.let { beam = t to it.magic }
+        }
+        val (hit, magic) = assertNotNull(beam, "its beam hit")
+        assertEquals(60, hit - assertNotNull(sound))
+        assertEquals(1f + 2f + 2f, magic, "1, 2 more on hard, 2 more for an elder")
+        assertEquals(4, curses, "every hundred ticks")
+    }
+
+    @Test
+    fun `a still guardian's spikes hurt whoever hits it close up, but not what's shot at it`() {
+        pool()
+        val guardian = world.spawnMob(MobKind.GUARDIAN, Vec3(4.5f, ground + 3f, 12.5f), random = Random(1))
+        assertFalse(guardian.guardianMoving)
+        val news = mutableListOf<MobNews>()
+        guardian.hurt(1f, news, byPlayer = true, attacker = 1000L)
+        assertEquals(listOf(1000L), news.mapNotNull { it.spiked })
+        news.clear()
+        guardian.endGrace()
+        guardian.hurt(1f, news, byPlayer = true, attacker = 1000L, cause = "projectile")
+        assertTrue(news.none { it.spiked != null })
+    }
+
+    @Test
+    fun `a guardian on dry ground flops about`() {
+        val guardian = world.spawnMob(MobKind.GUARDIAN, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        var highest = ground
+        var flops = 0
+        for (t in 0 until 100) {
+            flops += world.tickMobs(items, Random(t)).count { it.mob === guardian && it.sound == "flop" }
+            highest = maxOf(highest, guardian.position.y)
+        }
+        assertTrue(highest > ground + 0.1f, "it threw itself up: ${highest - ground}")
+        assertTrue(flops > 0, "it flopped")
+    }
     private companion object {
         /** How long a dead mob lies before it's gone, and the cap on animals near a player, as [Mob] has them. */
         const val DYING = 20

@@ -45,6 +45,7 @@ import org.koremc.registry.damage
 import org.koremc.registry.sameKindAs
 import org.koremc.registry.ItemStacks
 import kotlin.math.ceil
+import kotlin.math.floor
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -180,6 +181,14 @@ private const val ATTACK = "attack"
 
 /** A day's ticks, and the part of it that's night, as the `is_daytime` filter has it. */
 private const val DAY_TICKS = 24000L
+
+/** A guardian's flop off the ground out of water: half its 0.42 jump up, and up to 0.4 either way. */
+private const val GUARDIAN_JUMP = 0.42f
+private const val FLOP_UP = 0.5f
+private const val FLOP_SIDE = 0.4f
+
+/** How often an elder guardian curses the players near, in ticks. */
+private const val CURSE_EVERY = 100
 private val NIGHT = 13000L until 23000L
 
 /** Gives [mob] what its file's equipment table rolls, as it first appears. */
@@ -470,6 +479,8 @@ enum class MobKind(
     TURTLE("minecraft:turtle", "Turtle", 30f, 1.2f, 0.4f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     AXOLOTL("minecraft:axolotl", "Axolotl", 14f, 0.75f, 0.42f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     DOLPHIN("minecraft:dolphin", "Dolphin", 10f, 0.9f, 0.6f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    GUARDIAN("minecraft:guardian", "Guardian", 30f, 0.85f, 0.85f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    ELDER_GUARDIAN("minecraft:elder_guardian", "Elder Guardian", 80f, 1.99f, 1.99f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     WOLF("minecraft:wolf", "Wolf", 8f, 0.6f, 0.8f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     CAT("minecraft:cat", "Cat", 10f, 0.6f, 0.7f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     OCELOT("minecraft:ocelot", "Ocelot", 10f, 0.6f, 0.7f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
@@ -534,6 +545,14 @@ class MobNews(
     val chew: Int? = null,
     /** A level event at a point, as a panda's sneeze: the event, where, and its data. */
     val event: Triple<Int, Vec3, Int>? = null,
+    /** An actor event it plays, by number, as a guardian's beam sound. */
+    val actorEvent: Int? = null,
+    /** Magic damage on top of its hit on [hit], which no grace after a hurt holds off, as a guardian's beam. */
+    val magic: Float? = null,
+    /** Who its spikes hurt as they hit it, as a still guardian's. */
+    val spiked: Long? = null,
+    /** An elder guardian's curse on the players about it. */
+    val curse: Boolean = false,
 )
 
 /** An explosion a mob set off, as a creeper's: where, how strong, whether it sets fires, and whether it breaks blocks. */
@@ -2184,6 +2203,7 @@ class Mob(
                 reshaped = true
             }
         }
+        if (isGuardian) guardianTick(world, cx.random, news)
         sense(world, cx, news)
         if (mover.controls.hopper.hops != hops) reshaped = true
         // Its damage sensor weighs a fall's hurt, as a frog's takes 5 off.
@@ -2438,6 +2458,8 @@ class Mob(
      */
     internal fun hurt(damage: Float, news: MutableList<MobNews>, byPlayer: Boolean = false, attacker: Long? = null, cause: String = "entity_attack"): Boolean {
         if (dead || damage <= 0) return false
+        // A still guardian's spikes hurt whoever hits it close up, before it takes the hit.
+        if (attacker != null && cause == "entity_attack" && isGuardian && !guardianMoving) news += MobNews(this, spiked = attacker)
         // What it wears softens a blow, an arrow or a blast, as a player's does.
         val softened = if (cause in ARMOURED_CAUSES && worn.any { it != null }) damageAfter(damage, DamageCause.MOB, worn.toList(), 0) else damage
         val fresh = sinceHurt >= MOB_GRACE
@@ -2470,6 +2492,49 @@ class Mob(
 
     /** Whether it's still in the grace after its last hurt, when a hit doesn't knock it back. */
     val inGrace get() = sinceHurt < MOB_GRACE
+
+    /** Ends the grace after its last hurt, as a guardian's magic beam goes past it. */
+    internal fun endGrace() {
+        sinceHurt = MOB_GRACE
+        lastDamage = 0f
+    }
+
+    val isGuardian get() = kind == MobKind.GUARDIAN || kind == MobKind.ELDER_GUARDIAN
+
+    /** Whether a guardian's on its way somewhere, which keeps its spikes in. */
+    internal var guardianMoving = false
+        private set
+
+    /** Whether a guardian out of water fell onto a block, which it flops off. */
+    private var flopped = false
+
+    /**
+     * What the game's Guardian adds each tick: its spikes in while it's on
+     * its way somewhere; with a target, its body turned to where its head
+     * looks; out of water, flopping about the ground with none; and an
+     * elder's curse on the players near every five seconds.
+     */
+    private fun guardianTick(world: FlatWorld, random: Random, news: MutableList<MobNews>) {
+        val moving = mover.controls.wanted != null
+        if (moving != guardianMoving) {
+            guardianMoving = moving
+            reshaped = true
+        }
+        if (brain.target != null) mover.yaw = mover.headYaw
+        if (!mover.inWater) {
+            val rising = mover.velocity[1]
+            if (rising > 0f && flopped) news += MobNews(this, sound = "flop")
+            flopped = rising < 0f && world.collisionAt(BlockPos(floor(position.x).toInt(), floor(position.y).toInt() - 1, floor(position.z).toInt())).isNotEmpty()
+            if (brain.target == null && mover.onGround) {
+                mover.velocity[1] += GUARDIAN_JUMP * FLOP_UP
+                mover.velocity[0] += (random.nextFloat() * 2f - 1f) * FLOP_SIDE
+                mover.velocity[2] += (random.nextFloat() * 2f - 1f) * FLOP_SIDE
+                mover.yaw = random.nextFloat() * 360f
+                mover.onGround = false
+            }
+        }
+        if (kind == MobKind.ELDER_GUARDIAN && Math.floorMod(age + id, CURSE_EVERY.toLong()) == 0L) news += MobNews(this, curse = true)
+    }
 
     /**
      * Lightning reaching it, as the game's bolt does: its damage sensor
@@ -2934,6 +2999,11 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
         is GoalAct.Ride -> mobWith(act.vehicle)?.let { rideMob(it, mob, news) } ?: players.firstOrNull { it.id == act.vehicle }?.let { shoulderMount(it, mob) }
         is GoalAct.SpringTrap -> if (!mob.hidden) springTrap(mob, act.player, items, random, news)
         GoalAct.Vanish -> mob.hidden = true
+        is GoalAct.GuardianBeam -> {
+            val magic = act.magic + (if (difficulty == org.koremc.protocol.Difficulty.HARD) act.hardExtra else 0) + act.elderExtra
+            news += MobNews(mob, hit = act.target, magic = magic.toFloat())
+        }
+        is GoalAct.ActorEvent -> news += MobNews(mob, actorEvent = act.event)
         is GoalAct.Melee -> {
             mob.attackedAt = mobTicks
             if (act.boxed) mob.restartAngry(random)
