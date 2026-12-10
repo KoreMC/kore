@@ -162,6 +162,10 @@ Each release, newest first, with the client version it's for. What's done since 
   and now and then swoop down and bite, pulling up when hurt or bumped. They burn by day and keep away from cats. They come
   at night over players who haven't rested in three days, 20 to 34 blocks up, as the game counts it with `doInsomnia`.
   Each player's time since they rested is saved with them, and sleeping, or the game rule off, resets it
+- Paintings, ported from Basalt: one used on the side of a block hangs the biggest picture that fits there, at random
+  among the biggest, as BDS picks one. It comes down when it no longer fits (its wall gone, a block or torch in front
+  of it, checked every 80 to 119 ticks), when hit, or near an explosion, and drops its item, as a BDS probe showed,
+  except when a creative player hits it. Paintings are saved as BDS saves them.
 - Boats, chest boats and bamboo rafts, ported from Basalt: one used on the top of a block with air over it, the water's surface
   too, goes at the point clicked, turned from the player, unless another boat's in the way, and a dispenser puts one on the water
   in front of it. An empty boat floats at the waterline, rocking on the waves, falls where there's no water, slides on ice, and is

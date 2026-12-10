@@ -51,6 +51,7 @@ import org.koremc.protocol.BlockPick
 import org.koremc.protocol.ActorPick
 import org.koremc.protocol.AddLeashKnot
 import org.koremc.protocol.AddBoat
+import org.koremc.protocol.AddPaintingPacket
 import org.koremc.protocol.BookAction
 import org.koremc.protocol.BookEdit
 import org.koremc.protocol.ByteItem
@@ -317,6 +318,12 @@ import org.koremc.world.Machine
 import org.koremc.world.MapData
 import org.koremc.world.Mob
 import org.koremc.world.Boat
+import org.koremc.world.PAINTING
+import org.koremc.world.Painting
+import org.koremc.world.blastPaintings
+import org.koremc.world.placePainting
+import org.koremc.world.takeDownPainting
+import org.koremc.world.tickPaintings
 import org.koremc.world.BOAT_BUOYANCY
 import org.koremc.world.BOAT_HALF_WIDTH
 import org.koremc.world.BOAT_HEIGHT
@@ -3134,6 +3141,7 @@ class Session(
             // A spawn egg is the server's to use, whatever the client foresaw.
             heldSpawnEgg(use)?.let { kind -> Face.of(use.face)?.let { return useSpawnEgg(use, it, kind) } }
             heldBoat(use)?.let { (wood, chest) -> Face.of(use.face)?.let { return useBoatItem(use, it, wood, chest) } }
+            if (heldStack?.item?.takeIf { it.runtimeId == use.heldItem }?.name == PAINTING) Face.of(use.face)?.let { return usePainting(use, it) }
             // Not each time the client tries again, which would scrape copper bare as the button's held.
             if (!use.repeated && clicked != null) useItemOn(use, clicked, blockFirst)
             return
@@ -3428,6 +3436,7 @@ class Session(
         if (stack?.item?.name in BUCKETS) return useBucket(use, face, stack!!)
         heldSpawnEgg(use)?.let { return useSpawnEgg(use, face, it) }
         heldBoat(use)?.let { (wood, chest) -> return useBoatItem(use, face, wood, chest) }
+        if (stack?.item?.name == PAINTING) return usePainting(use, face)
         val block = stack?.let { it.block ?: world.blocks.blockPlacedBy(it.item) }
         val placer = Placer(facing(yaw), yaw, position, sneaking)
         // An item whose block placer names the blocks it goes on goes only on those.
@@ -4073,6 +4082,40 @@ class Session(
         headYaw = packet.headYaw
         delta = Vec3(0f, 0f, 0f)
         onInputs(packet)
+    }
+
+    /** The paintings the client has been shown, by their entity IDs. */
+    private val shownPaintings = HashSet<Long>()
+
+    /** Shows the client the paintings in the chunks it has: those it hasn't seen appear, and those gone go. Run once a tick. */
+    fun syncPaintings() {
+        if (state != State.IN_GAME) return
+        val inView = world.paintings.filter { it.at.toBlockPos().chunk in sentChunks }
+        val ids = inView.mapTo(HashSet()) { it.id }
+        val packets = shownPaintings.filter { it !in ids }.map(::RemoveActor).toMutableList<ServerPacket>()
+        for (painting in inView) if (painting.id !in shownPaintings) {
+            packets += AddPaintingPacket(
+                ProtocolTypes.ActorUniqueID(painting.id), ProtocolTypes.ActorRuntimeID(painting.id),
+                ProtocolTypes.Vec3(painting.position[0], painting.position[1], painting.position[2]), painting.direction, painting.motive.name,
+            )
+        }
+        shownPaintings.retainAll(ids)
+        shownPaintings += ids
+        if (packets.isNotEmpty()) send(*packets.toTypedArray())
+    }
+
+    /**
+     * The player hanging a painting on the side [face] of the block [use]
+     * clicks, as BDS's HangingActorItem does: one of the biggest pictures
+     * that fit there, within reach. Outside creative, the painting is used up.
+     */
+    private fun usePainting(use: ItemUse, face: Face) {
+        if (use.repeated || !inReach(use.position) || gameMode == GameMode.SPECTATOR || gameMode == GameMode.ADVENTURE) return
+        val painting = world.placePainting(use.position, face, game.random) ?: return
+        useUpHeld()
+        val at = use.position
+        showAround(listOf(at to LevelEvent(PAINTING_PLACED, Vec3(at.x.toFloat(), at.y.toFloat(), at.z.toFloat()), 0)))
+        log.debug("{} hung a painting of {} at {}", name, painting.motive.name, at)
     }
 
     /** The boats the client has been shown, by their entity IDs. */
@@ -5223,6 +5266,15 @@ class Session(
         }
         world.boatWith(use.target)?.let { boat ->
             if (use.target in shownBoats && eyes().distanceTo(boat.at) <= BOAT_REACH) hitBoat(boat)
+            return
+        }
+        // Any hit takes a painting down.
+        world.paintingWith(use.target)?.let { painting ->
+            if (use.target in shownPaintings && eyes().distanceTo(painting.at) <= reach) {
+                world.takeDownPainting(painting, drops = gameMode != GameMode.CREATIVE, game.items)
+                showAround(paintingDown(painting, world))
+                log.debug("{} took down a painting of {}", name, painting.motive.name)
+            }
             return
         }
         if (!world.features.combat || !world.rules.pvp) return
@@ -6933,6 +6985,20 @@ internal fun Collection<Session>.tickBoats(game: GameData) {
     if (news.isNotEmpty()) showAround(news.map { it.boat.at.toBlockPos() to LevelSoundEvent(it.sound, it.boat.at, -1, it.boat.identifier, false, it.boat.id) })
 }
 
+/** The level events of a painting hung and taken down, and its break particles. */
+private const val PAINTING_PLACED = 1040
+private const val PAINTING_BROKEN = 1041
+private const val PAINTING_PARTICLES = 2021
+
+/** A painting coming down, as BDS shows it: its sound, and oak planks' bits flying. */
+private fun paintingDown(painting: Painting, world: FlatWorld): List<Pair<BlockPos, ServerPacket>> {
+    val here = painting.at.toBlockPos()
+    return listOfNotNull(
+        here to LevelEvent(PAINTING_BROKEN, painting.at, 0),
+        world.blocks.defaultOf("minecraft:oak_planks")?.let { here to LevelEvent(PAINTING_PARTICLES, painting.at, it.networkId) },
+    )
+}
+
 /** The flag a boat stacks by, and the one, in the second flags, that has the client stand players on it, as BDS sets for both kinds. */
 private const val STACKABLE_FLAG = 37
 private const val COLLIDABLE_FLAG = 121
@@ -6993,6 +7059,8 @@ internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData)
         mob.knockedTo(Vec3(mob.mover.velocity[0] + push.x, mob.mover.velocity[1] + push.y, mob.mover.velocity[2] + push.z))
     }
     showMobNews(news)
+    // It takes down the paintings near it.
+    showAround(world.blastPaintings(blast.at, blast.power, game.items).flatMap { paintingDown(it, world) })
     if (!blast.breaks || !world.rules.mobGriefing) return
     val broken = linkedMapOf<BlockPos, BrokenBlock>()
     val reshaped = mutableListOf<BlockPos>()
@@ -7453,6 +7521,8 @@ class Sessions(
         sessions.values.tickClouds(game)
         sessions.values.tickMobs(game)
         sessions.values.tickBoats(game)
+        // A painting that no longer fits on its wall comes down.
+        sessions.values.showAround(game.world.tickPaintings(game.items, game.random).flatMap { paintingDown(it, game.world) })
         sessions.values.forEach { it.followVehicle() }
         sessions.values.forEach { it.collectItems() }
         sessions.values.forEach { it.collectProjectiles() }
@@ -7465,6 +7535,7 @@ class Sessions(
         sessions.values.forEach { it.syncMobs() }
         game.world.mobs.forEach { it.shown() }
         sessions.values.forEach { it.syncBoats() }
+        sessions.values.forEach { it.syncPaintings() }
         game.world.boats.forEach { it.shown() }
         sessions.values.forEach { it.syncWindow() }
         sessions.values.forEach { it.syncPlayers() }

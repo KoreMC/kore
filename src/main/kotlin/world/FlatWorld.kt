@@ -326,6 +326,24 @@ class FlatWorld(
     /** Puts a new boat of [wood], with a chest or not, [chest], in the world at [position], OFFSET above its bottom, facing [yaw]. */
     fun spawnBoat(wood: Int, chest: Boolean, position: Vec3, yaw: Float): Boat = Boat(newEntityId(), wood, chest, position, yaw).also { boatEntities[it.id] = it }
 
+    private val paintingEntities = LinkedHashMap<Long, Painting>()
+
+    /** The paintings on walls. */
+    val paintings: Collection<Painting> get() = paintingEntities.values
+
+    /** Hangs a painting of [motive] on [wall], facing [direction], whether or not it fits. */
+    fun hangPainting(wall: BlockPos, direction: Int, motive: Motive): Painting = hangPainting(paintingAt(wall, direction, motive), direction, motive)
+
+    /** Puts a painting of [motive] at [position], facing [direction], as one was saved. */
+    fun hangPainting(position: FloatArray, direction: Int, motive: Motive): Painting =
+        Painting(newEntityId(), position, motive, direction).also { paintingEntities[it.id] = it }
+
+    fun paintingWith(id: Long): Painting? = paintingEntities[id]
+
+    fun removePainting(id: Long) {
+        paintingEntities.remove(id)
+    }
+
     /** The boat [id], or null if it's gone. */
     fun boatWith(id: Long): Boat? = boatEntities[id]
 

@@ -278,8 +278,20 @@ internal fun FlatWorld.savedActors(uniqueId: (Long) -> Long = { it }): Map<Chunk
         mob.position.toBlockPos().chunk to savedMob(mob, uniqueId(mob.id))
     }
     val boats = boats.map { boat -> boat.at.toBlockPos().chunk to savedBoat(boat, uniqueId(boat.id)) }
-    return (items + orbs + falling + mobs + boats).groupBy({ it.first }, { it.second })
+    val paintings = paintings.map { painting -> painting.at.toBlockPos().chunk to savedPainting(painting, uniqueId(painting.id)) }
+    return (items + orbs + falling + mobs + boats + paintings).groupBy({ it.first }, { it.second })
 }
+
+/** [painting] as BDS saves one: its motive, and its direction in both its numberings. */
+internal fun savedPainting(painting: Painting, id: Long): NbtMap = NbtMap.builder()
+    .putString("identifier", PAINTING)
+    .putLong("UniqueID", id)
+    .putList("Pos", NbtType.FLOAT, painting.position.toList())
+    .putList("Rotation", NbtType.FLOAT, listOf(painting.yaw, 0f))
+    .putString("Motive", painting.motive.name)
+    .putByte("Direction", painting.direction.toByte())
+    .putByte("Dir", painting.oldDirection.toByte())
+    .build()
 
 /** [boat] as BDS saves one: its wood as its Variant, its name, and a chest boat's items. */
 internal fun savedBoat(boat: Boat, id: Long): NbtMap = NbtMap.builder()
@@ -464,6 +476,12 @@ internal fun FlatWorld.restoreActor(data: NbtMap, items: ItemStacks): Boolean {
             val saved = data.getCompound(FALLING_STATE, NbtMap.EMPTY)
             val state = blocks.find(saved.getString("name", ""), saved.getCompound("states", NbtMap.EMPTY)) ?: return true
             spawnFallingBlock(state, position, position.toBlockPos().y, velocity).age = data.getByte("Time", 0).toInt()
+        }
+        PAINTING -> {
+            val name = data.getString("Motive", data.getString("Motif", ""))
+            val direction = if (data.containsKey("Direction")) data.getByte("Direction").toInt() else null
+            val old = if (data.containsKey("Dir")) data.getByte("Dir").toInt() else null
+            hangPainting(floatArrayOf(position.x, position.y, position.z), savedDirection(direction, old), motiveNamed(name))
         }
         boatIdentifier(false), boatIdentifier(true) -> {
             val rotation = data.getList("Rotation", NbtType.FLOAT, emptyList())

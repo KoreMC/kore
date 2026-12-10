@@ -178,6 +178,7 @@ private const val TOTEM_ITEM = 568
 private const val COW_EGG_ITEM = 450
 private const val OAK_BOAT_ITEM = 451
 private const val OAK_CHEST_BOAT_ITEM = 452
+private const val PAINTING_ITEM = 453
 private const val NAME_TAG_ITEM = 451
 
 /** The PlayerAction for breaking a block in creative. */
@@ -292,6 +293,7 @@ class SessionTest {
     private val cowEgg = ItemDefinition("minecraft:cow_spawn_egg", COW_EGG_ITEM, componentBased = false, ItemVersion.NONE)
     private val nameTag = ItemDefinition("minecraft:name_tag", NAME_TAG_ITEM, componentBased = false, ItemVersion.NONE)
     private val oakBoat = ItemDefinition("minecraft:oak_boat", OAK_BOAT_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
+    private val paintingItem = ItemDefinition("minecraft:painting", PAINTING_ITEM, componentBased = false, ItemVersion.NONE)
     private val oakChestBoat = ItemDefinition("minecraft:oak_chest_boat", OAK_CHEST_BOAT_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
 
     private val sent = mutableListOf<ByteArray>()
@@ -303,7 +305,7 @@ class SessionTest {
     private val mining = mapOf(stone.name to Mining(1.5, ToolKind.PICKAXE, harvestTier = 0))
     private val game = GameData(
         world, listOf(itemRegistry, biomes), blockDefinitions, creative, mining, Drops(creative.items.map { it.stack.item }, creative, palette),
-        ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg + nameTag + oakBoat + oakChestBoat, creative, palette),
+        ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg + nameTag + oakBoat + oakChestBoat + paintingItem, creative, palette),
     )
     private val session: Session by lazy {
         // The only player, so the only one to see what they change.
@@ -1029,6 +1031,27 @@ class SessionTest {
         assertTrue(world.boats.isEmpty(), "it broke")
         assertNull(session.riding)
         assertTrue(world.items.isEmpty(), "a creative player's break leaves nothing")
+    }
+
+    @Test
+    fun `a painting used on the side of a block hangs there, the client sees it, and a hit takes it down`() {
+        spawn()
+        world[BlockPos(1, -63, 0)] = stone
+        session.give(ItemStack(paintingItem, 2))
+        clientSends(placeBlock(against = BlockPos(1, -63, 0), face = 1, slot = 0, held = PAINTING_ITEM))
+        assertTrue(world.paintings.isEmpty(), "not on the top of a block")
+        clientSends(placeBlock(against = BlockPos(1, -63, 0), face = 3, slot = 0, held = PAINTING_ITEM))
+        val painting = world.paintings.single()
+        assertEquals(0, painting.direction, "facing south")
+        assertEquals(16, painting.motive.width, "only a one-block picture fits")
+        assertEquals(1, session.heldStack?.count)
+        sent.clear()
+        session.syncPaintings()
+        assertEquals(1, receivedPackets().size, "the client's shown it")
+
+        clientSends(hitOn(painting.id))
+        assertTrue(world.paintings.isEmpty())
+        assertEquals(listOf("minecraft:painting"), world.items.map { it.stack.item.name }, "a survival hit drops it, as in BDS")
     }
 
     @Test
