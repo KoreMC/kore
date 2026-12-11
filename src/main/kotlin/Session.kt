@@ -89,6 +89,7 @@ import org.koremc.protocol.ItemStackRequest
 import org.koremc.protocol.ItemStackResponse
 import org.koremc.protocol.ItemUse
 import org.koremc.protocol.ItemUseAction
+import org.koremc.plugin.PluginControl
 import org.koremc.plugin.PluginPlayer
 import org.koremc.plugin.ServerEvents
 import org.koremc.plugin.PluginServer
@@ -8343,6 +8344,8 @@ class Sessions(
     private val saveWorld: () -> Unit = {},
     /** What plugins hear of the game, ticked with it. */
     private val events: ServerEvents = ServerEvents.NONE,
+    /** The plugins, which `/about` lists and `/reload` reloads. */
+    private val plugins: PluginControl = PluginControl.NONE,
 ) : PluginServer {
     /** How many times the game has ticked, which it saves every [AUTOSAVE_TICKS] of. */
     private var ticks = 0L
@@ -8352,7 +8355,7 @@ class Sessions(
     @Volatile
     var playerCount = 0
         private set
-    private val commands = Commands(config, game, { sessions.values }, Operators(config.permissionsFile), shutDown = ::stopAll)
+    private val commands = Commands(config, game, { sessions.values }, Operators(config.permissionsFile), shutDown = ::stopAll, plugins = plugins)
 
     /** The console runs commands from the middle of the world's spawn. */
     private val console = ConsoleSource(game.world.spawn.let { Vec3(it.x + 0.5f, it.y.toFloat(), it.z + 0.5f) })

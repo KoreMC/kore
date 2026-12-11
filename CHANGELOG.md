@@ -222,6 +222,11 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- Kore's own commands, which `koreCommands` in kore.json can switch off one by one: `/about`, for the Kore and Minecraft
+  versions the server runs and its plugins, or one plugin by its ID, with its version, authors and description; and `/reload`,
+  for operators and the console, which reloads every plugin from the plugins folder, `/reload all` too, or one by its ID,
+  picking up plugins added and stopping those taken away, without touching the world. A plugin's new copy takes over only once
+  it's started, so one with a mistake carries on as it was. A plugin can't have `all` as its ID, or reload plugins itself
 - More of Script API for plugins, after Basalt's: `world.beforeEvents` and `world.afterEvents` for chat, breaking and
   placing blocks, which a before event's `cancel` stops, and players joining, spawning and leaving; `system.run`,
   `runTimeout`, `runInterval` and `clearRun`, by the server's ticks; and `world`, `Player`, `Dimension` and `Block`,

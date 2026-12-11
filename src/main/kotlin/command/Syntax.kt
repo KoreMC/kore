@@ -202,13 +202,15 @@ class EnumType(val name: String, val values: List<String>) : ParamType(name) {
  * knows, like `totem`. Words can come with [namespace], as in
  * `minecraft:stone`, and are read without it.
  */
-class SoftEnumType(val name: String, val values: List<String>, private val namespace: String? = null) : ParamType(name) {
+class SoftEnumType(val name: String, val values: List<String>, private val namespace: String? = null, private val anyWord: Boolean = false) : ParamType(name) {
     private val byLowercase = values.associateBy { it.lowercase() }
 
+    /** Reads one of [values], or with [anyWord], any word, the values being only what the client offers. */
     override fun read(reader: CommandReader): String {
         val start = reader.skipSpaces().cursor
-        val word = reader.word().lowercase()
-        return byLowercase[namespace?.let { word.removePrefix("$it:") } ?: word] ?: reader.failAt(start)
+        val word = reader.word()
+        val lower = word.lowercase()
+        return byLowercase[namespace?.let { lower.removePrefix("$it:") } ?: lower] ?: word.takeIf { anyWord && it.isNotEmpty() } ?: reader.failAt(start)
     }
 }
 

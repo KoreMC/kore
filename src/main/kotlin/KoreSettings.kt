@@ -55,6 +55,14 @@ data class NetworkSettings(
     val operatorDomain: String = "localhost",
 )
 
+/**
+ * Kore's own commands, which the game doesn't have, each there unless
+ * kore.json switches it off: `/about`, for what the server runs on and its
+ * plugins, and `/reload`, for reloading plugins.
+ */
+@Serializable
+data class KoreCommands(val about: Boolean = true, val reload: Boolean = true)
+
 /** The settings in kore.json: the server's own, which neither server.properties nor a world's config.json has a place for. */
 @Serializable
 private data class KoreSettings(
@@ -62,6 +70,7 @@ private data class KoreSettings(
     val shutdownMessage: String,
     val commandLimits: CommandLimits,
     val logs: LogSettings,
+    val koreCommands: KoreCommands,
 )
 
 /** Settings an older kore.json or kore.jsonc had at its top level, which are in `network` now. */
@@ -83,7 +92,7 @@ private val MOVED_TO_WORLDS = listOf("flatWorldPreset", "features")
  */
 fun ServerConfig.withKoreSettings(file: Path, older: Path? = null): ServerConfig {
     val defaults = settingsJson.encodeToJsonElement(
-        KoreSettings.serializer(), KoreSettings(NetworkSettings(advertisedAddresses, operatorDomain), shutdownMessage, commandLimits, logs),
+        KoreSettings.serializer(), KoreSettings(NetworkSettings(advertisedAddresses, operatorDomain), shutdownMessage, commandLimits, logs, koreCommands),
     ).jsonObject
     val source = when {
         file.exists() -> file
@@ -131,7 +140,7 @@ fun ServerConfig.withKoreSettings(file: Path, older: Path? = null): ServerConfig
     }
     return copy(
         advertisedAddresses = settings.network.advertisedAddresses, operatorDomain = settings.network.operatorDomain, shutdownMessage = settings.shutdownMessage,
-        commandLimits = settings.commandLimits, logs = settings.logs, flatWorldPreset = preset ?: flatWorldPreset, features = features ?: this.features,
+        commandLimits = settings.commandLimits, logs = settings.logs, koreCommands = settings.koreCommands, flatWorldPreset = preset ?: flatWorldPreset, features = features ?: this.features,
     )
 }
 

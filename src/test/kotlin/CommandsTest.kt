@@ -79,6 +79,10 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 import org.koremc.inventory.SlotStack
+import org.koremc.plugin.PluginControl
+import org.koremc.plugin.PluginException
+import org.koremc.plugin.PluginManifest
+import org.koremc.plugin.Reload
 import org.koremc.world.PrimedTnt
 import org.koremc.world.CartKind
 
@@ -133,7 +137,30 @@ class CommandsTest {
     private val permissions = createTempDirectory("kore-commands").resolve("permissions.json")
     private val operators = Operators(permissions)
     private var stopped = false
-    private val commands by lazy { Commands(config, game, { clients.map { it.session } }, operators, shutDown = { stopped = true }) }
+    private val commands by lazy { Commands(config, game, { clients.map { it.session } }, operators, shutDown = { stopped = true }, plugins = plugins) }
+
+    /** The plugins `/about` and `/reload` see, which a test sets before its first command. */
+    private var plugins: PluginControl = PluginControl.NONE
+
+    /** Two plugins, the second failing to reload, which keeps it as it was, and what each reload asked for. */
+    private inner class TwoPlugins : PluginControl {
+        val asked = mutableListOf<String?>()
+        override val manifests = listOf(
+            PluginManifest("lobby-tools", "Lobby Tools", "Keeps the lobby tidy", "1.2.0", "index.ts", listOf("Ana", "Ben")),
+            PluginManifest("timer", "Timer", "", "0.0.0", "index.ts", emptyList()),
+        )
+
+        override fun reload(id: String?): List<Reload> {
+            asked += id
+            if (id == "nope") throw PluginException("There's no plugin called \"nope\" in plugins")
+            return listOf(
+                Reload("lobby-tools", "Lobby Tools", "1.2.0", Reload.Outcome.RELOADED),
+                Reload("timer", "Timer", "0.0.0", Reload.Outcome.FAILED, "index.ts: Unexpected token (3:1)"),
+                Reload("fresh", "Fresh", "0.1.0", Reload.Outcome.LOADED),
+                Reload("old", "Old", "2.0.0", Reload.Outcome.STOPPED, "its folder is gone"),
+            ).filter { id == null || id == "all" || it.id == id }
+        }
+    }
 
     private val clients = mutableListOf<Client>()
 
@@ -523,7 +550,7 @@ class CommandsTest {
         val items = available.softEnums.single { it.name == "Item" }.values
         assertEquals(listOf("barrier", "diamond", "diamond_sword", "stone"), items)
         val give = available.commands.single { it.name == "give" }.overloads.single()
-        assertEquals(0x4100000, give[1].symbol)
+        assertEquals(0x4100000 or available.softEnums.indexOfFirst { it.name == "Item" }, give[1].symbol)
         // The client has a /help of its own.
         assertTrue(available.commands.none { it.name == "help" })
         val teleport = available.commands.single { it.name == "teleport" }
@@ -576,6 +603,65 @@ class CommandsTest {
         steve.runs("/enchant Alex sharpness")
         assertEquals(listOf(CommandMessage("commands.enchant.noItem", false, listOf("Alex"))), steve.output())
         assertEquals(null, alex.session.heldStack)
+    }
+
+    @Test
+    fun `about says the server runs on Kore, and its plugins, or one of them by its ID, for anyone`() {
+        plugins = TwoPlugins()
+        val (_, alex) = steveAndAlex()
+
+        alex.runs("/about")
+        assertEquals(
+            listOf(CommandMessage("§eThis server is running §bKore§e for Minecraft ${config.version}", true), CommandMessage("§ePlugins (2): §aLobby Tools§e, §aTimer", true)),
+            alex.output(),
+        )
+        alex.runs("/about lobby-tools")
+        assertEquals(
+            listOf(CommandMessage("§bLobby Tools §e1.2.0 §7(lobby-tools)", true), CommandMessage("§eBy Ana, Ben", true), CommandMessage("§eKeeps the lobby tidy", true)),
+            alex.output(),
+        )
+        alex.runs("/about missing")
+        assertEquals(listOf(CommandMessage("§cThere's no plugin called \"missing\" running: /about lists them", false)), alex.output())
+        assertEquals("§eNo plugins are running", Commands(config, game, { emptyList() }).run(ConsoleSource(Vec3(0f, 0f, 0f)), "about").messages.last().message)
+    }
+
+    @Test
+    fun `reload reloads every plugin, all of them, or one, for operators and the console, saying how each went`() {
+        val two = TwoPlugins()
+        plugins = two
+        val (steve, alex) = steveAndAlex()
+
+        alex.runs("/reload")
+        assertEquals(listOf(CommandMessage("commands.generic.unknown", false, listOf("reload"))), alex.output())
+        steve.runs("/reload")
+        assertEquals(
+            listOf(
+                CommandMessage("§aReloaded Lobby Tools 1.2.0", true),
+                CommandMessage("§cCouldn't reload Timer 0.0.0, so it carries on as it was: index.ts: Unexpected token (3:1)", false),
+                CommandMessage("§aLoaded Fresh 0.1.0, which is new", true),
+                CommandMessage("§eStopped Old 2.0.0: its folder is gone", true),
+            ),
+            steve.output(),
+        )
+        steve.runs("/reload ALL")
+        steve.runs("/reload lobby-tools")
+        assertEquals(listOf(CommandMessage("§aReloaded Lobby Tools 1.2.0", true)), steve.output().takeLast(1))
+        // One that isn't running yet still reads, for a plugin added since the server started.
+        val result = commands.run(ConsoleSource(Vec3(0f, 0f, 0f)), "reload nope")
+        assertEquals(listOf(CommandMessage("§cThere's no plugin called \"nope\" in plugins", false)), result.messages)
+        assertEquals(listOf(null, "all", "lobby-tools", "nope"), two.asked)
+    }
+
+    @Test
+    fun `kore json can switch Kore's own commands off, leaving the game's`() {
+        plugins = TwoPlugins()
+        config = config.copy(koreCommands = KoreCommands(about = false, reload = false))
+        val (steve, _) = steveAndAlex()
+
+        steve.runs("/about")
+        assertEquals(listOf(CommandMessage("commands.generic.unknown", false, listOf("about"))), steve.output())
+        steve.runs("/reload")
+        assertEquals(listOf(CommandMessage("commands.generic.unknown", false, listOf("reload"))), steve.output())
     }
 
     @Test

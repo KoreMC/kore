@@ -73,6 +73,8 @@ data class ServerConfig(
     val commandLimits: CommandLimits = CommandLimits(),
     /** What the logs keep: what players say and the commands they run, and detail in the console, as kore.json says. */
     val logs: LogSettings = LogSettings(),
+    /** Kore's own commands, `/about` and `/reload`, unless kore.json switches them off. */
+    val koreCommands: KoreCommands = KoreCommands(),
     /** The game's experiments the world has on, by the names level.dat gives them, as its config.json says. */
     val experiments: List<String> = emptyList(),
     // The version the server list shows and new worlds are saved as. Clients on any of the versions Kore

@@ -41,6 +41,9 @@ const val PLUGIN_MANIFEST = "plugin.json"
 /** What a plugin's ID can be: lowercase letters, digits, and `-`, `_` or `.` after the first. */
 private val PLUGIN_ID = Regex("[a-z0-9][a-z0-9_.-]*")
 
+/** What `/reload all` means, every plugin, so no plugin can have it as its ID. */
+const val ALL_PLUGINS = "all"
+
 /** What can follow a module's name, tried in turn, for a module named without its extension, or by `.js` for a `.ts` file. */
 private val EXTENSIONS = listOf(".ts", ".mts", ".cts", ".js", ".mjs", ".cjs", ".json")
 
@@ -64,6 +67,7 @@ data class PluginManifest(val id: String, val name: String, val description: Str
             fun text(key: String): String? = (json[key] as? JsonPrimitive)?.takeIf { it.isString }?.contentOrNull
             val id = text("id") ?: throw PluginException("$PLUGIN_MANIFEST has no id")
             if (!PLUGIN_ID.matches(id)) throw PluginException("$PLUGIN_MANIFEST: \"$id\" can't be a plugin's id: it's lowercase letters, digits, and -, _ or . after the first")
+            if (id == ALL_PLUGINS) throw PluginException("$PLUGIN_MANIFEST: \"$id\" can't be a plugin's id: /reload $ALL_PLUGINS means every plugin")
             val main = text("main") ?: throw PluginException("$PLUGIN_MANIFEST has no main, the file the plugin starts from")
             val version = when (val value = json["version"]) {
                 is JsonArray -> value.map { (it as? JsonPrimitive)?.intOrNull ?: throw PluginException("$PLUGIN_MANIFEST: version must be numbers, like [1, 0, 0]") }.joinToString(".")
@@ -137,7 +141,7 @@ class PluginCompiler(engine: Engine) : AutoCloseable {
  * its own on [engine]: its modules, the server's own [CORE_MODULE] among
  * them, and what it subscribed to.
  */
-class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, private val compiler: PluginCompiler) : AutoCloseable {
+class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, private val compiler: PluginCompiler, startTick: Long = 0) : AutoCloseable {
     private val context = engine.sandbox()
     private val modules = HashMap<Path, Value>()
     private val core: Value
@@ -157,6 +161,8 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
             mapOf(
                 "log" to ProxyExecutable { args -> log(args[0].asString(), args[1].asString()); null },
                 "call" to ProxyExecutable { args -> ops.call(args.firstOrNull()?.takeIf { it.isString }?.asString().orEmpty(), args.drop(1)) },
+                // A plugin reloaded counts the ticks from where the server is, not from none.
+                "startTick" to startTick,
             ),
         )
         val made = context.eval(Source.newBuilder("js", resource("core.js"), "kore-core.js").build()).execute(host)
@@ -301,21 +307,63 @@ private fun shown(e: PolyglotException): String {
     return (e.message ?: "an error") + at
 }
 
+/** A folder in the plugins folder with a plugin.json: what it says, or what's wrong with it. */
+private class Found(val folder: Path, val manifest: PluginManifest?, val problem: String?)
+
 /**
  * The plugins in [directory], each a folder with a plugin.json, run on one
- * engine, as the server starts. A plugin that can't be read, or fails as it
- * starts, is left out, saying why, and the rest go on.
+ * engine, made when the first plugin starts. A plugin that can't be read,
+ * or fails as it starts, is left out, saying why, and the rest go on.
+ * `/reload` reloads them from [directory] as it is then.
  */
-class Plugins private constructor(private val engine: Engine?, private val compiler: PluginCompiler?, loaded: List<Plugin>) : AutoCloseable, ServerEvents {
+class Plugins private constructor(
+    private val directory: Path?,
+    private var engine: Engine?,
+    private var compiler: PluginCompiler?,
+    loaded: List<Plugin>,
+) : AutoCloseable, ServerEvents, PluginControl {
     private val running = loaded.toMutableList()
 
     /** The plugins running. */
     val all: List<Plugin> get() = running
 
-    /** Lets every plugin reach [server], the world now open. */
-    fun attach(server: PluginServer) = running.forEach { it.attach(server) }
+    /** Whether a script engine's started, which it only does for a plugin. */
+    internal val engineStarted get() = engine != null
 
-    override fun tick() = running.forEach(Plugin::tick)
+    override val manifests: List<PluginManifest> get() = running.map { it.manifest }
+
+    /** The world open, once it is, which plugins reach, those reloaded too. */
+    private var server: PluginServer? = null
+
+    /** Which plugins the world played runs, by their IDs, and its name. */
+    private var runs: (String) -> Boolean = { true }
+    private var world = ""
+
+    /** The ticks so far, which a plugin reloaded counts on from. */
+    private var ticks = 0L
+
+    /** How deep in plugins' code the server is: a plugin can't reload plugins, its own context among them, while it runs. */
+    private var depth = 0
+
+    private inline fun <T> inPlugins(block: () -> T): T {
+        depth++
+        try {
+            return block()
+        } finally {
+            depth--
+        }
+    }
+
+    /** Lets every plugin reach [server], the world now open. */
+    fun attach(server: PluginServer) {
+        this.server = server
+        running.forEach { it.attach(server) }
+    }
+
+    override fun tick() {
+        ticks++
+        inPlugins { running.toList().forEach(Plugin::tick) }
+    }
 
     override fun playerJoined(player: PluginPlayer) = after("playerJoin", idAndName(player.entityId, player.name))
 
@@ -347,12 +395,12 @@ class Plugins private constructor(private val engine: Engine?, private val compi
     /** Fires the before event [name] at each plugin in turn, each seeing whether those before cancelled it. Returns whether it goes ahead. */
     private fun before(name: String, payload: JsonObject): Boolean {
         val text = payload.toString()
-        return !running.toList().fold(false) { cancelled, plugin -> plugin.fire(name, before = true, text, cancelled) }
+        return inPlugins { !running.toList().fold(false) { cancelled, plugin -> plugin.fire(name, before = true, text, cancelled) } }
     }
 
     private fun after(name: String, payload: JsonObject) {
         val text = payload.toString()
-        running.toList().forEach { it.fire(name, before = false, text) }
+        inPlugins { running.toList().forEach { it.fire(name, before = false, text) } }
     }
 
     private fun idAndName(entityId: Long, name: String) = JsonObject(mapOf("playerId" to JsonPrimitive(entityId.toString()), "playerName" to JsonPrimitive(name)))
@@ -361,17 +409,101 @@ class Plugins private constructor(private val engine: Engine?, private val compi
 
     /** Subscribes every plugin to [system]'s startup event, so each one's own subscribers see it. */
     fun subscribeTo(system: KoreSystem) {
-        system.beforeEvents.startup.subscribe { event -> running.forEach { it.startup(event.worldRegistry) } }
+        system.beforeEvents.startup.subscribe { event -> inPlugins { running.forEach { it.startup(event.worldRegistry) } } }
     }
 
-    /** Stops the plugins [runs] says don't run, by their IDs, as the world played names those that do. */
+    /** Stops the plugins [runs] says don't run, by their IDs, as the world played names those that do. A reload keeps to them too. */
     fun keepOnly(runs: (String) -> Boolean, world: String) {
+        this.runs = runs
+        this.world = world
         val stopped = running.filter { !runs(it.manifest.id) }
         stopped.forEach { plugin ->
             plugin.close()
             log.info("Stopped {}: the world \"{}\" doesn't run it", plugin.manifest.name, world)
         }
         running -= stopped.toSet()
+    }
+
+    /** Starts the plugin [manifest] describes, from [folder], reaching the world if it's open. */
+    private fun start(manifest: PluginManifest, folder: Path): Plugin {
+        val engine = engine ?: newEngine().also { engine = it }
+        val compiler = compiler ?: PluginCompiler(engine).also { compiler = it }
+        val plugin = Plugin(manifest, folder, engine, compiler, ticks)
+        server?.let(plugin::attach)
+        try {
+            inPlugins { plugin.start() }
+        } catch (e: PluginException) {
+            plugin.close()
+            throw e
+        }
+        return plugin
+    }
+
+    override fun reload(id: String?): List<Reload> {
+        val directory = directory ?: throw PluginException("Kore has no plugins folder to reload plugins from")
+        if (depth > 0) throw PluginException("Plugins can't reload plugins: a server operator, or the console, can")
+        val wanted = id?.takeIf { it != ALL_PLUGINS }
+        val found = scan(directory)
+        val byFolder = running.associateBy { it.folder }
+        fun wants(plugin: Plugin?, manifest: PluginManifest?) = wanted == null || plugin?.manifest?.id == wanted || manifest?.id == wanted
+        if (wanted != null && found.none { wants(byFolder[it.folder], it.manifest) } && running.none { it.manifest.id == wanted }) {
+            throw PluginException("There's no plugin called \"$wanted\" in ${directory.fileName}")
+        }
+        if (wanted != null && found.any { it.manifest?.id == wanted } && !runs(wanted)) {
+            throw PluginException("The world \"$world\" doesn't run $wanted: its config.json names the plugins it runs")
+        }
+
+        val outcomes = mutableListOf<Reload>()
+        val next = mutableListOf<Plugin>()
+        for (each in found) {
+            val old = byFolder[each.folder]
+            val manifest = each.manifest
+            if (!wants(old, manifest)) {
+                old?.let(next::add)
+                continue
+            }
+            when {
+                manifest == null -> {
+                    old?.let(next::add)
+                    val (shownId, shownName) = old?.manifest?.let { it.id to it.name } ?: (each.folder.name to each.folder.name)
+                    outcomes += Reload(shownId, shownName, old?.manifest?.version.orEmpty(), Reload.Outcome.FAILED, each.problem.orEmpty())
+                }
+                // One the world doesn't run, that was running, stops as the rest are seen to.
+                !runs(manifest.id) -> Unit
+                else -> try {
+                    next += start(manifest, each.folder)
+                    outcomes += Reload(manifest.id, manifest.name, manifest.version, if (old != null) Reload.Outcome.RELOADED else Reload.Outcome.LOADED)
+                } catch (e: PluginException) {
+                    old?.let(next::add)
+                    outcomes += Reload(manifest.id, manifest.name, manifest.version, Reload.Outcome.FAILED, e.message.orEmpty())
+                }
+            }
+        }
+        // Those whose folders have gone, or whose world doesn't run them now, stop; any other not reloaded carries on.
+        for (plugin in running) {
+            val replaced = plugin !in next && next.any { it.folder == plugin.folder }
+            when {
+                plugin in next -> Unit
+                replaced -> plugin.close()
+                wants(plugin, null) -> {
+                    plugin.close()
+                    val why = if (found.any { it.folder == plugin.folder }) "the world \"$world\" doesn't run it" else "its folder is gone"
+                    outcomes += Reload(plugin.manifest.id, plugin.manifest.name, plugin.manifest.version, Reload.Outcome.STOPPED, why)
+                }
+                else -> next += plugin
+            }
+        }
+        running.clear()
+        running += next
+        for (outcome in outcomes) {
+            when (outcome.outcome) {
+                Reload.Outcome.RELOADED -> log.debug("Reloaded {} {}", outcome.name, outcome.version)
+                Reload.Outcome.LOADED -> log.debug("Loaded {} {}", outcome.name, outcome.version)
+                Reload.Outcome.STOPPED -> log.debug("Stopped {}: {}", outcome.name, outcome.why)
+                Reload.Outcome.FAILED -> log.debug("Couldn't reload {}: {}", outcome.name, outcome.why)
+            }
+        }
+        return outcomes
     }
 
     override fun close() {
@@ -382,51 +514,58 @@ class Plugins private constructor(private val engine: Engine?, private val compi
     }
 
     companion object {
-        /** No plugins, for a server without any. */
-        val NONE = Plugins(null, null, emptyList())
+        /** No plugins, and nothing to reload them from, for a test without any. */
+        val NONE get() = Plugins(null, null, null, emptyList())
+
+        // Kore runs on a plain JDK, where scripts are interpreted: fast enough for plugins, and not worth a warning each start.
+        private fun newEngine() = Engine.newBuilder("js").option("engine.WarnInterpreterOnly", "false").build()
+
+        /** The folders in [directory] with a plugin.json, in order, each with what it says, or what's wrong: two can't share an ID. */
+        private fun scan(directory: Path): List<Found> {
+            if (!directory.exists()) Files.createDirectories(directory)
+            val read = directory.listDirectoryEntries().filter { it.isDirectory() }.sortedBy { it.name }.mapNotNull { folder ->
+                val file = folder.resolve(PLUGIN_MANIFEST)
+                val absolute = folder.toAbsolutePath().normalize()
+                when {
+                    !file.exists() -> {
+                        log.warn("Skipped {}: it has no {}", folder, PLUGIN_MANIFEST)
+                        null
+                    }
+                    else -> try {
+                        Found(absolute, PluginManifest.read(file), null)
+                    } catch (e: PluginException) {
+                        Found(absolute, null, e.message)
+                    }
+                }
+            }
+            val shared = read.mapNotNull { it.manifest?.id }.groupingBy { it }.eachCount().filterValues { it > 1 }.keys
+            return read.map { found ->
+                val id = found.manifest?.id
+                if (id in shared) Found(found.folder, null, "${read.filter { it.manifest?.id == id }.joinToString { it.folder.name }} all have the id \"$id\"") else found
+            }
+        }
 
         /**
          * Loads and starts the plugins in [directory], making it if it isn't
          * there. With none, no engine starts, so a server without plugins
-         * pays nothing for them.
+         * pays nothing for them, until a reload finds some.
          */
         fun load(directory: Path): Plugins {
-            if (!directory.exists()) Files.createDirectories(directory)
-            val folders = directory.listDirectoryEntries().filter { it.isDirectory() }.sortedBy { it.name }
-            val manifests = folders.mapNotNull { folder ->
-                val file = folder.resolve(PLUGIN_MANIFEST)
-                if (!file.exists()) {
-                    log.warn("Skipped {}: it has no {}", folder, PLUGIN_MANIFEST)
-                    return@mapNotNull null
+            val plugins = Plugins(directory, null, null, emptyList())
+            for (found in scan(directory)) {
+                val manifest = found.manifest
+                if (manifest == null) {
+                    log.error("Skipped {}: {}", found.folder, found.problem)
+                    continue
                 }
                 try {
-                    PluginManifest.read(file) to folder.toAbsolutePath().normalize()
-                } catch (e: PluginException) {
-                    log.error("Skipped {}: {}", folder, e.message)
-                    null
-                }
-            }
-            val unique = manifests.groupBy { it.first.id }.mapNotNull { (id, same) ->
-                if (same.size > 1) log.error("Skipped {}: they all have the id \"{}\"", same.joinToString { it.second.toString() }, id)
-                same.singleOrNull()
-            }
-            if (unique.isEmpty()) return NONE
-            // Kore runs on a plain JDK, where scripts are interpreted: fast enough for plugins, and not worth a warning each start.
-            val engine = Engine.newBuilder("js").option("engine.WarnInterpreterOnly", "false").build()
-            val compiler = PluginCompiler(engine)
-            val started = unique.mapNotNull { (manifest, folder) ->
-                val plugin = Plugin(manifest, folder, engine, compiler)
-                try {
-                    plugin.start()
+                    plugins.running += plugins.start(manifest, found.folder)
                     log.info("Loaded {} {}{}", manifest.name, manifest.version, manifest.authors.takeIf { it.isNotEmpty() }?.joinToString(prefix = " by ").orEmpty())
-                    plugin
                 } catch (e: PluginException) {
                     log.error(e.message)
-                    plugin.close()
-                    null
                 }
             }
-            return Plugins(engine, compiler, started)
+            return plugins
         }
     }
 }

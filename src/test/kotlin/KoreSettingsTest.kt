@@ -43,6 +43,10 @@ class KoreSettingsTest {
                 "\t\t\"debug\": false,\n" +
                 "\t\t\"chat\": true,\n" +
                 "\t\t\"commands\": true\n" +
+                "\t},\n" +
+                "\t\"koreCommands\": {\n" +
+                "\t\t\"about\": true,\n" +
+                "\t\t\"reload\": true\n" +
                 "\t}\n" +
                 "}\n",
             file.readText(),
@@ -69,6 +73,16 @@ class KoreSettingsTest {
     fun `with no command limit, the file says so with false`() {
         assertEquals(CommandLimits(fill = null, clone = 655360), ServerConfig(commandLimits = CommandLimits(fill = null)).withKoreSettings(file).commandLimits)
         assertTrue("\"fill\": false" in file.readText(), file.readText())
+    }
+
+    @Test
+    fun `Kore's own commands can be switched off one by one, and an older file gets them, on`() {
+        val file = directory.resolve("kore.json")
+        file.writeText("{ \"koreCommands\": { \"reload\": false } }")
+        assertEquals(KoreCommands(about = true, reload = false), ServerConfig().withKoreSettings(file).koreCommands)
+        file.writeText("{ \"shutdownMessage\": \"Bye\" }")
+        assertEquals(KoreCommands(), ServerConfig().withKoreSettings(file).koreCommands)
+        assertTrue("\"koreCommands\"" in file.readText())
     }
 
     @Test

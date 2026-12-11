@@ -142,7 +142,7 @@ fun main() {
     val game = GameData.of(vanilla, storage.world, items, players = storage, maxPlayers = minOf(config.maxPlayers, world.maxPlayers ?: config.maxPlayers))
     val sessions = Sessions(
         running, game, LoginAuthenticator(auth.verifier, config.onlineMode), loop.next(),
-        stop = { stopping.complete(Unit) }, saveWorld = storage::save, events = plugins,
+        stop = { stopping.complete(Unit) }, saveWorld = storage::save, events = plugins, plugins = plugins,
     )
     // From here, plugins reach the world: its players, its blocks and commands.
     plugins.attach(sessions)

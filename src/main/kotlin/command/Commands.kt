@@ -79,6 +79,13 @@ import org.koremc.world.BOAT_OFFSET
 import org.koremc.world.BOAT_HEIGHT
 import org.koremc.world.BOAT_HALF_WIDTH
 import org.koremc.landRiders
+import org.koremc.plugin.ALL_PLUGINS
+import org.koremc.plugin.PluginControl
+import org.koremc.plugin.PluginException
+import org.koremc.plugin.Reload
+
+/** Which Kore this is, as its jar says; run from the build, there's no telling. */
+private val KORE_VERSION = listOfNotNull("Kore", Commands::class.java.`package`?.implementationVersion).joinToString(" ")
 
 /** The most of an item `/give` hands out at once. */
 private const val MAX_GIVE = 32767
@@ -152,6 +159,8 @@ class Commands(
     private val sessions: () -> Collection<Session>,
     val operators: Operators = Operators(),
     private val shutDown: () -> Unit = {},
+    /** The plugins, which `/about` lists and `/reload` reloads. */
+    private val plugins: PluginControl = PluginControl.NONE,
 ) {
     private val world get() = game.world
 
@@ -227,7 +236,7 @@ class Commands(
             time(), weather(), toggleDownfall(), dayLock(), difficulty(), gameRule(), setWorldSpawn(), spawnPoint(), clearSpawnPoint(),
             setBlock(), fill(), clone(), testForBlock(), testForBlocks(), testFor(), playSound(), stopSound(), particle(), summon(),
             kick(), op(), deop(), setMaxPlayers(), stop(),
-        )
+        ) + listOfNotNull(about().takeIf { config.koreCommands.about }, reload().takeIf { config.koreCommands.reload })
         return commands + help(commands.flatMap { listOf(it.name) + it.aliases } + listOf("help", "?"))
     }
 
@@ -243,7 +252,8 @@ class Commands(
             val command = map.find(name, source.permission) ?: fail("commands.generic.unknown", name)
             // In yellow, the command, with any other names, and what it does; then each way to write it.
             if (command.aliases.isEmpty()) success("§e${command.name}:") else success("§e%commands.help.command.aliases", command.name, command.aliases.joinToString(", "))
-            success("§e%${command.description}")
+            // Kore's own commands describe themselves, as the client's language has nothing for them.
+            success(if (command.description.startsWith("commands.")) "§e%${command.description}" else "§e${command.description}")
             success("commands.generic.usage.noparam")
             command.usages.forEach { success("- $it") }
         }
@@ -1176,6 +1186,51 @@ class Commands(
                 player.permissionsChanged()
                 player.message(Text(Text.TRANSLATION, "%commands.deop.message", needsTranslation = true))
                 success("commands.deop.success", player.name)
+            }
+        }
+    }
+
+    /** The plugins' IDs, which the client completes: one added since the server started still reads, as a word. */
+    private fun pluginIds(name: String, vararg more: String) = SoftEnumType(name, plugins.manifests.map { it.id } + more, anyWord = true)
+
+    /** What the server runs on, and its plugins, or one plugin, by the ID in its plugin.json. */
+    private fun about() = command("about", ANY, cheat = false, description = "Shows what the server runs on, and its plugins") {
+        overload {
+            success("§eThis server is running §b$KORE_VERSION§e for Minecraft ${config.version}")
+            val running = plugins.manifests
+            if (running.isEmpty()) success("§eNo plugins are running") else success("§ePlugins (${running.size}): ${running.joinToString("§e, ") { "§a${it.name}" }}")
+        }
+        overload(required("plugin", pluginIds("Plugin"))) {
+            val id = string("plugin")
+            val plugin = plugins.manifests.find { it.id.equals(id, ignoreCase = true) } ?: fail("§cThere's no plugin called \"$id\" running: /about lists them")
+            success("§b${plugin.name} §e${plugin.version} §7(${plugin.id})")
+            if (plugin.authors.isNotEmpty()) success("§eBy ${plugin.authors.joinToString(", ")}")
+            if (plugin.description.isNotEmpty()) success("§e${plugin.description}")
+        }
+    }
+
+    /** Reloads every plugin, or one, by its ID, from the plugins folder as it is now, without touching the world. */
+    private fun reload() = command("reload", ADMIN, cheat = false, description = "Reloads the plugins, or one plugin, from their files") {
+        overload { reloaded(null) }
+        overload(required("plugin", pluginIds("ReloadPlugin", ALL_PLUGINS))) { reloaded(string("plugin").lowercase()) }
+    }
+
+    private fun CommandCall.reloaded(id: String?) {
+        val outcomes = try {
+            plugins.reload(id)
+        } catch (e: PluginException) {
+            fail("§c${e.message}")
+        }
+        if (outcomes.isEmpty()) success("§eThere are no plugins to reload")
+        for (outcome in outcomes) {
+            val named = "${outcome.name} ${outcome.version}".trim()
+            when (outcome.outcome) {
+                Reload.Outcome.RELOADED -> success("§aReloaded $named")
+                Reload.Outcome.LOADED -> success("§aLoaded $named, which is new")
+                Reload.Outcome.STOPPED -> success("§eStopped $named: ${outcome.why}")
+                Reload.Outcome.FAILED -> error(
+                    if (plugins.manifests.any { it.id == outcome.id }) "§cCouldn't reload $named, so it carries on as it was: ${outcome.why}" else "§cCouldn't load $named: ${outcome.why}",
+                )
             }
         }
     }

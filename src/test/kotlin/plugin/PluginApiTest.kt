@@ -52,12 +52,16 @@ private class FakeServer(override val players: MutableList<PluginPlayer>) : Plug
     val told = mutableListOf<Text>()
     val ran = mutableListOf<String>()
 
+    /** What running a command also does, as a test has it. */
+    var onCommand: () -> Unit = {}
+
     override fun tellEveryone(text: Text) {
         told += text
     }
 
     override fun runCommand(line: String): CommandResult {
         ran += line
+        onCommand()
         return CommandResult(emptyList(), successes = 2)
     }
 
@@ -95,6 +99,16 @@ class PluginApiTest {
             it.attach(server)
         }
     }
+
+    /** Writes [code] as the index.ts of the plugin [id], making its folder and plugin.json if they aren't there. */
+    private fun write(id: String, code: String, version: String = "1.0.0") {
+        val folder = directory.resolve(id).createDirectories()
+        folder.resolve("plugin.json").writeText("""{ "id": "$id", "main": "index.ts", "version": "$version" }""")
+        folder.resolve("index.ts").writeText(code)
+    }
+
+    /** A plugin that says [word] whenever anyone chats. */
+    private fun echo(word: String) = "import { world } from '@kore-bds/core'; world.afterEvents.chatSend.subscribe(() => world.sendMessage('$word'));"
 
     /** What plugins logged to the world, as what they told everyone. */
     private fun told() = server.told.map { it.message }
@@ -233,6 +247,93 @@ class PluginApiTest {
         plugins.playerLeft(2, "Alex")
         plugins.tick()
         assertEquals(listOf("leaving true", "after false InvalidEntityError Alex"), told().takeLast(2))
+    }
+
+    @Test
+    fun `reloading every plugin picks up their files as they are now, plugins added and taken away, and reaches the world straight away`() {
+        val plugins = load("alpha" to echo("alpha 1"), "beta" to echo("beta"))
+        plugins.chatted(steve, "hi")
+        assertEquals(listOf("alpha 1", "beta"), told())
+
+        write("alpha", echo("alpha 2") + " world.sendMessage('started with ' + world.getAllPlayers().length + ' players');", version = "2.0.0")
+        write("gamma", echo("gamma"))
+        directory.resolve("beta").toFile().deleteRecursively()
+        val outcomes = plugins.reload()
+
+        assertEquals(
+            listOf(
+                Reload("alpha", "alpha", "2.0.0", Reload.Outcome.RELOADED),
+                Reload("gamma", "gamma", "1.0.0", Reload.Outcome.LOADED),
+                Reload("beta", "beta", "0.0.0", Reload.Outcome.STOPPED, "its folder is gone"),
+            ),
+            outcomes,
+        )
+        assertEquals(listOf("alpha", "gamma"), plugins.manifests.map { it.id })
+        server.told.clear()
+        plugins.chatted(steve, "hi")
+        assertEquals(listOf("alpha 2", "gamma"), told())
+        assertEquals(listOf(Reload("gamma", "gamma", "1.0.0", Reload.Outcome.RELOADED)), plugins.reload("gamma"))
+        assertEquals(plugins.reload(), plugins.reload(ALL_PLUGINS).map { it })
+    }
+
+    @Test
+    fun `a plugin whose new copy fails carries on as it was, and one that isn't there can't be reloaded`() {
+        val plugins = load("steady" to echo("steady"))
+        write("steady", "import { world } from '@kore-bds/core';\nworld.afterEvents.chatSend.subscribe(() => {")
+        val failed = plugins.reload("steady").single()
+
+        assertEquals(Reload.Outcome.FAILED, failed.outcome)
+        assertTrue("index.ts" in failed.why, failed.why)
+        plugins.chatted(steve, "hi")
+        assertEquals(listOf("steady"), told())
+
+        directory.resolve("steady").resolve("plugin.json").writeText("{ broken")
+        assertEquals(Reload.Outcome.FAILED, plugins.reload().single().outcome)
+        assertEquals(listOf("steady"), plugins.manifests.map { it.id }, "a plugin.json that can't be read leaves it running")
+        val missing = runCatching { plugins.reload("nowhere") }.exceptionOrNull()
+        assertTrue(missing is PluginException && "nowhere" in missing.message!!)
+    }
+
+    @Test
+    fun `a plugin can't reload plugins, as it would close itself as it ran`() {
+        val plugins = load("sneaky" to "import { world } from '@kore-bds/core'; world.afterEvents.chatSend.subscribe(() => world.getDimension('overworld').runCommand('reload'));")
+        var refused: Throwable? = null
+        server.onCommand = { refused = runCatching { plugins.reload() }.exceptionOrNull() }
+
+        plugins.chatted(steve, "hi")
+
+        assertTrue(refused is PluginException && "can't reload" in refused!!.message!!, "$refused")
+        assertEquals(listOf("sneaky"), plugins.manifests.map { it.id })
+    }
+
+    @Test
+    fun `a plugin reloaded counts the server's ticks on, and its old timers stop`() {
+        val timer = "import { system, world } from '@kore-bds/core'; system.runInterval(() => world.sendMessage('VERSION at ' + system.currentTick), 2);"
+        val plugins = load("timer" to timer.replace("VERSION", "first"))
+        repeat(3) { plugins.tick() }
+        write("timer", timer.replace("VERSION", "second"))
+        plugins.reload("timer")
+        repeat(2) { plugins.tick() }
+
+        assertEquals(listOf("first at 2", "second at 5"), told())
+    }
+
+    @Test
+    fun `a reload keeps to the plugins the world runs`() {
+        val plugins = load("kept" to echo("kept"), "other" to echo("other"))
+        plugins.keepOnly({ it == "kept" }, "Lobby")
+        write("kept", echo("kept again"))
+
+        assertEquals(listOf(Reload("kept", "kept", "1.0.0", Reload.Outcome.RELOADED)), plugins.reload())
+        assertEquals(listOf("kept"), plugins.manifests.map { it.id })
+        val refused = runCatching { plugins.reload("other") }.exceptionOrNull()
+        assertTrue(refused is PluginException && "Lobby" in refused.message!!, "$refused")
+    }
+
+    @Test
+    fun `no plugin can have the ID all, which reload takes for every plugin`() {
+        val plugins = load("all" to echo("all"))
+        assertTrue(plugins.manifests.isEmpty())
     }
 
     @Test

@@ -111,7 +111,7 @@
 
     // Timers, by the ticks the server counts once its world opens. Each run's callback, when it's
     // due, and how often it comes again, if it's an interval.
-    let tick = 0;
+    let tick = Number(host.startTick ?? 0);
     let nextRun = 1;
     const runs = new Map();
     function schedule(callback, delay, period) {

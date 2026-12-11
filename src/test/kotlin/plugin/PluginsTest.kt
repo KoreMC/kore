@@ -15,8 +15,8 @@ import kotlin.io.path.writeText
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNull
-import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 class PluginsTest {
@@ -183,7 +183,8 @@ class PluginsTest {
     @Test
     fun `with no plugins no engine starts, and the folder is made`() {
         val plugins = Plugins.load(pluginsFolder)
-        assertSame(Plugins.NONE, plugins)
+        assertTrue(plugins.all.isEmpty())
+        assertFalse(plugins.engineStarted)
         assertTrue(pluginsFolder.exists())
     }
 
