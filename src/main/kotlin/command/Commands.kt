@@ -1196,16 +1196,16 @@ class Commands(
     /** What the server runs on, and its plugins, or one plugin, by the ID in its plugin.json. */
     private fun about() = command("about", ANY, cheat = false, description = "Shows what the server runs on, and its plugins") {
         overload {
-            success("§eThis server is running §b$KORE_VERSION§e for Minecraft ${config.version}")
+            success("§7This server is running §u$KORE_VERSION§7 for Minecraft §u${config.version}")
             val running = plugins.manifests
-            if (running.isEmpty()) success("§eNo plugins are running") else success("§ePlugins (${running.size}): ${running.joinToString("§e, ") { "§a${it.name}" }}")
+            if (running.isEmpty()) success("§7No plugins are running") else success("§7Plugins (§u${running.size}§7): ${running.joinToString("§7, ") { "§u${it.name}" }}")
         }
         overload(required("plugin", pluginIds("Plugin"))) {
             val id = string("plugin")
             val plugin = plugins.manifests.find { it.id.equals(id, ignoreCase = true) } ?: fail("§cThere's no plugin called \"$id\" running: /about lists them")
-            success("§b${plugin.name} §e${plugin.version} §7(${plugin.id})")
-            if (plugin.authors.isNotEmpty()) success("§eBy ${plugin.authors.joinToString(", ")}")
-            if (plugin.description.isNotEmpty()) success("§e${plugin.description}")
+            success("§u${plugin.name} §7${plugin.version} §8(${plugin.id})")
+            if (plugin.authors.isNotEmpty()) success("§7By §u${plugin.authors.joinToString("§7, §u")}")
+            if (plugin.description.isNotEmpty()) success("§7${plugin.description}")
         }
     }
 
@@ -1221,13 +1221,13 @@ class Commands(
         } catch (e: PluginException) {
             fail("§c${e.message}")
         }
-        if (outcomes.isEmpty()) success("§eThere are no plugins to reload")
+        if (outcomes.isEmpty()) success("§7There are no plugins to reload")
         for (outcome in outcomes) {
             val named = "${outcome.name} ${outcome.version}".trim()
             when (outcome.outcome) {
-                Reload.Outcome.RELOADED -> success("§aReloaded $named")
-                Reload.Outcome.LOADED -> success("§aLoaded $named, which is new")
-                Reload.Outcome.STOPPED -> success("§eStopped $named: ${outcome.why}")
+                Reload.Outcome.RELOADED -> success("§7Reloaded §u$named")
+                Reload.Outcome.LOADED -> success("§7Loaded §u$named§7, which is new")
+                Reload.Outcome.STOPPED -> success("§7Stopped §u$named§7: ${outcome.why}")
                 Reload.Outcome.FAILED -> error(
                     if (plugins.manifests.any { it.id == outcome.id }) "§cCouldn't reload $named, so it carries on as it was: ${outcome.why}" else "§cCouldn't load $named: ${outcome.why}",
                 )

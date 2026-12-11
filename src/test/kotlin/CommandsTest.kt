@@ -612,17 +612,17 @@ class CommandsTest {
 
         alex.runs("/about")
         assertEquals(
-            listOf(CommandMessage("§eThis server is running §bKore§e for Minecraft ${config.version}", true), CommandMessage("§ePlugins (2): §aLobby Tools§e, §aTimer", true)),
+            listOf(CommandMessage("§7This server is running §uKore§7 for Minecraft §u${config.version}", true), CommandMessage("§7Plugins (§u2§7): §uLobby Tools§7, §uTimer", true)),
             alex.output(),
         )
         alex.runs("/about lobby-tools")
         assertEquals(
-            listOf(CommandMessage("§bLobby Tools §e1.2.0 §7(lobby-tools)", true), CommandMessage("§eBy Ana, Ben", true), CommandMessage("§eKeeps the lobby tidy", true)),
+            listOf(CommandMessage("§uLobby Tools §71.2.0 §8(lobby-tools)", true), CommandMessage("§7By §uAna§7, §uBen", true), CommandMessage("§7Keeps the lobby tidy", true)),
             alex.output(),
         )
         alex.runs("/about missing")
         assertEquals(listOf(CommandMessage("§cThere's no plugin called \"missing\" running: /about lists them", false)), alex.output())
-        assertEquals("§eNo plugins are running", Commands(config, game, { emptyList() }).run(ConsoleSource(Vec3(0f, 0f, 0f)), "about").messages.last().message)
+        assertEquals("§7No plugins are running", Commands(config, game, { emptyList() }).run(ConsoleSource(Vec3(0f, 0f, 0f)), "about").messages.last().message)
     }
 
     @Test
@@ -636,16 +636,16 @@ class CommandsTest {
         steve.runs("/reload")
         assertEquals(
             listOf(
-                CommandMessage("§aReloaded Lobby Tools 1.2.0", true),
+                CommandMessage("§7Reloaded §uLobby Tools 1.2.0", true),
                 CommandMessage("§cCouldn't reload Timer 0.0.0, so it carries on as it was: index.ts: Unexpected token (3:1)", false),
-                CommandMessage("§aLoaded Fresh 0.1.0, which is new", true),
-                CommandMessage("§eStopped Old 2.0.0: its folder is gone", true),
+                CommandMessage("§7Loaded §uFresh 0.1.0§7, which is new", true),
+                CommandMessage("§7Stopped §uOld 2.0.0§7: its folder is gone", true),
             ),
             steve.output(),
         )
         steve.runs("/reload ALL")
         steve.runs("/reload lobby-tools")
-        assertEquals(listOf(CommandMessage("§aReloaded Lobby Tools 1.2.0", true)), steve.output().takeLast(1))
+        assertEquals(listOf(CommandMessage("§7Reloaded §uLobby Tools 1.2.0", true)), steve.output().takeLast(1))
         // One that isn't running yet still reads, for a plugin added since the server started.
         val result = commands.run(ConsoleSource(Vec3(0f, 0f, 0f)), "reload nope")
         assertEquals(listOf(CommandMessage("§cThere's no plugin called \"nope\" in plugins", false)), result.messages)
