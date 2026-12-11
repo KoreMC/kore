@@ -204,6 +204,9 @@ Each release, newest first, with the client version it's for. What's done since 
   powered rail speeds a cart up, or brakes it without power; an activator rail with power throws a cart's rider out,
   stops a hopper cart and lights a TNT cart. A cart on a detector rail presses it, powering it and the block under it, and
   a comparator reads how full the cart on it is.
+- Mobs' gear and drops are worn and enchanted as their loot tables say, as fished items are: zombies, skeletons, piglins,
+  pillagers and the rest come with enchanted gear by chance, more often as regional difficulty climbs, and a piglin
+  barters boots and books with Soul Speed on them.
 - `/enchant` at a level an enchantment doesn't go to says so as BDS does: that the number is too big or too small, then
   that the enchantment doesn't support it, named by the key the game's texts use, as `%enchantment.lootBonusFishing`.
   Enchantments that can't go together say so by their English names, "Smite can't be combined with Sharpness", where

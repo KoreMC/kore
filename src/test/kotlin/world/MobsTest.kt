@@ -26,6 +26,8 @@ import kotlin.test.assertNull
 import kotlin.test.assertSame
 import kotlin.test.assertTrue
 import kotlin.test.assertContentEquals
+import org.koremc.registry.enchantments
+import org.koremc.registry.EnchantmentLevel
 
 /** A source of chance that always rolls the least it can, so every chance goal passes. */
 private object Least : Random() {
@@ -430,6 +432,28 @@ class MobsTest {
         // A sheep's wool is its colour, by the old name and data the table gives it.
         val wool = data.loot.roll("loot_tables/entities/sheep.json", Death(colour = 14), Random(1))
         assertTrue(wool.any { it.name == "minecraft:red_wool" }, "dropped $wool")
+    }
+
+    @Test
+    fun `a zombie's gear is enchanted by chance on hard, and a piglin barters boots with soul speed`() {
+        // On hard in the full moon, regional difficulty is 1: a quarter of zombies' swords and shovels come enchanted, at 5 to 22.
+        val hard = Death(difficulty = 3, time = 1)
+        val rolled = (0 until 400).flatMap { data.loot.roll("loot_tables/entities/zombie_equipment.json", hard, Random(it.toLong())) }
+        val enchanted = rolled.filter { it.enchantLevel != null }
+        assertTrue(enchanted.isNotEmpty() && enchanted.size < rolled.size, "enchanted ${enchanted.size} of ${rolled.size}")
+        assertTrue(enchanted.all { it.enchantLevel!! in 5..22 })
+        val stack = (0 until 50).firstNotNullOf { seed -> items.stackOf(enchanted.first(), data.enchantments, Random(seed.toLong())).takeIf { it!!.enchantments.isNotEmpty() } }
+        assertTrue(stack!!.enchantments.isNotEmpty())
+        // On peaceful, none.
+        assertTrue((0 until 100).flatMap { data.loot.roll("loot_tables/entities/zombie_equipment.json", Death(difficulty = 0), Random(it.toLong())) }.none { it.enchantLevel != null })
+
+        val boots = (0 until 500).asSequence().flatMap { data.loot.roll("loot_tables/entities/piglin_barter.json", Death(), Random(it.toLong())) }
+            .first { it.name == "minecraft:iron_boots" }
+        val (name, level) = boots.enchants.single()
+        assertEquals("soul_speed", name)
+        assertTrue(level in 1..3)
+        val worn = assertNotNull(items.stackOf(boots, data.enchantments, Random(0)))
+        assertEquals(listOf(EnchantmentLevel(data.enchantments.named("soul_speed")!!.id, level)), worn.enchantments)
     }
 
     @Test

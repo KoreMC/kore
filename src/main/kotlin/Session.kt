@@ -649,6 +649,7 @@ import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
+import org.koremc.world.stackOf
 
 private val log = LoggerFactory.getLogger(Session::class.java)
 
@@ -5993,13 +5994,13 @@ class Session(
         } ?: return false
         // What it hands over is rolled on the mob as it was, before its event changes it.
         val added = interaction.addItems?.let { world.loot.roll(it, mob.death(byPlayer = false), game.random) }.orEmpty()
-            .mapNotNull { game.items.of(it.name, it.count, it.data) }
+            .mapNotNull { game.items.stackOf(it, game.enchantments, game.random) }
         interaction.onInteract?.let { mob.runTrigger(it, other) }
         mob.interacted(interaction.cooldown)
         if (interaction.healthAmount > 0) mob.health = minOf(mob.maxHealth, mob.health + interaction.healthAmount)
         interaction.spawnItems?.let { table ->
             for (drop in world.loot.roll(table, mob.death(byPlayer = false), game.random)) {
-                val stack = game.items.of(drop.name, drop.count, drop.data) ?: continue
+                val stack = game.items.stackOf(drop, game.enchantments, game.random) ?: continue
                 val drift = { game.random.nextFloat() * 0.2f - 0.1f }
                 world.spawnItem(stack, Vec3(mob.position.x, mob.position.y + 0.5f, mob.position.z), Vec3(drift(), 0.2f, drift()), pickupDelay = 10)
             }

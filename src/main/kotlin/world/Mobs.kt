@@ -49,6 +49,7 @@ import kotlin.math.floor
 import kotlin.math.abs
 import kotlin.math.sqrt
 import kotlin.random.Random
+import org.koremc.entity.Drop
 
 /** How far below the world a mob falls before it's gone. */
 private const val MOB_VOID_DEPTH = 64
@@ -198,7 +199,7 @@ private fun FlatWorld.gear(mob: Mob, items: ItemStacks, random: Random) {
         mob.geared = true
         return
     }
-    mob.equip(loot.roll(table, mob.death(), random).mapNotNull { items.of(it.name, it.count, it.data) })
+    mob.equip(loot.roll(table, mob.death(), random).mapNotNull { items.stackOf(it, enchantments, random) })
 }
 
 /** How fast a mob's arrow leaves its bow, how far off its aim goes at each difficulty, and how hard it hits. */
@@ -3101,7 +3102,7 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
             act.table?.takeIf { loot[it] != null }?.let { table ->
                 for (drop in loot.roll(table, mob.death(byPlayer = false), random)) {
                     if (drop.count <= 0) continue
-                    val item = items.of(drop.name, drop.count, drop.data) ?: continue
+                    val item = items.stackOf(drop, enchantments, random) ?: continue
                     spawnItem(item, mob.position, Vec3(random.nextDouble(-0.1, 0.1).toFloat(), 0.2f, random.nextDouble(-0.1, 0.1).toFloat()), pickupDelay = 10)
                 }
             }
@@ -3213,7 +3214,7 @@ private fun FlatWorld.eatPrey(frog: Mob, act: GoalAct.EatPrey, items: ItemStacks
     val at = Vec3(act.at[0], act.at[1], act.at[2])
     for (drop in loot.roll(table, frog.death(byPlayer = false).copy(killed = eaten.kind.entity), random)) {
         if (drop.count <= 0) continue
-        val item = items.of(drop.name, drop.count, drop.data) ?: continue
+        val item = items.stackOf(drop, enchantments, random) ?: continue
         spawnItem(item, at, Vec3(random.nextDouble(-0.1, 0.1).toFloat(), 0.2f, random.nextDouble(-0.1, 0.1).toFloat()), pickupDelay = 10)
     }
 }
@@ -3253,15 +3254,15 @@ private fun FlatWorld.dropLoot(mob: Mob, items: ItemStacks, random: Random) {
     if (mob.baby) return
     val table = mob.traits.loot?.takeIf { loot[it] != null }
     val drops = if (table != null) {
-        loot.roll(table, mob.death(), random).map { Triple(it.name, it.count, it.data) }
+        loot.roll(table, mob.death(), random)
     } else {
         val own = mob.kind.loot.map { it to random.nextInt(it.min, it.max + 1) } +
             listOfNotNull((Loot(woolOf(mob.colour), 1, 1) to 1).takeIf { mob.kind == MobKind.SHEEP && !mob.sheared })
-        own.map { (loot, count) -> Triple(if (mob.fireTicks > 0) loot.cooked ?: loot.item else loot.item, count, 0) }
+        own.map { (loot, count) -> Drop(if (mob.fireTicks > 0) loot.cooked ?: loot.item else loot.item, count) }
     }
-    for ((name, count, data) in drops) {
-        if (count <= 0) continue
-        val item = items.of(name, count, data) ?: continue
+    for (drop in drops) {
+        if (drop.count <= 0) continue
+        val item = items.stackOf(drop, enchantments, random) ?: continue
         spawnItem(item, mob.position, Vec3(random.nextDouble(-0.1, 0.1).toFloat(), 0.2f, random.nextDouble(-0.1, 0.1).toFloat()), pickupDelay = 10)
     }
     if (mob.killedByPlayer) dropExperience(mob.position, random.nextInt(1, 4))

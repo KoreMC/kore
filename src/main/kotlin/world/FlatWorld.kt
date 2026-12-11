@@ -17,6 +17,7 @@ import org.koremc.registry.ItemStack
 import org.koremc.registry.ItemStacks
 import org.koremc.registry.Recipes
 import java.util.TreeMap
+import org.koremc.registry.Enchantments
 
 /**
  * Chunks name biomes by number, and Cloudburst's data has no numbers for
@@ -126,6 +127,9 @@ class FlatWorld(
 
     /** The game's entity loot tables, which its mobs drop by, if the world was given them. */
     var loot: LootTables = LootTables.NONE
+
+    /** The game's enchantments, which loot puts on what it gives. */
+    var enchantments: Enchantments = Enchantments.NONE
 
     /** The items in each item tag, which mobs' filters ask of, as horse armour. */
     var itemTags: Map<String, Set<String>> = emptyMap()

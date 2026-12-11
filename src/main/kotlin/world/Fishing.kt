@@ -3,7 +3,10 @@ package org.koremc.world
 import org.koremc.entity.Death
 import org.koremc.entity.Drop
 import org.koremc.inventory.enchantAt
+import org.koremc.registry.EnchantmentLevel
 import org.koremc.registry.Enchantments
+import org.koremc.registry.enchantments
+import org.koremc.registry.withEnchantments
 import org.koremc.registry.ItemStack
 import org.koremc.registry.ItemStacks
 import org.koremc.registry.withDamage
@@ -651,5 +654,11 @@ fun ItemStacks.stackOf(drop: Drop, enchantments: Enchantments, random: Random): 
     val max = stack.item.maxDurability
     drop.durability?.let { left -> if (max > 0) stack = stack.withDamage(floor(max * (1f - left.coerceIn(0f, 1f))).toInt().coerceIn(0, max - 1)) }
     drop.enchantLevel?.let { level -> stack = enchantments.enchantAt(stack, level, drop.treasure, random, of("minecraft:enchanted_book")) }
+    // Named enchantments go on as they are, over any of the same already there; a book takes them as an enchanted book.
+    val named = drop.enchants.mapNotNull { (name, level) -> enchantments.named(name)?.let { EnchantmentLevel(it.id, level) } }
+    if (named.isNotEmpty()) {
+        if (stack.item.name == "minecraft:book") stack = of("minecraft:enchanted_book", stack.count) ?: return stack
+        stack = stack.withEnchantments(stack.enchantments.filter { have -> named.none { it.id == have.id } } + named)
+    }
     return stack
 }

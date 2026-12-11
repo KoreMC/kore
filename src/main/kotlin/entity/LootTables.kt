@@ -53,6 +53,8 @@ data class Drop(
     val durability: Float? = null,
     val enchantLevel: Int? = null,
     val treasure: Boolean = false,
+    /** Enchantments put on as they are, by name, with their levels: `specific_enchants`. */
+    val enchants: List<Pair<String, Int>> = emptyList(),
 )
 
 internal sealed interface Condition {
@@ -81,6 +83,10 @@ internal sealed interface Function {
     data object ColourData : Function
     data class Durability(val low: Float, val high: Float) : Function
     data class EnchantLevels(val low: Int, val high: Int, val treasure: Boolean) : Function
+    /** `enchant_random_gear`: by its chance times the regional difficulty, enchanted at that difficulty times a roll of 18, plus 5. */
+    data class RandomGear(val chance: Float) : Function
+    /** `specific_enchants`: each enchantment by name, with its level range. */
+    data class Specific(val enchants: List<Triple<String, Int, Int>>) : Function
 }
 
 internal sealed interface Gives {
@@ -217,6 +223,14 @@ private fun function(value: JsonElement): Function? {
         "set_data_from_color_index" -> Function.ColourData
         "set_damage" -> o["damage"].range(1f to 1f).let { Function.Durability(it.first, it.second) }
         "enchant_with_levels" -> o["levels"].intRange(1).let { Function.EnchantLevels(it.first, it.second, o["treasure"].boolean(false)) }
+        "enchant_random_gear" -> Function.RandomGear(o["chance"].float(0f))
+        "specific_enchants" -> Function.Specific(
+            (o["enchants"] as? JsonArray).orEmpty().mapNotNull { entry ->
+                val e = entry.obj ?: return@mapNotNull null
+                val name = e["id"].text?.removePrefix("minecraft:") ?: return@mapNotNull null
+                e["level"].intRange(1).let { Triple(name, it.first, it.second) }
+            },
+        )
         else -> null
     }
 }
@@ -279,6 +293,7 @@ private fun give(entry: Entry, roll: Roll, depth: Int, out: MutableList<Drop>) {
             var durability: Float? = null
             var enchant: Int? = null
             var treasure = false
+            val enchants = mutableListOf<Pair<String, Int>>()
             for (function in entry.functions) {
                 when (function) {
                     is Function.Count -> count = between(function.low to function.high, random)
@@ -296,6 +311,12 @@ private fun give(entry: Entry, roll: Roll, depth: Int, out: MutableList<Drop>) {
                         enchant = between(function.low to function.high, random)
                         treasure = function.treasure
                     }
+                    // As BDS (0xD6BD8E0): the chance times the regional difficulty against a draw.
+                    is Function.RandomGear -> {
+                        val special = regional(death.difficulty, death.time)
+                        if (function.chance * special > random.nextFloat()) enchant = (special * random.nextInt(18)).toInt() + 5
+                    }
+                    is Function.Specific -> function.enchants.forEach { (name, low, high) -> enchants += name to between(low to high, random) }
                 }
             }
             val raw = gives.name.removePrefix("minecraft:")
@@ -303,7 +324,7 @@ private fun give(entry: Entry, roll: Roll, depth: Int, out: MutableList<Drop>) {
             // An item that kept its name keeps the data as its own: a suspicious stew's kind.
             val kept = if (name.removePrefix("minecraft:") == raw) data?.takeIf { it > 0 } ?: 0 else 0
             if (smelt) roll.smelt(name)?.let { name = it }
-            if (count > 0) out += Drop(name, count, kept, durability, enchant, treasure)
+            if (count > 0) out += Drop(name, count, kept, durability, enchant, treasure, enchants)
         }
         is Gives.Table -> if (depth < MAX_DEPTH) roll.tables[gives.path]?.rollInto(roll, depth + 1, out)
         Gives.Nothing -> {}

@@ -109,6 +109,7 @@ fun main() {
     val running = config.copy(gameMode = storage.settings.gameMode, seed = storage.settings.seed)
     storage.world.features = config.features
     storage.world.difficulty = config.difficulty
+    storage.world.enchantments = vanilla.enchantments
     config.features.off.takeIf { it.isNotEmpty() }?.let { log.info("Running without {}, as {} switches them off", it.joinToString(), KORE_SETTINGS) }
     // One thread carries every client's UDP traffic and runs every session, so the world needs no locks.
     val loop = NioEventLoopGroup(1)
