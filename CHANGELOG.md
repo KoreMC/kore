@@ -220,6 +220,8 @@ Each release, newest first, with the client version it's for. What's done since 
   eating, throwing, placing and the rest, when their client says the use is the off-hand's, and the swap key swaps
   their hand and off-hand. Mobs read the experiment's own files, so a cow milks from a bucket in either hand, as with
   Mojang's server. Attacks stay with the main hand
+- A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
+  whole batch it came in, swap and all, and off-hand swings went out to other players misread
 - Plugins register worlds as the server starts, shaped after Script API: `system.beforeEvents.startup` gives
   `worldRegistry.registerWorld(name, options)`, as custom dimensions are registered, throwing Script API style errors
   for a world registered twice, a name a folder can't have, or options a world can't have. `@kore-bds/core` types it.

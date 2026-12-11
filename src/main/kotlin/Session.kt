@@ -90,6 +90,7 @@ import org.koremc.protocol.ItemStackResponse
 import org.koremc.protocol.ItemUse
 import org.koremc.protocol.ItemUseAction
 import org.koremc.protocol.ItemUseOnEntity
+import org.koremc.protocol.MAIN_HAND
 import org.koremc.protocol.OFF_HAND
 import org.koremc.protocol.JigsawStructureData
 import org.koremc.protocol.LIGHTNING_BOLT
@@ -5361,7 +5362,7 @@ class Session(
     }
 
     /** Shows the client the player [entityId] swinging their arm, for [source], with [hand], or the main one, if it can see them. */
-    private fun showSwing(entityId: Long, source: String?, hand: Int? = null) {
+    private fun showSwing(entityId: Long, source: String?, hand: Int = MAIN_HAND) {
         if (entityId in shownPlayers) send(Animate(Animate.SWING_ARM, entityId, swingSource = source, hand = hand))
     }
 

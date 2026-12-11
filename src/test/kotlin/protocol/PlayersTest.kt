@@ -111,10 +111,11 @@ class PlayersTest {
     }
 
     @Test
-    fun `a swing says which hand, if it's not the main one`() {
-        val offhand = Animate(Animate.SWING_ARM, 5, swingSource = "mine", hand = 1)
-        assertContentEquals(hex("2c" + "01" + "05" + "00000000" + "01" + "046d696e65" + "01" + "01"), offhand.encode())
-        assertEquals(offhand, decodeClientPacket(hex("2c" + "01" + "05" + "00000000" + "01" + "046d696e65" + "01" + "01")))
+    fun `a swing always says which hand, the off-hand's as with Off-hand Parity's swap key`() {
+        val offhand = Animate(Animate.SWING_ARM, 5, swingSource = "mine", hand = OFF_HAND)
+        assertContentEquals(hex("2c" + "01" + "05" + "00000000" + "01" + "046d696e65" + "01"), offhand.encode())
+        assertEquals(offhand, decodeClientPacket(hex("2c" + "01" + "05" + "00000000" + "01" + "046d696e65" + "01")))
+        assertEquals(Animate(Animate.SWING_ARM, 5, hand = OFF_HAND), decodeClientPacket(hex("2c" + "01" + "05" + "00000000" + "00" + "01")))
         assertContentEquals(hex("2c" + "04" + "05" + "00005c42" + "00" + "00"), Animate(Animate.CRITICAL_HIT, 5, 55f).encode())
     }
 

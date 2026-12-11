@@ -242,15 +242,16 @@ data class MovePlayer(
  * swinging their arm, with [data] about it, like how many sparks a hit
  * throws off. The client sends it when its own player swings, with
  * [swingSource] saying why, like `mine` or `build`, and the
- * [hand] that swings, if not the main one, and the server passes it on for
- * everyone else to see.
+ * [hand] that swings, [MAIN_HAND] or [OFF_HAND], and the server passes it on
+ * for everyone else to see. The hand is always there, as a varint: it isn't
+ * optional, as the swing source is.
  */
 data class Animate(
     val action: Int,
     val entityId: Long,
     val data: Float = 0f,
     val swingSource: String? = null,
-    val hand: Int? = null,
+    val hand: Int = MAIN_HAND,
 ) : ClientPacket, ServerPacket {
     override val id get() = ANIMATE
 
@@ -260,8 +261,7 @@ data class Animate(
         out.writeFloatLE(data)
         out.writeBoolean(swingSource != null)
         swingSource?.let(out::writeString)
-        out.writeBoolean(hand != null)
-        hand?.let(out::writeByte)
+        out.writeVarUInt(hand)
     }
 
     companion object {
@@ -321,6 +321,6 @@ internal fun decodeAnimate(buffer: ByteBuf): Animate {
     val entityId = buffer.readVarULong()
     val data = buffer.readFloatLE()
     val swingSource = if (buffer.readBoolean()) buffer.readString() else null
-    val hand = if (buffer.readBoolean()) buffer.readUnsignedByte().toInt() else null
+    val hand = buffer.readVarUInt()
     return Animate(action, entityId, data, swingSource, hand)
 }
