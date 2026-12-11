@@ -28,7 +28,7 @@ private const val ARROW_GRAVITY = 0.05
 private const val TRIDENT_GRAVITY = 0.1
 
 /** How wide and tall a projectile is, and a trident, taller. */
-private const val PROJECTILE_SIZE = 0.25f
+internal const val PROJECTILE_SIZE = 0.25f
 private const val TRIDENT_HEIGHT = 0.35f
 
 /** How far below its thrower's eyes a snowball or an arrow leaves their hand. */

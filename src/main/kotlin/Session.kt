@@ -319,6 +319,9 @@ import org.koremc.world.MapData
 import org.koremc.world.Mob
 import org.koremc.world.Boat
 import org.koremc.world.TNT
+import org.koremc.world.PROJECTILE_SIZE
+import org.koremc.world.arrowPresses
+import org.koremc.world.hitTarget
 import org.koremc.world.burningShotIn
 import org.koremc.world.TNT_HALF_SIZE
 import org.koremc.world.ignitesTnt
@@ -6822,6 +6825,15 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
     val hits = game.world.tickProjectiles(targets, players.associate { it.entityId to it.position }, game.world.primedTnt.associate { it.id to it.box })
     // A trident setting off back to whoever threw it calls out.
     for (trident in game.world.projectiles.filter { it.setOffBack }) showAround(listOf(trident.position.toBlockPos() to LevelSoundEvent(LevelSoundEvent.TRIDENT_RETURN, trident.position, -1)))
+    // An arrow in a wooden button's way, flying or stuck, presses it.
+    val clicks = mutableListOf<BlockSound>()
+    val pressed = game.world.projectiles.toList().mapNotNull { game.world.arrowPresses(it, clicks) }
+    if (pressed.isNotEmpty()) showAround(game.world.packetsFor(Changes(emptyMap(), pressed, clicks)))
+    // What's thrown or shot at a target makes it give off power, for longer from an arrow or trident.
+    for (hit in hits.filterIsInstance<ProjectileHit.Block>()) {
+        val pointed = hit.projectile.kind == ProjectileKind.ARROW || hit.projectile.kind == ProjectileKind.TRIDENT
+        game.world.hitTarget(hit.pos, Vec3(hit.at.x, hit.at.y + PROJECTILE_SIZE / 2, hit.at.z), pointed)
+    }
     for (hit in hits) {
         val projectile = hit.projectile
         val thrower = players.find { it.entityId == projectile.thrower }

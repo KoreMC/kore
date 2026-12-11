@@ -108,6 +108,9 @@ enum class BlockUpdate {
 
     /** A turtle egg cracking or hatching, or frog spawn hatching. */
     HATCH,
+
+    /** Whether a target's power from a hit is over. */
+    TARGET,
 }
 
 /**
@@ -418,6 +421,7 @@ fun FlatWorld.tickBlocks(random: Random = Random.Default): Changes {
             BlockUpdate.LAMP -> if (features.redstone && tickLamp(at, state)) reshaped += at
             BlockUpdate.PLATE -> if (checkPlate(at, state, sounds)) reshaped += at
             BlockUpdate.DETECTOR -> if (checkDetector(at, state)) reshaped += at
+            BlockUpdate.TARGET -> endTargetHit(at)
             BlockUpdate.LECTERN -> if (endPagePulse(at, state)) reshaped += at
             BlockUpdate.BUTTON -> if (releaseButton(at, sounds)) reshaped += at
             BlockUpdate.FLOW -> if (features.liquids) changed += flow(at, broken, sounds)

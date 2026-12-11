@@ -172,6 +172,11 @@ Each release, newest first, with the client version it's for. What's done since 
 - A tipped arrow gives a mob it hurts its potion's effects, all or none, as BDS's does: the undead take no poison or
   regeneration, spiders no poison. A mob's tipped arrow gives only its potion's first effect, to players too. An eighth
   of an effect that would last under a second is dropped, and an instant one works whole.
+- Target blocks, ported from Basalt: what's thrown or shot at one makes it give off power every way, 15 at the middle of
+  the face it hit and less further off, for a second from an arrow or trident and eight ticks from anything else.
+- An arrow presses a wooden button, flying or stuck, and holds it in while it's there; stone and polished blackstone ones
+  don't feel arrows. Wooden and weighted pressure plates feel arrows and what else is thrown, lit TNT, minecarts and
+  boats; stone ones, and all the others, feel mobs as well as players.
 - A Flame bow's arrow burns for five seconds, as on BDS, then goes out, and lights or sets alight nothing after.
 - An arrow shot in creative or with Infinity, which gives nothing back, is cleared only by a player in creative.
 - An arrow or trident that bounces off a shield, a mob it can't hurt or lit TNT flies clear of it, rather than bouncing

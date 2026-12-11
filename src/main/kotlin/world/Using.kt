@@ -163,9 +163,17 @@ private fun FlatWorld.swing(pos: BlockPos, state: BlockState, opening: Boolean):
 internal val BlockState.givesPower: Boolean
     get() = (name == LEVER && properties[OPEN] == 1.toByte()) || (name.endsWith("button") && properties[PRESSED] == 1.toByte())
 
-/** Lets the button at [pos] pop back out, with its click, which goes in [sounds], if it's still pressed in. Returns whether it was. */
+/**
+ * Lets the button at [pos] pop back out, with its click, which goes in
+ * [sounds], if it's still pressed in, unless it's a wooden one an arrow's
+ * still in, which holds it in a while longer. Returns whether it popped out.
+ */
 internal fun FlatWorld.releaseButton(pos: BlockPos, sounds: MutableList<BlockSound>): Boolean {
     val button = stateAt(pos)?.takeIf { it.name.endsWith("button") && it.properties[PRESSED] == 1.toByte() } ?: return false
+    if (button.feelsArrows && arrowOnButton(pos, button)) {
+        schedule(pos, WOODEN_BUTTON_TICKS, BlockUpdate.BUTTON)
+        return false
+    }
     change(pos, button, PRESSED to bit(false))
     sounds += BlockSound(pos, LevelSoundEvent.BUTTON_CLICK_OFF, blockAt(pos))
     return true
@@ -178,3 +186,60 @@ private fun FlatWorld.change(pos: BlockPos, state: BlockState, vararg changes: P
 
 /** A bit property's value, which block states keep as a byte. */
 internal fun bit(on: Boolean): Byte = if (on) 1 else 0
+
+/** Whether this is a button an arrow presses: every one but stone and polished blackstone ones, as on BDS. */
+private val BlockState.feelsArrows get() = name.endsWith("button") && !name.endsWith("stone_button")
+
+/** Half an arrow's box, as a button feels it, about its middle. */
+private const val ARROW_HALF = 0.25
+
+/** An arrow's box, as a button feels it: half a block each way, about its middle. */
+private fun arrowBox(arrow: Projectile): Box {
+    val p = arrow.position
+    val middle = doubleArrayOf(p.x.toDouble(), p.y + PROJECTILE_SIZE / 2.0, p.z.toDouble())
+    return Box(DoubleArray(3) { middle[it] - ARROW_HALF }, DoubleArray(3) { middle[it] + ARROW_HALF })
+}
+
+/** The box of the button [state] at [pos] pressed in, which an arrow must be in to press it, by the way it faces. */
+private fun buttonBox(pos: BlockPos, state: BlockState): Box {
+    val near = 0.125
+    val far = 0.875
+    val (long, wide, longEnd, wideEnd) = listOf(0.3125, 0.375, 0.6875, 0.625)
+    val (lo, hi) = when ((state.properties[FACING_DIRECTION] as? Int) ?: 1) {
+        0 -> doubleArrayOf(long, far, wide) to doubleArrayOf(longEnd, 1.0, wideEnd)
+        1 -> doubleArrayOf(long, 0.0, wide) to doubleArrayOf(longEnd, near, wideEnd)
+        2 -> doubleArrayOf(long, wide, far) to doubleArrayOf(longEnd, wideEnd, 1.0)
+        3 -> doubleArrayOf(long, wide, 0.0) to doubleArrayOf(longEnd, wideEnd, near)
+        4 -> doubleArrayOf(far, wide, long) to doubleArrayOf(1.0, wideEnd, longEnd)
+        else -> doubleArrayOf(0.0, wide, long) to doubleArrayOf(near, wideEnd, longEnd)
+    }
+    val base = doubleArrayOf(pos.x.toDouble(), pos.y.toDouble(), pos.z.toDouble())
+    return Box(DoubleArray(3) { base[it] + lo[it] }, DoubleArray(3) { base[it] + hi[it] })
+}
+
+/** Whether an arrow's in the pressed box of the button [state] at [pos], which keeps a wooden one in. */
+private fun FlatWorld.arrowOnButton(pos: BlockPos, state: BlockState): Boolean {
+    val box = buttonBox(pos, state)
+    return projectiles.any { it.kind == ProjectileKind.ARROW && arrowBox(it).overlaps(box) }
+}
+
+/**
+ * The [arrow], flying or stuck, pressing the wooden button its middle's
+ * in, if it's in that button's pressed box, as BDS's does: the button
+ * goes in, with its click, which goes in [sounds], and stays in while the
+ * arrow does. Returns where the button is, or null if it pressed none.
+ */
+internal fun FlatWorld.arrowPresses(arrow: Projectile, sounds: MutableList<BlockSound>): BlockPos? {
+    if (arrow.kind != ProjectileKind.ARROW) return null
+    val p = arrow.position
+    val at = Vec3(p.x, p.y + PROJECTILE_SIZE / 2, p.z).toBlockPos()
+    val state = stateAt(at)?.takeIf { it.feelsArrows && it.properties[PRESSED] == 0.toByte() } ?: return null
+    if (!arrowBox(arrow).overlaps(buttonBox(at, state))) return null
+    change(at, state, PRESSED to bit(true))
+    schedule(at, WOODEN_BUTTON_TICKS, BlockUpdate.BUTTON)
+    sounds += BlockSound(at, BUTTON_CLICK_ON, blockAt(at))
+    return at
+}
+
+/** A button going in, as its own click has it. */
+private const val BUTTON_CLICK_ON = "button.click_on"

@@ -121,6 +121,8 @@ fun FlatWorld.isPowered(pos: BlockPos): Boolean = Face.entries.any { signal(pos.
 internal fun FlatWorld.signal(from: BlockPos, towards: Face, withWire: Boolean = true): Int {
     val state = stateAt(from) ?: return 0
     if (state.isJukebox && playingSong(from)) return MAX_POWER
+    // A target just hit gives off power every way.
+    if (state.name == TARGET) targetPower(from)?.let { return it }
     if (state.conductsPower) return strongestInto(from, withWire)
     return when {
         state.givesPower || state.name == REDSTONE_BLOCK || state.lecternPowered || state.rodPowered -> MAX_POWER

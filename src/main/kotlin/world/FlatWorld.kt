@@ -466,6 +466,9 @@ class FlatWorld(
     /** Where blocks changed since redstone last looked, which may have powered something, or stopped powering it. */
     internal val powerChanges = LinkedHashSet<BlockPos>()
 
+    /** The targets giving off power from a hit, by where they are. */
+    internal val targetHits = HashMap<BlockPos, TargetHit>()
+
     /**
      * The doors, trapdoors and fence gates that were powered when redstone
      * last looked, a door by its lower half, so that only power reaching
