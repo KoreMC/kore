@@ -204,6 +204,10 @@ Each release, newest first, with the client version it's for. What's done since 
   powered rail speeds a cart up, or brakes it without power; an activator rail with power throws a cart's rider out,
   stops a hopper cart and lights a TNT cart. A cart on a detector rail presses it, powering it and the block under it, and
   a comparator reads how full the cart on it is.
+- Bells ring, ported from Basalt: a player clicking one on the floor from its front or back, one on a wall from its
+  sides, or a hanging one from anywhere rings it, swinging away from them, as does power coming, the way it faces.
+  It sounds, flips its toggle, and swings for 25 ticks, its block entity telling everyone which way. As on BDS, an
+  arrow or other projectile doesn't ring one.
 - A dispenser puts armour on whoever stands in front with that slot free, as BDS's does: a player who isn't
   spectating first, then a zombie, skeleton, witch, illager or piglin, or an armour stand.
 - Commands pick out boats, minecarts, lit TNT, paintings and fishing hooks too, by `@e` and its `type`, and teleport

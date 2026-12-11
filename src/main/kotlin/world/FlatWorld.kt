@@ -131,6 +131,10 @@ class FlatWorld(
     /** The game's enchantments, which loot puts on what it gives. */
     var enchantments: Enchantments = Enchantments.NONE
 
+    /** The bells swinging from a ring, and those with power, which ring only as it comes. */
+    internal val swingingBells = HashMap<BlockPos, Bell>()
+    internal val poweredBells = HashSet<BlockPos>()
+
     /** The players a dispenser could put armour on, as they were when machines last ticked. */
     internal var armourTakers: List<ArmourTaker> = emptyList()
 

@@ -389,6 +389,10 @@ private fun FlatWorld.answerPower(pos: BlockPos, changed: MutableSet<BlockPos>, 
     val state = stateAt(pos) ?: return
     when {
         state.isNoteBlock -> powerNote(pos, isPowered(pos))?.let(notes::add)
+        state.name == BELL_BLOCK -> powerBell(pos, state, isPowered(pos))?.let { rung ->
+            changed += rung.changed
+            rung.sound?.let(sounds::add)
+        }
         state.opensWithPower -> {
             // A door goes by its lower half, which keeps both halves' power.
             val lower = if (state.properties[UPPER_BLOCK] == 1.toByte()) pos.side(Face.DOWN) else pos

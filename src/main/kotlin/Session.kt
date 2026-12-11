@@ -651,6 +651,9 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 import org.koremc.world.stackOf
 import org.koremc.world.ArmourTaker
+import org.koremc.world.tickBells
+import org.koremc.world.ringBell
+import org.koremc.world.BELL_BLOCK
 
 private val log = LoggerFactory.getLogger(Session::class.java)
 
@@ -3257,6 +3260,7 @@ class Session(
             blockFirst && clicked.isItemFrame -> world.useFrame(pos, clicked, held)
             blockFirst && clicked.isFlowerPot -> world.usePot(pos, clicked, held, held?.let { it.block ?: world.blocks.blockPlacedBy(it.item) }, game.items)
             blockFirst && clicked.isNoteBlock && !headOnTop -> ItemUsedOn(emptyList(), notes = listOfNotNull(world.tuneNote(pos)))
+            blockFirst && clicked.name == BELL_BLOCK -> world.ringBell(pos, yaw)
             blockFirst && clicked.isJukebox -> world.useJukebox(pos, held, game.items)
             blockFirst && clicked.isComposter -> world.useComposter(pos, clicked, held, game.items)
             blockFirst && clicked.isCauldron -> world.useCauldron(pos, clicked, held, game.items)
@@ -8258,6 +8262,7 @@ class Sessions(
         // Items burning in lava fizz, for everyone around to hear.
         sessions.values.showAround(game.world.tickItems().map { it.toBlockPos() to LevelSoundEvent(FIZZ, it, -1) })
         sessions.values.tickMachines(game)
+        game.world.tickBells()
         sessions.values.tickSky(game)
         sessions.values.tickSleep(game)
         sessions.values.tickGrowth(game, dropItems = config.gameMode != GameMode.CREATIVE)
