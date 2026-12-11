@@ -650,6 +650,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 import org.koremc.world.stackOf
+import org.koremc.world.ArmourTaker
 
 private val log = LoggerFactory.getLogger(Session::class.java)
 
@@ -4390,6 +4391,13 @@ class Session(
     private var rodUsedAt = -1L
 
     /** The player as a fishing hook sees them. */
+    /** This player as a dispenser sees them: putting armour on fills the slot, and the client hears of it. */
+    internal fun armourTaker() = ArmourTaker(entityId, feet, { inventory.armour[it] == null }) { slot, stack ->
+        val put = SlotStack(stack, inventory.newStackId())
+        inventory.armour[slot] = put
+        send(InventorySlot(slot, put.stack, put.id, ARMOUR_WINDOW))
+    }
+
     internal fun angler() = Angler(
         entityId, feet, eyes(), yaw, pitch, holdsRod = heldStack?.item?.name == FISHING_ROD,
         visible = isInGame && !dead && gameMode != GameMode.SPECTATOR, vehicle = riding,
@@ -7996,6 +8004,7 @@ internal fun Collection<Session>.tickMachines(game: GameData) {
     val fired = mutableListOf<Fired>()
     val sounds = mutableListOf<BlockSound>()
     val songs = mutableListOf<SongChange>()
+    world.armourTakers = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }.map { it.armourTaker() }
     val changed = world.tickMachines(game.recipes, game.fuel, brewed, fired, sounds, game.items, songs)
     showAround(
         changed.map { it to UpdateBlock(it, world.blockAt(it)) } + songs.mapNotNull { (at) -> world.blockEntityAt(at)?.let { at to BlockActorData(at, it) } } +

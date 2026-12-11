@@ -446,7 +446,32 @@ internal fun FlatWorld.dressStandFrom(pos: BlockPos, facing: Face, stack: ItemSt
     val slot = wornSlotOf(stack.item.name) ?: return false
     val front = pos.side(facing)
     val space = Box(doubleArrayOf(front.x.toDouble(), front.y.toDouble(), front.z.toDouble()), doubleArrayOf(front.x + 1.0, front.y + 1.0, front.z + 1.0))
-    val stand = stands.sortedBy { it.id }.firstOrNull { it.armour[slot] == null && it.box.overlaps(space) } ?: return false
-    stand[StandSlot.entries[slot]] = stack.copy(count = 1)
+    val one = stack.copy(count = 1)
+    // As BDS's HumanoidArmorItem::dispense: a player who isn't spectating first, by their ID, then a humanoid monster or armour stand.
+    armourTakers.sortedBy { it.id }.firstOrNull { it.free(slot) && Box.player(it.feet).overlaps(space) }?.let {
+        it.put(slot, one)
+        return true
+    }
+    val mob = mobs.filter { !it.dead && it.kind.entity in HUMANOID_MONSTERS && it.worn[slot] == null && it.box.overlaps(space) }.minByOrNull { it.id }
+    val stand = stands.filter { it.armour[slot] == null && it.box.overlaps(space) }.minByOrNull { it.id }
+    when {
+        mob != null && (stand == null || mob.id < stand.id) -> mob.wear(slot, one)
+        stand != null -> stand[StandSlot.entries[slot]] = one
+        else -> return false
+    }
     return true
 }
+
+/** A player a dispenser can put armour on: where they stand, whether their armour [slot][free] is empty, and how to [put] a piece on. */
+class ArmourTaker(val id: Long, val feet: Vec3, val free: (Int) -> Boolean, val put: (Int, ItemStack) -> Unit)
+
+/**
+ * The mobs BDS's dispenser dresses: those whose class is both a monster and
+ * a humanoid, the zombies, skeletons, witches, illagers and piglins.
+ */
+private val HUMANOID_MONSTERS = setOf(
+    "minecraft:zombie", "minecraft:husk", "minecraft:drowned", "minecraft:frostbite", "minecraft:zombie_pigman",
+    "minecraft:zombie_villager", "minecraft:zombie_villager_v2", "minecraft:skeleton", "minecraft:stray",
+    "minecraft:wither_skeleton", "minecraft:bogged", "minecraft:parched", "minecraft:witch", "minecraft:vindicator",
+    "minecraft:evocation_illager", "minecraft:pillager", "minecraft:piglin", "minecraft:piglin_brute",
+)

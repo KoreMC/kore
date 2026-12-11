@@ -1639,6 +1639,12 @@ class Mob(
         if (drinking != null) DRINKING_SPEED else 1f
     override val armour get() = worn.map { it?.item?.name ?: AIR_ITEM }
 
+    /** Puts [stack] on in armour [slot], as a dispenser does. */
+    internal fun wear(slot: Int, stack: ItemStack) {
+        worn[slot] = stack
+        gearChanged = true
+    }
+
     /** Which of its gear it picked up, hand first then head to feet, which it always drops. */
     internal val pickedUp = BooleanArray(5)
 

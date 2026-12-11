@@ -1,6 +1,7 @@
 package org.koremc.world
 
 import org.koremc.registry.BlockState
+import org.koremc.registry.ItemStack
 import org.koremc.registry.ItemStacks
 import org.koremc.registry.VanillaData
 import org.koremc.registry.assumeGameData
@@ -149,6 +150,26 @@ class ArmorStandsTest {
         assertTrue(!world.dressStandFrom(dispenserAt, Face.EAST, stack("minecraft:golden_boots")), "the feet are taken")
         assertTrue(!world.dressStandFrom(dispenserAt, Face.EAST, stack("minecraft:stick")), "a stick isn't worn")
         assertTrue(!world.dressStandFrom(dispenserAt, Face.WEST, stack("minecraft:iron_helmet")), "nobody that way")
+    }
+
+    @Test
+    fun `a dispenser dresses a player in front first, then a zombie, but not a cow`() {
+        world.entities = data.entities
+        val dispenserAt = BlockPos(7, ground, 8)
+        val front = Vec3(8.5f, ground.toFloat(), 8.5f)
+        val cow = world.spawnMob(MobKind.COW, front)
+        val zombie = world.spawnMob(MobKind.ZOMBIE, front)
+        val worn = arrayOfNulls<ItemStack>(4)
+        world.armourTakers = listOf(ArmourTaker(99, front, { worn[it] == null }) { slot, piece -> worn[slot] = piece })
+
+        assertTrue(world.dressStandFrom(dispenserAt, Face.EAST, stack("minecraft:iron_helmet")))
+        assertEquals("minecraft:iron_helmet", worn[0]?.item?.name, "the player first")
+        assertNull(zombie.worn[0])
+        assertTrue(world.dressStandFrom(dispenserAt, Face.EAST, stack("minecraft:golden_helmet")))
+        assertEquals("minecraft:golden_helmet", zombie.worn[0]?.item?.name, "then the zombie, the player's head taken")
+        assertTrue(zombie.gearChanged)
+        assertTrue(!world.dressStandFrom(dispenserAt, Face.EAST, stack("minecraft:chainmail_helmet")), "a cow wears no helmet")
+        assertNull(cow.worn[0])
     }
 
     @Test

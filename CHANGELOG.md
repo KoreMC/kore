@@ -204,6 +204,8 @@ Each release, newest first, with the client version it's for. What's done since 
   powered rail speeds a cart up, or brakes it without power; an activator rail with power throws a cart's rider out,
   stops a hopper cart and lights a TNT cart. A cart on a detector rail presses it, powering it and the block under it, and
   a comparator reads how full the cart on it is.
+- A dispenser puts armour on whoever stands in front with that slot free, as BDS's does: a player who isn't
+  spectating first, then a zombie, skeleton, witch, illager or piglin, or an armour stand.
 - Commands pick out boats, minecarts, lit TNT, paintings and fishing hooks too, by `@e` and its `type`, and teleport
   and kill them. Killed, as a BDS probe showed: a boat leaves nothing but a chest boat's items, a minecart leaves its
   own item whole, a chest minecart as one, with what was in it, a TNT cart doesn't go off, and lit TNT just goes. A

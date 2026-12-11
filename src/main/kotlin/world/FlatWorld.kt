@@ -131,6 +131,9 @@ class FlatWorld(
     /** The game's enchantments, which loot puts on what it gives. */
     var enchantments: Enchantments = Enchantments.NONE
 
+    /** The players a dispenser could put armour on, as they were when machines last ticked. */
+    internal var armourTakers: List<ArmourTaker> = emptyList()
+
     /** The items in each item tag, which mobs' filters ask of, as horse armour. */
     var itemTags: Map<String, Set<String>> = emptyMap()
 
