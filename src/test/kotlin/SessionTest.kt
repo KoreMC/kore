@@ -139,9 +139,15 @@ import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.koremc.plugin.JOIN_TIMED_OUT
+import org.koremc.plugin.JOIN_TIMEOUT_TICKS
+import org.koremc.plugin.JoinGate
+import org.koremc.plugin.NOT_ALLOWED_TO_JOIN
 import org.koremc.protocol.Ability
+import org.koremc.protocol.Disconnect
 import org.koremc.protocol.PermissionLevel
 import org.koremc.protocol.UpdateAbilities
 import org.koremc.protocol.abilitiesFor
@@ -2312,6 +2318,97 @@ class SessionTest {
 
         assertTrue(sent.isEmpty())
         assertFalse(session.isLoadingWorld)
+    }
+
+    @Test
+    fun `a plugin listening to asyncPlayerJoin has the player wait at the door, before the packs, until it lets them in`() {
+        var waiting: JoinGate? = null
+        events = object : ServerEvents {
+            override fun playerJoining(gate: JoinGate) {
+                gate.heardBy("bans")
+                waiting = gate
+            }
+        }
+        negotiateSettings()
+        clientSends(login(authority.multiplayerToken(clientKey)))
+        val gate = assertNotNull(waiting)
+        assertEquals("Steve", gate.name)
+        assertEquals(XUID, gate.xuid)
+        assertEquals(session.player?.uuid.toString(), gate.persistentId)
+        assertTrue(sent.isEmpty(), "nothing until the plugin answers")
+        assertEquals(JOIN_TIMEOUT_TICKS, scheduled.single().first)
+
+        gate.answered("bans")
+        val (loginSuccess, packsInfo) = batches.decode(sent.single())
+        assertContentEquals(bytes(0x02, 0x00, 0x00, 0x00, 0x00), loginSuccess)
+        assertEquals(0x06, packsInfo[0].toInt())
+
+        // The timeout, once they're in, does nothing.
+        sent.clear()
+        scheduled.single().second()
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun `a plugin turning a player away at the door disconnects them with its reason, and plugins too slow time out`() {
+        var waiting: JoinGate? = null
+        events = object : ServerEvents {
+            override fun playerJoining(gate: JoinGate) {
+                gate.heardBy("bans")
+                waiting = gate
+            }
+        }
+        negotiateSettings()
+        clientSends(login(authority.multiplayerToken(clientKey)))
+        assertNotNull(waiting).refuse("Banned")
+        assertContentEquals(Disconnect(Disconnect.Reason.NOT_ALLOWED, "Banned").encode(), receivedPacket())
+        assertFalse(session.isInGame)
+
+        sent.clear()
+        clientSends(packResponse(3, "resourcepackstackfinished"))
+        assertTrue(sent.isEmpty(), "a player turned away gets no further")
+    }
+
+    @Test
+    fun `plugins too slow to answer have the player turned away, and one who leaves at the door is let go`() {
+        var waiting: JoinGate? = null
+        events = object : ServerEvents {
+            override fun playerJoining(gate: JoinGate) {
+                gate.heardBy("bans")
+                waiting = gate
+            }
+        }
+        negotiateSettings()
+        clientSends(login(authority.multiplayerToken(clientKey)))
+        scheduled.single().second()
+        assertContentEquals(Disconnect(Disconnect.Reason.NOT_ALLOWED, JOIN_TIMED_OUT).encode(), receivedPacket())
+        assertFalse(assertNotNull(waiting).isOpen)
+    }
+
+    @Test
+    fun `a player who leaves while they wait at the door is never decided`() {
+        var waiting: JoinGate? = null
+        events = object : ServerEvents {
+            override fun playerJoining(gate: JoinGate) {
+                gate.heardBy("bans")
+                waiting = gate
+            }
+        }
+        negotiateSettings()
+        clientSends(login(authority.multiplayerToken(clientKey)))
+        session.leave()
+        val gate = assertNotNull(waiting)
+        assertFalse(gate.isOpen)
+        gate.answered("bans")
+        assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun `with allow-player-joining off, nobody comes in unless a plugin lets them`() {
+        config = config.copy(allowPlayerJoining = false)
+        negotiateSettings()
+        clientSends(login(authority.multiplayerToken(clientKey)))
+        assertContentEquals(Disconnect(Disconnect.Reason.NOT_ALLOWED, NOT_ALLOWED_TO_JOIN).encode(), receivedPacket())
     }
 
     @Test

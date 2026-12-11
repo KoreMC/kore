@@ -48,6 +48,8 @@ data class ServerConfig(
     val worldsDirectory: Path = Path.of("worlds"),
     /** The most players on the server at once. Anyone else who tries to join is told it's full. */
     val maxPlayers: Int = 10,
+    /** Whether players may join, unless a plugin turns them away. If not, only those a plugin lets in may. */
+    val allowPlayerJoining: Boolean = true,
     /** Whether games on the local network find the server, as they find each other's worlds. */
     val lanVisibility: Boolean = true,
     /** The game mode new players start in, and a new world's. */

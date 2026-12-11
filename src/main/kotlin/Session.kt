@@ -90,6 +90,9 @@ import org.koremc.protocol.ItemStackResponse
 import org.koremc.protocol.ItemUse
 import org.koremc.protocol.ItemUseAction
 import org.koremc.plugin.PluginControl
+import org.koremc.plugin.JOIN_TIMEOUT_TICKS
+import org.koremc.plugin.JoinGate
+import org.koremc.plugin.NOT_ALLOWED_TO_JOIN
 import org.koremc.plugin.PluginPlayer
 import org.koremc.plugin.ServerEvents
 import org.koremc.plugin.PluginServer
@@ -1209,7 +1212,7 @@ class Session(
     private val events: ServerEvents = ServerEvents.NONE,
     private val send: (ByteArray) -> Unit,
 ) : CommandSource, Selectable, PluginPlayer {
-    private enum class State { AWAITING_NETWORK_SETTINGS_REQUEST, AWAITING_LOGIN, NEGOTIATING_RESOURCE_PACKS, LOADING_WORLD, SPAWNING, IN_GAME, CLOSED }
+    private enum class State { AWAITING_NETWORK_SETTINGS_REQUEST, AWAITING_LOGIN, AWAITING_JOIN, NEGOTIATING_RESOURCE_PACKS, LOADING_WORLD, SPAWNING, IN_GAME, CLOSED }
 
     private val batches = BatchCodec()
 
@@ -1539,6 +1542,9 @@ class Session(
     /** Whether the client's loading screen has closed since it joined. */
     private var loadingScreenClosed = false
 
+    /** Plugins deciding whether the player comes in, while they wait at the door. */
+    private var joinGate: JoinGate? = null
+
     /** Whether plugins have heard the player finished loading. */
     private var loadedTold = false
 
@@ -1591,6 +1597,8 @@ class Session(
         when (state) {
             State.AWAITING_NETWORK_SETTINGS_REQUEST -> if (packet is RequestNetworkSettings) onRequestNetworkSettings(packet) else unexpected(packet)
             State.AWAITING_LOGIN -> if (packet is Login) onLogin(packet) else unexpected(packet)
+            // Waiting at the door for plugins, the client has nothing to say, but what it says first after a login.
+            State.AWAITING_JOIN -> if (packet is ClientCacheStatus) cacheSupported = packet.supported else unexpected(packet)
             State.NEGOTIATING_RESOURCE_PACKS -> when (packet) {
                 is ClientCacheStatus -> cacheSupported = packet.supported
                 is ResourcePackClientResponse -> onResourcePackResponse(packet)
@@ -1705,6 +1713,24 @@ class Session(
             request.authenticationType ?: "unknown sign-in", client.gameVersion, client.deviceOs, client.languageCode,
         )
 
+        // Plugins listening to asyncPlayerJoin have them wait at the door, and may turn them away.
+        val gate = JoinGate(player.displayName, player.uuid.toString(), player.xuid, config.allowPlayerJoining) { admitted, message ->
+            joinGate = null
+            if (state != State.AWAITING_JOIN) return@JoinGate
+            if (admitted) return@JoinGate admit()
+            log.info("Turned away {}{}", player.displayName, if (message == NOT_ALLOWED_TO_JOIN) "" else ": $message")
+            send(Disconnect(Disconnect.Reason.NOT_ALLOWED, message))
+            state = State.CLOSED
+        }
+        joinGate = gate
+        state = State.AWAITING_JOIN
+        events.playerJoining(gate)
+        gate.seal()
+        if (gate.isOpen) schedule(JOIN_TIMEOUT_TICKS) { gate.timeOut() }
+    }
+
+    /** Lets the player in, past the door: on to the resource packs. */
+    private fun admit() {
         // The pack list follows login success in the same batch, as the client asks for it next anyway.
         send(PlayStatus(PlayStatus.Status.LOGIN_SUCCESS), ResourcePacksInfo())
         state = State.NEGOTIATING_RESOURCE_PACKS
@@ -5717,6 +5743,15 @@ class Session(
      * operator, or stopped being one: their abilities, and the commands
      * they may run.
      */
+    override fun setOperator(operator: Boolean): Boolean {
+        val identity = player ?: return false
+        val changed = if (operator) commands.operators.add(identity.displayName, identity.xuid) else commands.operators.remove(identity.displayName, identity.xuid)
+        if (!changed) return false
+        permissionsChanged()
+        message(Text(Text.TRANSLATION, if (operator) "%commands.op.message" else "%commands.deop.message", needsTranslation = true))
+        return true
+    }
+
     fun permissionsChanged() {
         if (!isInGame) return
         send(abilities(), commands.map.availableTo(permission))
@@ -6886,7 +6921,7 @@ class Session(
     }
 
     /** Disconnects the player, for [reason] if there is one, as a command kicking them does. Everyone hears they left. */
-    fun kick(reason: String?) {
+    override fun kick(reason: String?) {
         log.info("{} was kicked{}", name, reason?.let { ": $it" }.orEmpty())
         disconnect(Disconnect.Reason.KICKED, reason)
     }
@@ -7065,6 +7100,9 @@ class Session(
      */
     fun leave(announce: Boolean = true) {
         val identity = player ?: return
+        // One who left at the door was never in.
+        joinGate?.abandon()
+        joinGate = null
         if (state != State.IN_GAME) return
         events.playerLeaving(this)
         closeWindow(reply = false)

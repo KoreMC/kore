@@ -558,6 +558,18 @@
             return call("player.isOperator", this.#id);
         }
 
+        /** Makes them an operator, or stops them being one, as /op and /deop do. Returns whether that changed anything. */
+        setOperator(operator) {
+            if (typeof operator !== "boolean") throw new TypeError("setOperator takes true or false");
+            return call("player.setOperator", this.#id, operator);
+        }
+
+        /** Disconnects them, showing [reason] if there is one, as /kick does. */
+        kick(reason) {
+            if (reason !== undefined && typeof reason !== "string") throw new TypeError("A kick's reason is text");
+            call("player.kick", this.#id, reason ?? "");
+        }
+
         sendMessage(text) {
             call("player.sendMessage", this.#id, ...message(text));
         }
@@ -774,6 +786,123 @@
         }
     }
 
+    // @kore-bds/admin: what administers the server, as Script API's @minecraft/server-admin, under one server object.
+    const DisconnectedError = error("DisconnectedError");
+
+    /** Calls the server about the player at the door the plugin knows as [token], as call does. */
+    function joinCall(action, token, argument) {
+        const answer = JSON.parse(host.join(action, token, argument));
+        if ("error" in answer) throw new (answer.error === "DisconnectedError" ? DisconnectedError : Error)(answer.message);
+        return answer.ok;
+    }
+
+    /** A player at the door, logged in, before the resource packs, whom the plugin can let in or turn away. */
+    class AsyncPlayerJoinBeforeEvent {
+        #token;
+        #name;
+        #persistentId;
+        #xuid;
+
+        constructor(key, token, { name, persistentId, xuid }) {
+            made(key);
+            this.#token = token;
+            this.#name = name;
+            this.#persistentId = persistentId;
+            this.#xuid = xuid;
+        }
+
+        get name() {
+            return this.#name;
+        }
+
+        get persistentId() {
+            return this.#persistentId;
+        }
+
+        get xuid() {
+            return this.#xuid;
+        }
+
+        allowJoin() {
+            joinCall("allow", this.#token);
+        }
+
+        disallowJoin(reason) {
+            if (reason !== undefined && typeof reason !== "string") throw new TypeError("disallowJoin's reason is text");
+            joinCall("disallow", this.#token, reason ?? "");
+        }
+
+        isValid() {
+            return joinCall("valid", this.#token);
+        }
+    }
+
+    class AsyncPlayerJoinBeforeEventSignal {
+        #callbacks = [];
+
+        constructor(key) {
+            made(key);
+        }
+
+        subscribe(callback) {
+            if (typeof callback !== "function") throw new TypeError("A subscriber must be a function");
+            this.#callbacks.push(callback);
+            return callback;
+        }
+
+        unsubscribe(callback) {
+            const at = this.#callbacks.indexOf(callback);
+            if (at < 0) return false;
+            this.#callbacks.splice(at, 1);
+            return true;
+        }
+
+        get subscribers() {
+            return [...this.#callbacks];
+        }
+    }
+
+    class ServerBeforeEvents {
+        constructor(key) {
+            made(key);
+            this.asyncPlayerJoin = new AsyncPlayerJoinBeforeEventSignal(making);
+            Object.freeze(this);
+        }
+    }
+
+    class Server {
+        constructor(key) {
+            made(key);
+            this.beforeEvents = new ServerBeforeEvents(making);
+            Object.freeze(this);
+        }
+    }
+
+    const server = new Server(making);
+
+    /**
+     * A player at the door, [payload], known as [token]: every asyncPlayerJoin subscriber hears of
+     * them at once, and once every promise has settled, the server hears the plugin's answer. One
+     * that throws, or whose promise is rejected, turns them away. With no subscribers, the plugin
+     * has nothing to say, and they don't wait on it.
+     */
+    function join(token, payload) {
+        const callbacks = server.beforeEvents.asyncPlayerJoin.subscribers;
+        if (callbacks.length === 0) return;
+        joinCall("hear", token);
+        const event = new AsyncPlayerJoinBeforeEvent(making, token, JSON.parse(payload));
+        const running = callbacks.map((callback) => Promise.resolve().then(() => callback(event)));
+        Promise.allSettled(running).then((results) => {
+            const failed = results.find((result) => result.status === "rejected");
+            joinCall("done", token, failed ? shown(failed.reason) : undefined);
+        });
+    }
+
+    const admin = Object.freeze({
+        AsyncPlayerJoinBeforeEvent, AsyncPlayerJoinBeforeEventSignal, DisconnectedError, Server, ServerBeforeEvents,
+        server,
+    });
+
     const core = Object.freeze({
         Difficulty, Experiment, FlatPreset, GameMode, Generator,
         CommandErrorReason, CommandParamType, CommandPermissionLevel, CommandSource, CommandStatus, EntityComponentTypes,
@@ -785,5 +914,5 @@
         WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError,
         system, world,
     });
-    return { core, console, fireStartup, runCommand, dispatch, tick: ticked };
+    return { core, admin, join, console, fireStartup, runCommand, dispatch, tick: ticked };
 })

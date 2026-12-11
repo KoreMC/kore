@@ -214,7 +214,7 @@ Each release, newest first, with the client version it's for. What's done since 
   `network`, and its flat world preset and features become a world's `config.json`
 - Plugins, in TypeScript or JavaScript, each a folder in `plugins/` with a `plugin.json`, run on GraalJS, with their
   types stripped by Sucrase as they load, so `main` runs as written. Each runs sandboxed, with no reach into Java, files,
-  threads or the other plugins, and imports `@kore-bds/core` and its own files, JSON included. One that fails to load is
+  threads or the other plugins, and imports `@kore-bds/core`, `@kore-bds/admin` and its own files, JSON included. One that fails to load is
   left out, saying why, and the rest run. What they log goes to the console under their names
 - The Off-hand Parity experiment, `offhand_parity` in a world's `experiments`: players use what's in their off-hand,
   eating, throwing, placing and the rest, when their client says the use is the off-hand's, and the swap key swaps
@@ -222,6 +222,13 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- `@kore-bds/admin`, what administers the server, as Script API's `@minecraft/server-admin`, under one `server`
+  object, starting with `server.beforeEvents.asyncPlayerJoin`: a signed-in player waits at the door, before the resource
+  packs, until every plugin's promise settles, and a plugin can turn them away with a reason. A subscriber that throws,
+  or whose promise is rejected, turns them away; plugins that haven't answered in 10 seconds do too, named in the console;
+  and a plugin reloaded or stopped while a player waits counts as letting them in. `allow-player-joining=false` in
+  `server.properties` lets in only those a plugin calls `allowJoin()` for
+- `kick(reason)` and `setOperator(operator)` on plugins' players, as `/kick`, `/op` and `/deop` do
 - A `playerLoad` event for plugins, once a player who joined has finished loading: their loading screen has closed, after
   `playerSpawn`
 - No `playerJoin` event for plugins: in Kore it came as a player first spawned, with only their ID and name, where

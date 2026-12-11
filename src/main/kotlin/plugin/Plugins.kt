@@ -1,10 +1,14 @@
 package org.koremc.plugin
 
 import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
+import kotlinx.serialization.json.put
 import org.graalvm.polyglot.Context
 import org.graalvm.polyglot.Engine
 import org.graalvm.polyglot.EnvironmentAccess
@@ -34,6 +38,9 @@ private val log = LoggerFactory.getLogger("org.koremc.plugin.Plugins")
 
 /** The module plugins import Kore's API from. */
 const val CORE_MODULE = "@kore-bds/core"
+
+/** The module plugins import what administers the server from: who may join, so far. */
+const val ADMIN_MODULE = "@kore-bds/admin"
 
 /** The file in each plugin's folder that says what it is. */
 const val PLUGIN_MANIFEST = "plugin.json"
@@ -145,6 +152,8 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
     private val context = engine.sandbox()
     private val modules = HashMap<Path, Value>()
     private val core: Value
+    private val admin: Value
+    private val joiner: Value
     private val fireStartup: Value
     private val commandRunner: Value
     private val dispatch: Value
@@ -162,12 +171,15 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
             mapOf(
                 "log" to ProxyExecutable { args -> log(args[0].asString(), args[1].asString()); null },
                 "call" to ProxyExecutable { args -> ops.call(args.firstOrNull()?.takeIf { it.isString }?.asString().orEmpty(), args.drop(1)) },
+                "join" to ProxyExecutable { args -> joinCall(args[0].asString(), args[1].asLong(), args.getOrNull(2)) },
                 // A plugin reloaded counts the ticks from where the server is, not from none.
                 "startTick" to startTick,
             ),
         )
         val made = context.eval(Source.newBuilder("js", resource("core.js"), "kore-core.js").build()).execute(host)
         core = made.getMember("core")
+        admin = made.getMember("admin")
+        joiner = made.getMember("join")
         fireStartup = made.getMember("fireStartup")
         commandRunner = made.getMember("runCommand")
         dispatch = made.getMember("dispatch")
@@ -234,6 +246,66 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
         CommandAnswer(false, e.message)
     }
 
+    /** The players at the door the plugin heard of, by the number it knows each by, until they're decided. */
+    private val gates = HashMap<Long, JoinGate>()
+    private var nextGate = 1L
+
+    /**
+     * A player at the door, [gate]: the plugin's asyncPlayerJoin subscribers
+     * hear of them, if it has any, and they wait on its answer. A plugin
+     * that fails as it hears of them turns them away.
+     */
+    fun join(gate: JoinGate) {
+        if (!gate.isOpen) return
+        val token = nextGate++
+        gates[token] = gate
+        gate.whenClosed { gates.remove(token) }
+        val payload = buildJsonObject {
+            put("name", gate.name)
+            put("persistentId", gate.persistentId)
+            gate.xuid?.let { put("xuid", it) }
+        }
+        try {
+            joiner.execute(token, payload.toString())
+        } catch (e: PolyglotException) {
+            log("error", "asyncPlayerJoin failed: ${shown(e)}")
+            gate.refuse(null)
+        }
+    }
+
+    /** What the plugin's asyncPlayerJoin events call: [action] on the player at the door it knows as [token], answering as [PluginOps] does. */
+    private fun joinCall(action: String, token: Long, argument: Value?): String {
+        val gate = gates[token]
+        fun answer(value: JsonElement) = JsonObject(mapOf("ok" to value)).toString()
+        fun waiting(): JoinGate = gate?.takeIf { it.isOpen } ?: throw DisconnectedAtDoor()
+        return try {
+            when (action) {
+                "hear" -> gate?.heardBy(manifest.id).let { answer(JsonNull) }
+                "valid" -> answer(JsonPrimitive(gate?.isOpen == true))
+                "allow" -> waiting().allow().let { answer(JsonNull) }
+                "disallow" -> waiting().refuse(argument?.takeIf { it.isString }?.asString()).let { answer(JsonNull) }
+                "done" -> {
+                    // A subscriber that threw, or whose promise was rejected, turns them away, as Script API does.
+                    val failure = argument?.takeIf { it.isString }?.asString()
+                    if (failure != null && gate?.isOpen == true) {
+                        log("error", "An asyncPlayerJoin subscriber failed, so ${gate.name} was turned away: $failure")
+                        gate.refuse(null)
+                    } else if (failure != null) {
+                        log("error", "An asyncPlayerJoin subscriber failed: $failure")
+                    } else {
+                        gate?.answered(manifest.id)
+                    }
+                    answer(JsonNull)
+                }
+                else -> error("There's no join action $action")
+            }
+        } catch (e: DisconnectedAtDoor) {
+            JsonObject(mapOf("error" to JsonPrimitive("DisconnectedError"), "message" to JsonPrimitive("${gate?.name ?: "The player"} is no longer waiting to join"))).toString()
+        }
+    }
+
+    private class DisconnectedAtDoor : RuntimeException()
+
     /** Lets the plugin reach [server], the world now open. */
     fun attach(server: PluginServer) {
         this.server = server
@@ -285,8 +357,9 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
      */
     private fun require(from: Path, specifier: String): Value {
         if (specifier == CORE_MODULE) return core
+        if (specifier == ADMIN_MODULE) return admin
         if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
-            thrower.execute("Cannot find module \"$specifier\": a plugin can import $CORE_MODULE, and its own files, by their paths from where they're imported")
+            thrower.execute("Cannot find module \"$specifier\": a plugin can import $CORE_MODULE and $ADMIN_MODULE, and its own files, by their paths from where they're imported")
         }
         val file = resolve(from.resolve(specifier).normalize())
             ?: thrower.execute("Cannot find module \"$specifier\" from ${folder.relativize(from).toString().ifEmpty { "the plugin's folder" }}").let { error("unreachable") }
@@ -324,7 +397,11 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
         return null
     }
 
-    override fun close() = context.close(true)
+    override fun close() {
+        // Players at the door wait on it no more: a plugin reloaded or stopped can't strand them.
+        gates.values.toList().forEach { it.answered(manifest.id) }
+        context.close(true)
+    }
 }
 
 /** What a script's failure shows: its message, and where in the plugin it was. */
@@ -393,6 +470,10 @@ class Plugins private constructor(
     fun attach(server: PluginServer) {
         this.server = server
         running.forEach { it.attach(server) }
+    }
+
+    override fun playerJoining(gate: JoinGate) {
+        inPlugins { running.toList().forEach { it.join(gate) } }
     }
 
     override fun tick() {

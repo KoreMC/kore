@@ -283,6 +283,7 @@ data class Disconnect(
         SERVER_FULL(25),
         OUTDATED_SERVER(34),
         OUTDATED_CLIENT(35),
+        NOT_ALLOWED(45),
         NOT_AUTHENTICATED(46),
         KICKED(55),
         SHUTDOWN(68),

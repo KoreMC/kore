@@ -88,6 +88,15 @@ internal class PluginOps(private val server: () -> PluginServer?) {
                 JsonNull
             }
             "player.isOperator" -> JsonPrimitive(player().isOperator)
+            "player.setOperator" -> {
+                val operator = args.getOrNull(1)?.takeIf { it.isBoolean }?.asBoolean() ?: throw IllegalArgumentException("setOperator takes true or false")
+                JsonPrimitive(player().setOperator(operator))
+            }
+            "player.kick" -> {
+                val player = player()
+                player.kick(args.getOrNull(1)?.takeIf { it.isString }?.asString()?.takeIf { it.isNotEmpty() })
+                JsonNull
+            }
             "player.flight" -> player().let {
                 buildJsonObject {
                     put("allowFlight", it.mayFly)

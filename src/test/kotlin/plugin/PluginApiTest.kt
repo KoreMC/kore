@@ -25,7 +25,8 @@ private class FakePlayer(override val entityId: Long, override val name: String)
     override var yaw = 90f
     override var pitch = 10f
     override var gameMode = GameMode.SURVIVAL
-    override val isOperator = entityId == 1L
+    override var isOperator = entityId == 1L
+    var kicked: String? = "not kicked"
     override val isInGame = true
     val shown = mutableListOf<Text>()
     val ran = mutableListOf<String>()
@@ -64,6 +65,12 @@ private class FakePlayer(override val entityId: Long, override val name: String)
         flySpeed = horizontal
         verticalFlySpeed = vertical
     }
+
+    override fun kick(reason: String?) {
+        kicked = reason
+    }
+
+    override fun setOperator(operator: Boolean) = (isOperator != operator).also { isOperator = operator }
 }
 
 /** A server as a plugin test has it: a few players, and a little world of blocks. */
@@ -516,6 +523,99 @@ class PluginApiTest {
         write("talker", code("third"))
         assertEquals(listOf(CommandChange("kore:gone", CommandChange.Kind.REMOVED)), plugins.reload().single().changes, "edited back, it runs again")
         assertEquals(CommandAnswer(true, "edited third"), plugins.run("kore:edited", emptyList(), JsonArray(emptyList())))
+    }
+
+    @Test
+    fun `a plugin can kick a player, and make them an operator or not`() {
+        val plugins = load(
+            "admin" to """
+                import { world } from '@kore-bds/core';
+                world.afterEvents.playerSpawn.subscribe(({ player }) => {
+                    const said = [player.setOperator(false), player.isOperator(), player.setOperator(false), player.setOperator(true)];
+                    player.kick('Bye');
+                    world.sendMessage(said.join(' '));
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+
+        assertEquals(listOf("true false false true"), told())
+        assertEquals("Bye", steve.kicked)
+        assertTrue(steve.isOperator)
+    }
+
+    @Test
+    fun `asyncPlayerJoin has a player wait on every plugin's promise, and lets them in once all have settled`() {
+        val plugins = load(
+            "slow" to """
+                import { server } from '@kore-bds/admin';
+                import { system, world } from '@kore-bds/core';
+                server.beforeEvents.asyncPlayerJoin.subscribe((event) => new Promise((resolve) => {
+                    world.sendMessage(`waiting ${'$'}{event.name} ${'$'}{event.persistentId} ${'$'}{event.xuid} ${'$'}{event.isValid()}`);
+                    system.runTimeout(resolve, 2);
+                }));
+            """.trimIndent(),
+            "quick" to """
+                import { server } from '@kore-bds/admin';
+                server.beforeEvents.asyncPlayerJoin.subscribe(async () => {});
+                const quiet = async () => {};
+                server.beforeEvents.asyncPlayerJoin.subscribe(quiet);
+                if (!server.beforeEvents.asyncPlayerJoin.unsubscribe(quiet) || server.beforeEvents.asyncPlayerJoin.unsubscribe(quiet)) throw new Error('unsubscribe');
+            """.trimIndent(),
+        )
+        val decided = mutableListOf<String>()
+        val gate = JoinGate("Alex", "uuid-2", "2222", allowPlayerJoining = true) { admitted, message -> decided += if (admitted) "in" else "out $message" }
+
+        plugins.playerJoining(gate)
+        gate.seal()
+        assertEquals(listOf("waiting Alex uuid-2 2222 true"), told())
+        assertEquals(setOf("slow"), gate.waiting, "quick has answered, slow is waiting on a timer")
+        plugins.tick()
+        assertTrue(decided.isEmpty())
+        plugins.tick()
+        assertEquals(listOf("in"), decided)
+    }
+
+    @Test
+    fun `asyncPlayerJoin turns a player away by disallowJoin, a rejected promise, or a thrown error, and throws DisconnectedError once they're gone`() {
+        val plugins = load(
+            "bans" to """
+                import { server, DisconnectedError } from '@kore-bds/admin';
+                import { world, system } from '@kore-bds/core';
+                server.beforeEvents.asyncPlayerJoin.subscribe(async (event) => {
+                    if (event.name === 'Griefer') event.disallowJoin('Banned for griefing');
+                    if (event.name === 'Broken') throw new Error('the ban list is broken');
+                    if (event.name === 'Griefer') {
+                        try { event.allowJoin(); } catch (e) { world.sendMessage(`${'$'}{e instanceof DisconnectedError} ${'$'}{e.name} ${'$'}{event.isValid()}`); }
+                    }
+                });
+            """.trimIndent(),
+        )
+        val decided = mutableListOf<String>()
+        fun knock(name: String) = JoinGate(name, "uuid", null, allowPlayerJoining = true) { admitted, message -> decided += if (admitted) "$name in" else "$name out $message" }
+            .also { plugins.playerJoining(it); it.seal() }
+
+        knock("Griefer")
+        knock("Broken")
+        knock("Steve")
+
+        assertEquals(listOf("Griefer out Banned for griefing", "Broken out $NOT_ALLOWED_TO_JOIN", "Steve in"), decided)
+        assertEquals(listOf("true DisconnectedError false"), told())
+    }
+
+    @Test
+    fun `a plugin reloaded or stopped while a player waits on it doesn't strand them`() {
+        write("waits", "import { server } from '@kore-bds/admin'; server.beforeEvents.asyncPlayerJoin.subscribe(() => new Promise(() => {}));")
+        val plugins = Plugins.load(directory).also { loaded = it; it.attach(server) }
+        val decided = mutableListOf<String>()
+        val gate = JoinGate("Alex", "uuid", null, allowPlayerJoining = true) { admitted, _ -> decided += if (admitted) "in" else "out" }
+
+        plugins.playerJoining(gate)
+        gate.seal()
+        assertEquals(setOf("waits"), gate.waiting)
+        plugins.reload("waits")
+        assertEquals(listOf("in"), decided)
     }
 
     @Test

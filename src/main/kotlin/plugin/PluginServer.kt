@@ -49,6 +49,12 @@ interface PluginPlayer {
 
     /** Makes them fly at [horizontal] across and [vertical] up and down, until they leave. */
     fun changeFlySpeed(horizontal: Float, vertical: Float)
+
+    /** Disconnects them, showing [reason] if there is one, as `/kick` does. */
+    fun kick(reason: String?)
+
+    /** Makes them an operator, or stops them being one, as `/op` and `/deop` do. Returns whether that changed anything. */
+    fun setOperator(operator: Boolean): Boolean
 }
 
 /**
@@ -87,6 +93,13 @@ interface PluginServer {
  */
 interface ServerEvents {
     fun tick() {}
+
+    /**
+     * A player at the door, logged in, before the resource packs: plugins
+     * that listen say so on [gate], and answer on it, letting them in or
+     * turning them away. With none listening, they come in once it's sealed.
+     */
+    fun playerJoining(gate: JoinGate) {}
     fun playerSpawned(player: PluginPlayer, initial: Boolean) {}
 
     /** A player who joined has finished loading: their loading screen has closed, and they see and play in the world. */

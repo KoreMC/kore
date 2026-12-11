@@ -69,6 +69,11 @@ private val SETTINGS = listOf(
         value.toIntOrNull()?.takeIf { it > 0 }?.let { copy(maxPlayers = it) }
     },
     Setting(
+        "allow-player-joining",
+        "Whether players can join. If not, only those a plugin lets in through asyncPlayerJoin can.\nAllowed values: \"true\" or \"false\"",
+        { it.allowPlayerJoining.toString() },
+    ) { value -> boolean(value)?.let { copy(allowPlayerJoining = it) } },
+    Setting(
         "online-mode",
         "Whether players have to be signed in to Xbox Live to join. Turn it off only to test: without it, anyone can join as anyone.\nAllowed values: \"true\" or \"false\"",
         { it.onlineMode.toString() },
