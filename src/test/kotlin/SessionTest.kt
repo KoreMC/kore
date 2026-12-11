@@ -496,6 +496,34 @@ class SessionTest {
     }
 
     @Test
+    fun `plugins hear a player loaded once they're in and their loading screen has closed, and only the once`() = playerLoads(screenFirst = false)
+
+    @Test
+    fun `plugins hear a player loaded with a loading screen closed before they're in, once they are`() = playerLoads(screenFirst = true)
+
+    private fun playerLoads(screenFirst: Boolean) {
+        val heard = mutableListOf<String>()
+        events = object : ServerEvents {
+            override fun playerJoined(player: PluginPlayer) { heard += "join" }
+            override fun playerSpawned(player: PluginPlayer, initial: Boolean) { heard += "spawn" }
+            override fun playerLoaded(player: PluginPlayer) { heard += "load ${player.name}" }
+        }
+        loadWorld()
+        clientSends(requestChunkRadius(radius = 2, maxRadius = 2))
+        if (screenFirst) {
+            clientSends(loadingScreen(type = 2))
+            assertEquals(emptyList(), heard, "not before they're in the game")
+            clientSends(setLocalPlayerAsInitialised(runtimeId = 7))
+        } else {
+            clientSends(setLocalPlayerAsInitialised(runtimeId = 7))
+            assertEquals(listOf("join", "spawn"), heard, "not before their loading screen closes")
+            clientSends(loadingScreen(type = 2))
+        }
+        clientSends(loadingScreen(type = 2))
+        assertEquals(listOf("join", "spawn", "load Steve"), heard)
+    }
+
+    @Test
     fun `every batch in and out goes to the packet log, and logins only by size`() {
         val packetLog = ListAppender<ILoggingEvent>().apply { start() }
         val logger = LoggerFactory.getLogger("org.koremc.packets") as Logger

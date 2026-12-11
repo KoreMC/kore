@@ -89,6 +89,9 @@ interface ServerEvents {
     fun tick() {}
     fun playerJoined(player: PluginPlayer) {}
     fun playerSpawned(player: PluginPlayer, initial: Boolean) {}
+
+    /** A player who joined has finished loading: their loading screen has closed, and they see and play in the world. */
+    fun playerLoaded(player: PluginPlayer) {}
     fun playerLeaving(player: PluginPlayer) {}
     fun playerLeft(entityId: Long, name: String) {}
 

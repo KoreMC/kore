@@ -1539,6 +1539,9 @@ class Session(
     /** Whether the client's loading screen has closed since it joined. */
     private var loadingScreenClosed = false
 
+    /** Whether plugins have heard the player finished loading. */
+    private var loadedTold = false
+
     /** Whether everyone has been told the player joined, or soon will be. */
     private var joinAnnounced = false
 
@@ -1646,6 +1649,7 @@ class Session(
                 is LoadingScreen -> if (packet.type == LoadingScreen.END) {
                     loadingScreenClosed = true
                     announceJoin()
+                    loaded()
                 }
                 // Movement and the rest of gameplay arrive many times a second, and Kore has nothing for them yet.
                 else -> log.trace("Ignored {} from network {}", packet, networkId)
@@ -5627,6 +5631,18 @@ class Session(
         announceJoin()
         events.playerJoined(this)
         events.playerSpawned(this, initial = true)
+        loaded()
+    }
+
+    /**
+     * Tells plugins the player has finished loading, once they're in the
+     * game and their loading screen has closed, which the client reports in
+     * either order: after they've joined and spawned, and only the once.
+     */
+    private fun loaded() {
+        if (state != State.IN_GAME || !loadingScreenClosed || loadedTold) return
+        loadedTold = true
+        events.playerLoaded(this)
     }
 
     /**

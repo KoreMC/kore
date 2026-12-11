@@ -405,6 +405,8 @@ class Plugins private constructor(
     override fun playerSpawned(player: PluginPlayer, initial: Boolean) =
         after("playerSpawn", JsonObject(mapOf("player" to playerRef(player), "initialSpawn" to JsonPrimitive(initial))))
 
+    override fun playerLoaded(player: PluginPlayer) = after("playerLoad", JsonObject(mapOf("player" to playerRef(player))))
+
     override fun playerLeaving(player: PluginPlayer) {
         before("playerLeave", JsonObject(mapOf("player" to playerRef(player))))
     }

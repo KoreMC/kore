@@ -520,6 +520,20 @@ class PluginApiTest {
     }
 
     @Test
+    fun `plugins hear a player loaded, with the player`() {
+        val plugins = load(
+            "loads" to """
+                import { world } from '@kore-bds/core';
+                world.afterEvents.playerLoad.subscribe(({ player }) => world.sendMessage('loaded ' + player.name + ' ' + player.isValid));
+            """.trimIndent(),
+        )
+
+        plugins.playerLoaded(steve)
+
+        assertEquals(listOf("loaded Steve true"), told())
+    }
+
+    @Test
     fun `a player's flight component lets them fly or not, and changes how fast, and getComponent has nothing else yet`() {
         val plugins = load(
             "flight" to """
