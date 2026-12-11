@@ -4646,11 +4646,13 @@ class Session(
                 )
                 continue
             }
+            // A Flame arrow that's burnt out is seen to.
+            if (projectile.burntOut && !projectile.moved) packets += SetActorData(projectile.id, listOf(flagsItem(setOf(ActorFlag.HAS_GRAVITY, ActorFlag.CAN_CLIMB) + flagsOf(projectile))))
             if (!projectile.moved) continue
             val landed = projectile.stuckIn != null
             packets += MoveActorAbsolute(projectile.id, projectile.position, onGround = false, teleport = landed || projectile.snapped, pitch = projectile.pitch, yaw = projectile.yaw)
             // An arrow that's landed trails no sparks, and a trident setting off back shows it.
-            if ((landed && projectile.arrow?.critical == true) || projectile.setOffBack) {
+            if ((landed && projectile.arrow?.critical == true) || projectile.setOffBack || projectile.burntOut) {
                 packets += SetActorData(projectile.id, listOf(flagsItem(setOf(ActorFlag.HAS_GRAVITY, ActorFlag.CAN_CLIMB) + flagsOf(projectile))))
             }
         }
@@ -4662,7 +4664,7 @@ class Session(
     /** The flags of [projectile]'s own: an arrow's sparks, while it flies, and its fire, a trident's shine, and flying back, and a lingering potion's look. */
     private fun flagsOf(projectile: Projectile) = setOfNotNull(
         ActorFlag.CRITICAL.takeIf { projectile.arrow?.critical == true && projectile.stuckIn == null },
-        ActorFlag.ON_FIRE.takeIf { projectile.arrow?.burns == true },
+        ActorFlag.ON_FIRE.takeIf { projectile.burning },
         ActorFlag.ENCHANTED.takeIf { projectile.item?.enchantments?.isNotEmpty() == true },
         ActorFlag.RETURN_TRIDENT.takeIf { projectile.returning },
         ActorFlag.LINGERING.takeIf { projectile.kind == ProjectileKind.LINGERING_POTION },
@@ -4736,7 +4738,7 @@ class Session(
         val fresh = !vitals.inGrace
         if (!hurt(damage, DamageCause.ARROW, by = shooter, killer = killer)) return false
         if (fresh) knockBack(Vec3(feet.x - flew.x, feet.y, feet.z - flew.z), HitPush(KNOCKBACK_FORCE + shot.punch * PUNCH_PER_LEVEL, KNOCKBACK_HEIGHT))
-        if (shot.burns) setOnFire(FLAME_TICKS)
+        if (arrow.burning) setOnFire(FLAME_TICKS)
         // A tipped one gives its potion's effects, for an eighth as long; a mob's only its first.
         for (effect in tippedEffects(shot.potion, byMob = killer != null)) if (!tookInstantly(effect.level, by = shooter)) giveEffect(effect.level, effect.ticks, ambient = false)
         if (shooter != null && shooter !== this && !dead) prick(shooter)
@@ -6847,7 +6849,7 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
                 }
             }
             // A burning arrow that sticks in TNT lights it, put down to the player who shot it.
-            if (hit is ProjectileHit.Block && projectile.arrow?.burns == true) {
+            if (hit is ProjectileHit.Block && projectile.burning) {
                 val shooter = projectile.thrower.takeIf { id -> any { it.entityId == id } }
                 if (game.world.burningShotIn(projectile, hit.pos, game.random, shooter) != null) showAround(game.world.packetsFor(Changes(emptyMap(), listOf(hit.pos))))
             }
@@ -6907,7 +6909,7 @@ private fun Collection<Session>.hitMob(hit: ProjectileHit, mob: Mob, thrower: Se
             val fresh = !mob.inGrace
             if (mob.hurt(damage, news, byPlayer, thrower?.entityId, "projectile")) {
                 if (fresh) mob.knockBack(from, shot.punch * PUNCH_PER_LEVEL)
-                if (shot.burns) mob.setOnFire(FLAME_TICKS)
+                if (projectile.burning) mob.setOnFire(FLAME_TICKS)
                 // A tipped one gives its potion's effects, all or none; a mob's only its first.
                 mob.takeTipped(tippedEffects(shot.potion, byMob = game.world.mobs.any { it.id == projectile.thrower }), news)
                 if (projectile.pierced.size < shot.piercing) projectile.pierced += mob.id else game.world.removeProjectile(projectile.id)

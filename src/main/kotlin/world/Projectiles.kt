@@ -55,6 +55,9 @@ private const val ARROW_LIFETIME = 60 * 20
 /** How much of its speed an arrow keeps, back the way it came, as it bounces off someone it didn't hurt. */
 private const val BOUNCE = -0.1f
 
+/** How long a Flame bow's arrow burns, in ticks. */
+const val ARROW_FIRE_TICKS = 100
+
 /** How much of its speed a trident keeps falling away from someone it hurt, back the way it came, across and up and down. */
 private const val FALL_AWAY_ACROSS = -0.01f
 private const val FALL_AWAY_UP = -0.1f
@@ -304,6 +307,17 @@ class Projectile(
         jumped = true
     }
 
+    /** How much longer a Flame bow's arrow burns, in ticks: five seconds from the bow, as on BDS. */
+    var fireTicks = if (arrow?.burns == true) ARROW_FIRE_TICKS else 0
+        internal set
+
+    /** Whether it's burning, which lights TNT it hits and sets alight whoever it hurts. */
+    val burning get() = fireTicks > 0
+
+    /** Whether its fire went out this tick, for those who see it. */
+    var burntOut = false
+        internal set
+
     /**
      * What it last bounced off, which it passes by until it's clear of it,
      * rather than bouncing off it again every tick from its edge.
@@ -350,6 +364,8 @@ class Projectile(
 
     /** Starts a tick, forgetting what happened in the last. */
     internal fun startTick() {
+        burntOut = false
+        if (fireTicks > 0 && --fireTicks == 0) burntOut = true
         setOffBack = false
         snapped = jumped
         jumped = false

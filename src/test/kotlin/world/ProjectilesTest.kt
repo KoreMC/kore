@@ -220,4 +220,15 @@ class ProjectilesTest {
         assertNear(Vec3(-1f, 0f, 0f), lookVector(90f, 0f))
         assertNear(Vec3(0f, -1f, 0f), lookVector(0f, 90f))
     }
+
+    @Test
+    fun `a Flame bow's arrow burns for five seconds, stuck or flying, then goes out`() {
+        val arrow = world.spawnProjectile(ProjectileKind.ARROW, thrower = 9, Vec3(0.5f, -50f, 0.5f), Vec3(0f, -1f, 0f), ArrowShot(2f, burns = true))
+        repeat(ARROW_FIRE_TICKS - 1) { world.tickProjectiles(emptyMap()) }
+        assertTrue(arrow.burning && arrow.stuckIn != null)
+        world.tickProjectiles(emptyMap())
+        assertTrue(!arrow.burning && arrow.burntOut, "it went out, which those who see it are told")
+        world.tickProjectiles(emptyMap())
+        assertTrue(!arrow.burntOut)
+    }
 }

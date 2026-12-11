@@ -180,7 +180,7 @@ fun FlatWorld.lightTntWith(pos: BlockPos, held: ItemStack, random: Random = Rand
  * to bounce off the TNT it lit, as on BDS.
  */
 internal fun FlatWorld.lightsTnt(projectile: Projectile, pos: BlockPos) =
-    projectile.kind == ProjectileKind.ARROW && projectile.arrow?.burns == true && rules.tntExplodes && stateAt(pos)?.name == TNT
+    projectile.kind == ProjectileKind.ARROW && projectile.burning && rules.tntExplodes && stateAt(pos)?.name == TNT
 
 /**
  * A burning [arrow], shot by [shooter] if a player shot it, hitting the

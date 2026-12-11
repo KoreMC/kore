@@ -172,6 +172,7 @@ Each release, newest first, with the client version it's for. What's done since 
 - A tipped arrow gives a mob it hurts its potion's effects, all or none, as BDS's does: the undead take no poison or
   regeneration, spiders no poison. A mob's tipped arrow gives only its potion's first effect, to players too. An eighth
   of an effect that would last under a second is dropped, and an instant one works whole.
+- A Flame bow's arrow burns for five seconds, as on BDS, then goes out, and lights or sets alight nothing after.
 - An arrow shot in creative or with Infinity, which gives nothing back, is cleared only by a player in creative.
 - An arrow or trident that bounces off a shield, a mob it can't hurt or lit TNT flies clear of it, rather than bouncing
   off it again every tick from its edge. Whoever lit TNT, by hand or by arrow, is blamed for what its blast, and
