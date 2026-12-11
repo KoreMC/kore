@@ -48,6 +48,7 @@ class DispensersTest {
     private val minecart = item("minecart", 3, stack = 1)
     private val pigEgg = item("pig_spawn_egg", 4)
     private val birchBoat = item("birch_boat", 5, stack = 1)
+    private val bottle = item("experience_bottle", 6)
 
     private val recipes = Recipes(emptyList(), emptyList(), emptyList(), emptyMap())
     private val fuel = Fuel(recipes)
@@ -128,11 +129,26 @@ class DispensersTest {
         assertEquals(listOf(Fired(at, Face.UP, dispensed = false)), tick(5))
 
         world[at] = dispenser(Face.EAST)
-        world.dispenserAt(at)!!.holding(ItemStack(arrow))
+        world.dispenserAt(at)!!.holding(ItemStack(bottle))
         world[BlockPos(-1, -63, 0)] = buttons[1]
         assertTrue(tick(5).isEmpty())
         assertTrue(world.items.isEmpty())
         assertEquals(1, world.dispenserAt(at)!!.slots.contents().count { it != null })
+    }
+
+    @Test
+    fun `a dispenser shoots an arrow out of its front, a little upward, which anyone may pick up`() {
+        world[at] = dispenser(Face.EAST)
+        world.dispenserAt(at)!!.holding(ItemStack(arrow))
+        world[BlockPos(-1, -63, 0)] = buttons[1]
+        assertEquals(listOf(Fired(at, Face.EAST, dispensed = true, shot = true)), tick(5))
+        val shot = world.projectiles.single()
+        assertEquals(ProjectileKind.ARROW, shot.kind)
+        assertEquals(1.2f, shot.position.x, 1e-4f)
+        assertTrue(shot.velocity.x > 0.8f && shot.velocity.y > 0f, "east and a little up: ${shot.velocity}")
+        assertTrue(shot.arrow!!.returned, "it gives an arrow back")
+        assertTrue(world.items.isEmpty())
+        assertTrue(world.dispenserAt(at)!!.slots.contents().all { it == null })
     }
 
     @Test

@@ -177,6 +177,8 @@ Each release, newest first, with the client version it's for. What's done since 
 - An arrow presses a wooden button, flying or stuck, and holds it in while it's there; stone and polished blackstone ones
   don't feel arrows. Wooden and weighted pressure plates feel arrows and what else is thrown, lit TNT, minecarts and
   boats; stone ones, and all the others, feel mobs as well as players.
+- Dispensers shoot arrows, tipped ones too, snowballs, ice balls and eggs out of their front, a little upward and spread
+  as BDS's are, with a bow's sound. Nobody shot a dispensed arrow, so anyone may pick it up.
 - What's thrown or shot hits boats and minecarts, as on BDS: an arrow's hit hurts one as it would a mob, a trident's
   whole, and it breaks once it's taken enough, or at once from a player in creative, who gets nothing back. A burning
   arrow sets off a TNT minecart at once. Nobody's shot hits the boat or cart they're riding.

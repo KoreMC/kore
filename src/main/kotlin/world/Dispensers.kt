@@ -48,7 +48,7 @@ class Dispenser(val kind: DispenserKind) : Machine(DISPENSER_SLOTS) {
  * players see and hear it: an item coming out, with smoke, or, with
  * nothing in it to fire, a click, and what bone meal it fired [grew].
  */
-data class Fired(val pos: BlockPos, val facing: Face, val dispensed: Boolean, val grew: ItemUsedOn? = null)
+data class Fired(val pos: BlockPos, val facing: Face, val dispensed: Boolean, val grew: ItemUsedOn? = null, val shot: Boolean = false)
 
 /**
  * Items a dispenser does more with than drop, which wait in it until Kore
@@ -57,7 +57,7 @@ data class Fired(val pos: BlockPos, val facing: Face, val dispensed: Boolean, va
  * shears. Full buckets wait too; spawn eggs hatch.
  */
 private val HELD = setOf(
-    "arrow", "egg", "snowball", "experience_bottle", "splash_potion", "lingering_potion", "firework_rocket", "fire_charge",
+    "experience_bottle", "splash_potion", "lingering_potion", "firework_rocket", "fire_charge",
     "wind_charge", "trident", "shears", "brush", "armor_stand", "carved_pumpkin",
     "wither_skeleton_skull",
 )
@@ -103,6 +103,12 @@ internal fun FlatWorld.fire(pos: BlockPos, dispenser: Dispenser, recipes: Recipe
         val worn = there.stack.worn(1)
         dispenser.slots[slot] = worn?.let { there.copy(stack = it) }
         return Fired(pos, facing, dispensed = true, grew = ItemUsedOn(changed))
+    }
+    // An arrow, snowball or egg shoots out of a dispenser's front, as BDS's does.
+    if (dispenser.kind == DispenserKind.DISPENSER) shotOf(there.stack.item.name)?.let { (kind, power, uncertainty) ->
+        dispenser.slots[slot] = there.less(1)
+        shoot(pos, facing, kind, power, uncertainty, there.stack.aux)
+        return Fired(pos, facing, dispensed = true, shot = true)
     }
     // TNT comes out lit in front of a dispenser, as BDS's does, while TNT goes off; otherwise it drops out as an item.
     if (dispenser.kind == DispenserKind.DISPENSER && there.stack.item.name == TNT && rules.tntExplodes) {
@@ -193,3 +199,36 @@ internal fun FlatWorld.dropOut(pos: BlockPos, facing: Face, stack: ItemStack) {
  * south-east, with 4 for up or down.
  */
 fun smokeDirection(facing: Face) = facing.dx + 1 + (facing.dz + 1) * 3
+
+/** How far up a dispenser aims above its front, and how far off a gaussian on each axis sends what it shoots, times its uncertainty. */
+private const val SHOOT_LIFT = 0.1f
+private const val SHOOT_SPREAD = 0.0075f
+
+/**
+ * What a dispenser shoots, by the item, as BDS's Spawner::spawnProjectile
+ * has it: the projectile, the speed it goes at, and its uncertainty.
+ */
+private fun shotOf(item: String): Triple<ProjectileKind, Float, Float>? = when (item) {
+    "minecraft:arrow" -> Triple(ProjectileKind.ARROW, 1.1f, 16f)
+    "minecraft:snowball" -> Triple(ProjectileKind.SNOWBALL, 1.5f, 0f)
+    "minecraft:ice_ball" -> Triple(ProjectileKind.ICE_BALL, 1.5f, 0f)
+    "minecraft:egg" -> Triple(ProjectileKind.EGG, 1.5f, 0f)
+    "minecraft:brown_egg" -> Triple(ProjectileKind.BROWN_EGG, 1.5f, 0f)
+    "minecraft:blue_egg" -> Triple(ProjectileKind.BLUE_EGG, 1.5f, 0f)
+    else -> null
+}
+
+/**
+ * The dispenser at [pos], facing [facing], shooting [kind] from its
+ * front, along its face and a little up, [power] fast, off its course by
+ * a gaussian times [uncertainty]. Nobody shot it, so an arrow may be
+ * picked up; a tipped one, an [aux] past 0, carries its potion.
+ */
+private fun FlatWorld.shoot(pos: BlockPos, facing: Face, kind: ProjectileKind, power: Float, uncertainty: Float, aux: Int, random: java.util.Random = java.util.Random()) {
+    val from = Vec3(pos.x + 0.5f + facing.dx * EJECT_REACH, pos.y + 0.5f + facing.dy * EJECT_REACH, pos.z + 0.5f + facing.dz * EJECT_REACH)
+    val aim = floatArrayOf(facing.dx.toFloat(), facing.dy + SHOOT_LIFT, facing.dz.toFloat())
+    val length = kotlin.math.sqrt(aim[0] * aim[0] + aim[1] * aim[1] + aim[2] * aim[2])
+    val v = FloatArray(3) { (if (length < 0.001f) 0f else aim[it] / length) + random.nextGaussian().toFloat() * SHOOT_SPREAD * uncertainty }
+    val arrow = if (kind == ProjectileKind.ARROW) ArrowShot(ARROW_DAMAGE, potion = (aux - 1).takeIf { aux > 0 }) else null
+    spawnProjectile(kind, thrower = 0, Vec3(from.x, from.y - PROJECTILE_SIZE / 2, from.z), Vec3(v[0] * power, v[1] * power, v[2] * power), arrow)
+}

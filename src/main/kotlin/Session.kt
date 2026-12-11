@@ -7833,10 +7833,16 @@ internal fun Collection<Session>.tickPower(game: GameData) {
     if (!changes.isEmpty) showAround(game.world.packetsFor(changes))
 }
 
-/** What players see and hear of a dispenser or dropper firing: a click, and smoke out of its front, or a higher click with nothing to fire. */
+/** The level event of a dispenser shooting, and its pitch, as BDS sends them. */
+private const val DISPENSER_SHOOT = 1002
+private const val DISPENSER_SHOOT_PITCH = 78642
+
+/** What players see and hear of a dispenser or dropper firing: a click, or a bow's sound for what it shoots, and smoke out of its front, or a higher click with nothing to fire. */
 private fun firing(fired: Fired): List<Pair<BlockPos, ServerPacket>> {
     val at = fired.pos.centre
     if (!fired.dispensed) return listOf(fired.pos to LevelEvent(LevelEvent.SOUND_CLICK_FAIL, at, CLICK_FAIL_PITCH))
+    // What it shoots goes with a bow's sound, and the smoke, as on BDS.
+    if (fired.shot) return listOf(fired.pos to LevelEvent(DISPENSER_SHOOT, at, DISPENSER_SHOOT_PITCH), fired.pos to LevelEvent(LevelEvent.PARTICLES_SHOOT, at, smokeDirection(fired.facing)))
     return listOf(fired.pos to LevelEvent(LevelEvent.SOUND_CLICK, at, CLICK_PITCH), fired.pos to LevelEvent(LevelEvent.PARTICLES_SHOOT, at, smokeDirection(fired.facing)))
 }
 
