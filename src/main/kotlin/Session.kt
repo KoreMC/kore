@@ -322,6 +322,7 @@ import org.koremc.world.TNT
 import org.koremc.world.PROJECTILE_SIZE
 import org.koremc.world.arrowPresses
 import org.koremc.world.hitTarget
+import org.koremc.world.burningShotLights
 import org.koremc.world.vehicleBoxes
 import org.koremc.world.carriers
 import org.koremc.world.breaksOnHit
@@ -4653,13 +4654,13 @@ class Session(
                 )
                 continue
             }
-            // A Flame arrow that's burnt out is seen to.
-            if (projectile.burntOut && !projectile.moved) packets += SetActorData(projectile.id, listOf(flagsItem(setOf(ActorFlag.HAS_GRAVITY, ActorFlag.CAN_CLIMB) + flagsOf(projectile))))
+            // An arrow that caught fire, or whose fire went out, is seen to.
+            if (projectile.fireChanged && !projectile.moved) packets += SetActorData(projectile.id, listOf(flagsItem(setOf(ActorFlag.HAS_GRAVITY, ActorFlag.CAN_CLIMB) + flagsOf(projectile))))
             if (!projectile.moved) continue
             val landed = projectile.stuckIn != null
             packets += MoveActorAbsolute(projectile.id, projectile.position, onGround = false, teleport = landed || projectile.snapped, pitch = projectile.pitch, yaw = projectile.yaw)
             // An arrow that's landed trails no sparks, and a trident setting off back shows it.
-            if ((landed && projectile.arrow?.critical == true) || projectile.setOffBack || projectile.burntOut) {
+            if ((landed && projectile.arrow?.critical == true) || projectile.setOffBack || projectile.fireChanged) {
                 packets += SetActorData(projectile.id, listOf(flagsItem(setOf(ActorFlag.HAS_GRAVITY, ActorFlag.CAN_CLIMB) + flagsOf(projectile))))
             }
         }
@@ -6838,6 +6839,8 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
     for (hit in hits.filterIsInstance<ProjectileHit.Block>()) {
         val pointed = hit.projectile.kind == ProjectileKind.ARROW || hit.projectile.kind == ProjectileKind.TRIDENT
         game.world.hitTarget(hit.pos, Vec3(hit.at.x, hit.at.y + PROJECTILE_SIZE / 2, hit.at.z), pointed)
+        // A burning arrow lights a campfire or candle that's out.
+        if (hit.projectile.burning && game.world.burningShotLights(hit.pos)) showAround(game.world.packetsFor(Changes(emptyMap(), listOf(hit.pos))))
         // A big dripleaf's leaf tips right over.
         game.world.projectileTilts(hit.pos)?.let { showAround(game.world.packetsFor(Changes(emptyMap(), listOf(hit.pos), listOf(it)))) }
         // A decorated pot shatters and a chorus flower breaks, and a trident snaps pointed dripstone.

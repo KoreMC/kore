@@ -58,6 +58,9 @@ private const val BOUNCE = -0.1f
 /** How long a Flame bow's arrow burns, in ticks. */
 const val ARROW_FIRE_TICKS = 100
 
+/** How long an arrow that's been through lava burns, in ticks, as BDS's did. */
+const val LAVA_FIRE_TICKS = 160
+
 /** How much of its speed a trident keeps falling away from someone it hurt, back the way it came, across and up and down. */
 private const val FALL_AWAY_ACROSS = -0.01f
 private const val FALL_AWAY_UP = -0.1f
@@ -314,9 +317,22 @@ class Projectile(
     /** Whether it's burning, which lights TNT it hits and sets alight whoever it hurts. */
     val burning get() = fireTicks > 0
 
-    /** Whether its fire went out this tick, for those who see it. */
-    var burntOut = false
+    /** Whether it caught fire or its fire went out this tick, for those who see it. */
+    var fireChanged = false
         internal set
+
+    /** Puts its fire out, as water does. */
+    internal fun putOut() {
+        if (fireTicks == 0) return
+        fireTicks = 0
+        fireChanged = true
+    }
+
+    /** Sets it alight for [ticks], as lava does, unless it's burning longer already. */
+    internal fun catchFire(ticks: Int) {
+        if (fireTicks == 0) fireChanged = true
+        fireTicks = maxOf(fireTicks, ticks)
+    }
 
     /**
      * What it last bounced off, which it passes by until it's clear of it,
@@ -364,8 +380,8 @@ class Projectile(
 
     /** Starts a tick, forgetting what happened in the last. */
     internal fun startTick() {
-        burntOut = false
-        if (fireTicks > 0 && --fireTicks == 0) burntOut = true
+        fireChanged = false
+        if (fireTicks > 0 && --fireTicks == 0) fireChanged = true
         setOffBack = false
         snapped = jumped
         jumped = false
@@ -448,6 +464,7 @@ internal fun FlatWorld.tickProjectiles(
         val stuck = projectile.stuckIn
         if (stuck != null) {
             if (collisionAt(stuck).isNotEmpty()) {
+                douseOrLight(projectile)
                 val stuckFor = projectile.stayStuck()
                 if (projectile.loyalty > 0 && home != null && stuckFor > LOYALTY_WAIT) projectile.setOffBack()
                 else if (projectile.kind == ProjectileKind.ARROW && stuckFor > ARROW_LIFETIME) removeProjectile(projectile.id)
@@ -493,6 +510,7 @@ internal fun FlatWorld.tickProjectiles(
             else -> null
         }
         if (hit is ProjectileHit.Block && kind.sticks && !lightsTnt(projectile, hit.pos)) projectile.stick(hit.at, hit.pos) else projectile.flown(hit?.at ?: to, velocity)
+        douseOrLight(projectile)
         if (hit != null) hits += hit
         val fallenOut = to.y < MIN_Y - VOID_DEPTH
         if (fallenOut && projectile.loyalty > 0 && home != null) projectile.setOffBack()
@@ -612,3 +630,14 @@ internal fun FlatWorld.vehicleBoxes(): Map<Long, Box> {
 internal fun FlatWorld.carriers(): Map<Long, Long> =
     boats.flatMap { boat -> boat.seats.riders.map { it.id to boat.id } }.toMap() +
         carts.flatMap { cart -> cart.seats?.riders.orEmpty().map { it.id to cart.id } }.toMap()
+
+/** An arrow in water has its fire put out, and one in lava catches fire, as on BDS. */
+private fun FlatWorld.douseOrLight(projectile: Projectile) {
+    if (projectile.kind != ProjectileKind.ARROW) return
+    val p = projectile.position
+    when (liquidHere(Vec3(p.x, p.y + PROJECTILE_SIZE / 2, p.z).toBlockPos())?.liquid) {
+        Liquid.WATER -> projectile.putOut()
+        Liquid.LAVA -> projectile.catchFire(LAVA_FIRE_TICKS)
+        else -> {}
+    }
+}

@@ -62,12 +62,7 @@ fun FlatWorld.ignite(pos: BlockPos, face: Face, held: ItemStack, random: Random 
     val clicked = stateAt(pos) ?: return null
     if (clicked.name == TNT) return lightTntWith(pos, held, random)
     if (clicked.isCampfire && clicked.properties[CAMPFIRE_OUT] == bit(false)) return null
-    val lit = when {
-        isWet(pos) -> null
-        clicked.isCampfire && clicked.properties[CAMPFIRE_OUT] == bit(true) -> blocks.find(clicked.name, clicked.properties + (CAMPFIRE_OUT to bit(false)))
-        clicked.isCandle && clicked.properties[LIT] == bit(false) -> blocks.find(clicked.name, clicked.properties + (LIT to bit(true)))
-        else -> null
-    }
+    val lit = litForm(pos, clicked)
     val at = if (lit != null) pos else pos.side(face)
     val changed = if (lit != null) {
         set(pos, lit)
@@ -85,6 +80,24 @@ fun FlatWorld.ignite(pos: BlockPos, face: Face, held: ItemStack, random: Random 
     )
 }
 
+/** The campfire or candle [state] at [pos] lit, if it's out and not in water, or null. */
+private fun FlatWorld.litForm(pos: BlockPos, state: BlockState): BlockState? = when {
+    isWet(pos) -> null
+    state.isCampfire && state.properties[CAMPFIRE_OUT] == bit(true) -> blocks.find(state.name, state.properties + (CAMPFIRE_OUT to bit(false)))
+    state.isCandle && state.properties[LIT] == bit(false) -> blocks.find(state.name, state.properties + (LIT to bit(true)))
+    else -> null
+}
+
+/**
+ * A burning arrow hitting the block at [pos]: a campfire, soul campfire,
+ * candle or candle cake that's out lights, as on BDS. Whether it did.
+ */
+internal fun FlatWorld.burningShotLights(pos: BlockPos): Boolean {
+    val lit = stateAt(pos)?.let { litForm(pos, it) } ?: return false
+    set(pos, lit)
+    return true
+}
+
 /**
  * Flint and steel a dispenser strikes into the block at [pos], as BDS's
  * FlintAndSteelItem dispenses it: TNT there lights, a campfire or candle
@@ -94,12 +107,7 @@ fun FlatWorld.ignite(pos: BlockPos, face: Face, held: ItemStack, random: Random 
 internal fun FlatWorld.strikeFlint(pos: BlockPos, random: Random): List<BlockPos>? {
     val there = stateAt(pos) ?: return null
     if (there.name == TNT) return primeTnt(pos, random)?.let { listOf(pos) }
-    val lit = when {
-        isWet(pos) -> null
-        there.isCampfire && there.properties[CAMPFIRE_OUT] == bit(true) -> blocks.find(there.name, there.properties + (CAMPFIRE_OUT to bit(false)))
-        there.isCandle && there.properties[LIT] == bit(false) -> blocks.find(there.name, there.properties + (LIT to bit(true)))
-        else -> null
-    }
+    val lit = litForm(pos, there)
     if (lit != null) {
         set(pos, lit)
         return listOf(pos)

@@ -151,4 +151,31 @@ class ArrowBlocksTest {
         assertTrue(!breaksOnHit(block("minecraft:glass"), ProjectileKind.TRIDENT))
         assertTrue(world.rules.projectilesCanBreakBlocks, "which the rule allows at first")
     }
+
+    @Test
+    fun `a burning arrow lights a campfire or candle that's out`() {
+        val campfire = BlockPos(2, ground, 2)
+        val candle = BlockPos(4, ground, 2)
+        world[campfire] = block("minecraft:campfire", "extinguished" to 1.toByte())
+        world[candle] = block("minecraft:candle", "lit" to 0.toByte())
+        assertTrue(world.burningShotLights(campfire))
+        assertEquals(0.toByte(), world.stateAt(campfire)!!.properties["extinguished"])
+        assertTrue(world.burningShotLights(candle))
+        assertEquals(1.toByte(), world.stateAt(candle)!!.properties["lit"])
+        assertTrue(!world.burningShotLights(BlockPos(6, MIN_Y, 2)), "stone doesn't light")
+    }
+
+    @Test
+    fun `water puts out a burning arrow, and lava sets one alight`() {
+        val water = BlockPos(4, ground + 2, 2)
+        val lava = BlockPos(4, ground + 2, 6)
+        world[water] = block("minecraft:water")
+        world[lava] = block("minecraft:lava")
+        val burning = world.spawnProjectile(ProjectileKind.ARROW, thrower = 9, Vec3(2.5f, ground + 2.3f, 2.5f), Vec3(1f, 0f, 0f), ArrowShot(2f, burns = true))
+        val plain = world.spawnProjectile(ProjectileKind.ARROW, thrower = 9, Vec3(2.5f, ground + 2.3f, 6.5f), Vec3(1f, 0f, 0f), ArrowShot(2f))
+        repeat(2) { world.tickProjectiles(emptyMap()) }
+        assertTrue(!burning.burning, "the water put it out")
+        assertTrue(plain.burning, "the lava lit it")
+        assertTrue(plain.fireTicks in (LAVA_FIRE_TICKS - 2)..LAVA_FIRE_TICKS)
+    }
 }

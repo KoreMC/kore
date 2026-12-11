@@ -227,8 +227,8 @@ class ProjectilesTest {
         repeat(ARROW_FIRE_TICKS - 1) { world.tickProjectiles(emptyMap()) }
         assertTrue(arrow.burning && arrow.stuckIn != null)
         world.tickProjectiles(emptyMap())
-        assertTrue(!arrow.burning && arrow.burntOut, "it went out, which those who see it are told")
+        assertTrue(!arrow.burning && arrow.fireChanged, "it went out, which those who see it are told")
         world.tickProjectiles(emptyMap())
-        assertTrue(!arrow.burntOut)
+        assertTrue(!arrow.fireChanged)
     }
 }

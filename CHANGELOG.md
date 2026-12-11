@@ -185,6 +185,8 @@ Each release, newest first, with the client version it's for. What's done since 
 - Something thrown or shot tips a big dripleaf's leaf right over. While `projectilesCanBreakBlocks` is on, it shatters a
   decorated pot and breaks a chorus flower, and a trident snaps pointed dripstone, as on BDS.
 - A Flame bow's arrow burns for five seconds, as on BDS, then goes out, and lights or sets alight nothing after.
+  Water puts a burning arrow out, an arrow through lava catches fire for eight seconds, and a burning arrow lights a
+  campfire, soul campfire, candle or candle cake that's out, as a BDS probe showed.
 - An arrow shot in creative or with Infinity, which gives nothing back, is cleared only by a player in creative.
 - An arrow or trident that bounces off a shield, a mob it can't hurt or lit TNT flies clear of it, rather than bouncing
   off it again every tick from its edge. Whoever lit TNT, by hand or by arrow, is blamed for what its blast, and
