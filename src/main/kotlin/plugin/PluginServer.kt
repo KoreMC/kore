@@ -77,6 +77,12 @@ interface PluginPlayer {
 
     /** The elements of their HUD a plugin has hidden, by their `HudElement` numbers. */
     val hiddenHud: Set<Int>
+
+    /** Shows them [text] over the hotbar, as a popup, a jukebox's "now playing" or a tip, by its `Text` type. */
+    fun showHudText(type: Int, text: String)
+
+    /** Slides a toast in at the top of their screen, with [title] over [message]. */
+    fun showToast(title: String, message: String)
 }
 
 /** Text for a player's screen: plain, or rawtext, as JSON, when [raw]. */

@@ -115,6 +115,10 @@ internal class PluginOps(private val server: () -> PluginServer?) {
                 JsonNull
             }
             "player.hiddenHud" -> JsonArray(player().hiddenHud.map(::JsonPrimitive))
+            "player.popup" -> player().showHudText(Text.POPUP, text(1)).let { JsonNull }
+            "player.jukeboxPopup" -> player().showHudText(Text.JUKEBOX_POPUP, text(1)).let { JsonNull }
+            "player.tip" -> player().showHudText(Text.TIP, text(1)).let { JsonNull }
+            "player.toast" -> player().showToast(text(1), text(2)).let { JsonNull }
             "player.setOperator" -> {
                 val operator = args.getOrNull(1)?.takeIf { it.isBoolean }?.asBoolean() ?: throw IllegalArgumentException("setOperator takes true or false")
                 JsonPrimitive(player().setOperator(operator))

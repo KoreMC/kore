@@ -92,6 +92,9 @@ private class FakePlayer(override val entityId: Long, override val name: String)
         if (hide) hiddenHud += elements else hiddenHud -= elements.toSet()
         screen += "${if (hide) "hide" else "show"} $elements"
     }
+
+    override fun showHudText(type: Int, text: String) { screen += "text $type $text" }
+    override fun showToast(title: String, message: String) { screen += "toast $title / $message" }
 }
 
 /** A server as a plugin test has it: a few players, and a little world of blocks. */
@@ -690,6 +693,29 @@ class PluginApiTest {
             steve.screen,
         )
         assertEquals(listOf("[6,8] true false 11 0 true true TypeError ArgumentOutOfBoundsError Error TypeError"), told())
+    }
+
+    @Test
+    fun `a player's screen display shows popups, jukebox popups, tips and toasts, in plain text`() {
+        val plugins = load(
+            "hud" to """
+                import { world } from '@kore-bds/core';
+                const caught = (attempt) => { try { attempt(); return 'none'; } catch (e) { return e.constructor.name; } };
+                world.afterEvents.playerSpawn.subscribe(({ player }) => {
+                    const screen = player.onScreenDisplay;
+                    screen.setPopup('§eA popup');
+                    screen.setJukeboxPopup('Now playing: Pigstep');
+                    screen.setTip('Sneak to descend');
+                    screen.setToast('Achievement', 'Built a house');
+                    world.sendMessage([caught(() => screen.setPopup({ text: 'raw' })), caught(() => screen.setToast('only a title'))].join(' '));
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+
+        assertEquals(listOf("text 3 §eA popup", "text 4 Now playing: Pigstep", "text 5 Sneak to descend", "toast Achievement / Built a house"), steve.screen)
+        assertEquals(listOf("TypeError TypeError"), told())
     }
 
     @Test

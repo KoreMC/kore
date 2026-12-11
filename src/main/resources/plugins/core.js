@@ -507,6 +507,12 @@
     ]);
 
     /** A player in the game, by their ID: what they are and where reads the server as it's asked. */
+    /** [text], which must be plain text, not rawtext: what the client shows over the hotbar and in toasts can't be. */
+    function plain(text, what) {
+        if (typeof text !== "string") throw new TypeError(`${what} is plain text, not rawtext`);
+        return text;
+    }
+
     /** What a player sees on their screen, over the world: titles, the action bar and the HUD. */
     class ScreenDisplay {
         #id;
@@ -538,6 +544,26 @@
 
         setActionBar(text) {
             call("player.setActionBar", this.#id, ...message(text));
+        }
+
+        /** Kore's own: text just above the hotbar. */
+        setPopup(text) {
+            call("player.popup", this.#id, plain(text, "A popup"));
+        }
+
+        /** Kore's own: text over the hotbar, as a jukebox shows what it's playing. */
+        setJukeboxPopup(text) {
+            call("player.jukeboxPopup", this.#id, plain(text, "A jukebox popup"));
+        }
+
+        /** Kore's own: a short hint over the hotbar. */
+        setTip(text) {
+            call("player.tip", this.#id, plain(text, "A tip"));
+        }
+
+        /** Kore's own: a toast sliding in at the top of the screen, [title] over [message]. */
+        setToast(title, message) {
+            call("player.toast", this.#id, plain(title, "A toast's title"), plain(message, "A toast's message"));
         }
 
         /** Kore's own: takes the title off their screen. */

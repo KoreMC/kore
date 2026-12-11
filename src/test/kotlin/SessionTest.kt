@@ -138,6 +138,7 @@ import java.security.interfaces.ECPublicKey
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
@@ -153,6 +154,7 @@ import org.koremc.protocol.Disconnect
 import org.koremc.protocol.PermissionLevel
 import org.koremc.protocol.SetHud
 import org.koremc.protocol.SetTitle
+import org.koremc.protocol.ToastRequestPacket
 import org.koremc.protocol.UpdateAbilities
 import org.koremc.protocol.abilitiesFor
 import org.koremc.world.PLAYER_WALK_SPEED
@@ -2438,6 +2440,21 @@ class SessionTest {
             listOf(SetTitle(SetTitle.CLEAR), SetTitle(SetTitle.ACTION_BAR, "hi"), SetTitle(SetTitle.RESET)).map { it.encode().toList() },
             receivedPackets().map { it.toList() },
         )
+    }
+
+    @Test
+    fun `a plugin's popups, tips and toasts go to the player as the client shows them`() {
+        spawn()
+        sent.clear()
+
+        session.showHudText(Text.POPUP, "pop")
+        session.showHudText(Text.TIP, "tip")
+        session.showToast("Title", "Message")
+        assertEquals(
+            listOf(Text(Text.POPUP, "pop"), Text(Text.TIP, "tip"), ToastRequestPacket("Title", "Message")).map { it.encode().toList() },
+            receivedPackets().map { it.toList() },
+        )
+        assertFailsWith<IllegalArgumentException> { session.showHudText(Text.CHAT, "not over the hotbar") }
     }
 
     @Test

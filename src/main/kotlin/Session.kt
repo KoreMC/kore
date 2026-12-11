@@ -667,6 +667,7 @@ import org.koremc.plugin.ScreenText
 import org.koremc.plugin.TitleTimes
 import org.koremc.protocol.SetHud
 import org.koremc.protocol.SetTitle
+import org.koremc.protocol.ToastRequestPacket
 import org.koremc.world.stackOf
 import org.koremc.world.ArmourTaker
 import org.koremc.world.tickBells
@@ -5767,6 +5768,13 @@ class Session(
 
     /** [text] as a title of [action]'s: plain, or its rawtext form. */
     private fun titlePacket(action: Int, text: ScreenText) = SetTitle(if (text.raw) action + SetTitle.RAW else action, text.text)
+
+    override fun showHudText(type: Int, text: String) {
+        require(type == Text.POPUP || type == Text.JUKEBOX_POPUP || type == Text.TIP) { "Text type $type isn't shown over the hotbar" }
+        tell(Text(type, text))
+    }
+
+    override fun showToast(title: String, message: String) = tell(ToastRequestPacket(title, message))
 
     override fun setHudVisibility(hide: Boolean, elements: List<Int>) {
         if (elements.isEmpty()) return
