@@ -142,8 +142,10 @@ fun main() {
     val game = GameData.of(vanilla, storage.world, items, players = storage, maxPlayers = minOf(config.maxPlayers, world.maxPlayers ?: config.maxPlayers))
     val sessions = Sessions(
         running, game, LoginAuthenticator(auth.verifier, config.onlineMode), loop.next(),
-        stop = { stopping.complete(Unit) }, saveWorld = storage::save,
+        stop = { stopping.complete(Unit) }, saveWorld = storage::save, events = plugins,
     )
+    // From here, plugins reach the world: its players, its blocks and commands.
+    plugins.attach(sessions)
 
     // Saves the world one last time, on the sessions' thread as it always is, and tells everyone still on that the
     // server closed, then closes the world, however the server stops. It goes first, as closing the gameplay server
@@ -153,7 +155,8 @@ fun main() {
         if (!closed.compareAndSet(false, true)) return
         runCatching { loop.submit(sessions::shutDown).get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.onFailure { log.error("Couldn't save the world as the server stopped", it) }
         storage.close()
-        plugins.close()
+        // Plugins run on the sessions' thread, so they close there, between ticks, if it's still going.
+        runCatching { loop.submit(plugins::close).get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.onFailure { plugins.close() }
         log.info("Saved the world")
     }
 

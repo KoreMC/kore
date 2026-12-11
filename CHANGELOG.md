@@ -222,6 +222,11 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- More of Script API for plugins, after Basalt's: `world.beforeEvents` and `world.afterEvents` for chat, breaking and
+  placing blocks, which a before event's `cancel` stops, and players joining, spawning and leaving; `system.run`,
+  `runTimeout`, `runInterval` and `clearRun`, by the server's ticks; and `world`, `Player`, `Dimension` and `Block`,
+  reading the world as they're asked: players' place, game mode and rotation, messages, commands and teleports, and
+  blocks' types, set as `/setblock` sets them. With several plugins, each sees a before event cancelled before it
 - Plugins register worlds as the server starts, shaped after Script API: `system.beforeEvents.startup` gives
   `worldRegistry.registerWorld(name, options)`, as custom dimensions are registered, throwing Script API style errors
   for a world registered twice, a name a folder can't have, or options a world can't have. `@kore-bds/core` types it.

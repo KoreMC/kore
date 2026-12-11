@@ -65,6 +65,9 @@ private val GAME_MODES = mapOf("Survival" to GameMode.SURVIVAL, "Creative" to Ga
 /** The name Script API's `GameMode` gives [mode]. */
 val GameMode.title get() = GAME_MODES.entries.first { it.value == this }.key
 
+/** The game mode Script API's `GameMode` calls [name], if it's one. */
+fun gameModeTitled(name: String): GameMode? = GAME_MODES[name]
+
 /** The name Script API's `Difficulty` gives this. */
 val Difficulty.title get() = name.lowercase().replaceFirstChar(Char::uppercase)
 

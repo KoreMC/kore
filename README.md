@@ -112,10 +112,10 @@ Plugins are written in TypeScript or JavaScript, against an API shaped after Scr
 
 Kore runs `main` as it is, stripping TypeScript's types as it loads it, so there's no build step. A plugin imports `@kore-bds/core`, and its own files by relative paths, with or without their extensions, JSON included. Each plugin runs in a sandbox of its own: it can't reach Java, the server's files, the network or other plugins. A plugin that fails to load is left out, saying why, and the rest still run.
 
-So far, plugins register worlds as the server starts, before it opens any of them:
+Plugins register worlds as the server starts, before it opens any of them, then reach the world once it's open: events, before and after something happens, timers, players and blocks, as in Script API:
 
 ```ts
-import { Difficulty, GameMode, Generator, system } from '@kore-bds/core';
+import { Difficulty, GameMode, Generator, system, world } from '@kore-bds/core';
 
 system.beforeEvents.startup.subscribe(({ worldRegistry }) => {
 	worldRegistry.registerWorld('Bedrock level', {
@@ -124,7 +124,19 @@ system.beforeEvents.startup.subscribe(({ worldRegistry }) => {
 		generator: Generator.Flat,
 	});
 });
+
+world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
+	if (initialSpawn) player.sendMessage(`Welcome, ${player.name}!`);
+});
+
+world.beforeEvents.playerBreakBlock.subscribe((event) => {
+	if (!event.player.isOp()) event.cancel = true;
+});
+
+system.runInterval(() => world.sendMessage('Remember to vote!'), 20 * 60 * 10);
 ```
+
+So far there are the `chatSend`, `playerBreakBlock`, `playerPlaceBlock`, `playerJoin`, `playerSpawn` and `playerLeave` events, `system.run`, `runTimeout` and `runInterval`, and players' and blocks' basics. [`@kore-bds/core`'s README](https://www.npmjs.com/package/@kore-bds/core) lists them all.
 
 A world's `config.json` takes over from what was registered once it's there, and its `plugins` list stops the plugins it doesn't name. Plugins run on GraalJS, interpreted on a plain JDK, so they start in a second or two.
 

@@ -21,6 +21,8 @@ import org.koremc.auth.XUID
 import org.koremc.auth.ecKeyPair
 import org.koremc.inventory.HOTBAR_SIZE
 import org.koremc.inventory.SlotStack
+import org.koremc.plugin.PluginPlayer
+import org.koremc.plugin.ServerEvents
 import org.koremc.protocol.ARMOUR_WINDOW
 import org.koremc.protocol.ActorDataId
 import org.koremc.protocol.ActorEvent
@@ -206,6 +208,9 @@ class SessionTest {
 
     /** Survival, unless a test switches to creative before the session starts. */
     private var config = ServerConfig(protocol = PROTOCOL, viewDistance = 8, gameMode = GameMode.SURVIVAL)
+
+    /** What plugins would hear of the player, with no plugins unless a test says. */
+    private var events: ServerEvents = ServerEvents.NONE
     private val itemRegistry = ItemRegistry(listOf(ItemDefinition("minecraft:stick", 323, componentBased = false, ItemVersion.NONE)))
     private val biomes = BiomeDefinitionList(listOf(BiomeDefinition("minecraft:plains", null, 0.8f, 0.4f, 0f, 0.125f, 0.05f, 0, rain = true, listOf("plains"))))
 
@@ -325,6 +330,7 @@ class SessionTest {
             config, game, networkId = "9876543210123456789", entityId = 7, offerKey = clientKey, authenticator,
             viewers = { listOf(session) },
             schedule = { ticks, task -> scheduled += ticks to task },
+            events = events,
         ) { sent += it }
     }
 
@@ -703,6 +709,40 @@ class SessionTest {
 
         // ItemStackResponse: one response, rejected (1), for request -1 (zigzagged to 1), with no containers.
         assertContentEquals(bytes(0x94, 0x01, 0x01, 0x01, 0x01, 0x00), receivedPacket())
+    }
+
+    @Test
+    fun `a plugin stopping a break or a placing leaves the block as it was, and the client sees it back, and one that lets them hears of it after`() {
+        config = config.copy(gameMode = GameMode.CREATIVE)
+        val heard = mutableListOf<String>()
+        var allowed = false
+        events = object : ServerEvents {
+            override fun breaking(player: PluginPlayer, pos: BlockPos, block: String) = allowed.also { heard += "breaking $block at $pos" }
+            override fun broke(player: PluginPlayer, pos: BlockPos, block: String) { heard += "broke $block" }
+            override fun placing(player: PluginPlayer, pos: BlockPos, block: String, replaced: String) = allowed.also { heard += "placing $block over $replaced at $pos" }
+            override fun placed(player: PluginPlayer, pos: BlockPos, block: String) { heard += "placed $block" }
+        }
+        spawn()
+        pickPlanksIntoHotbar()
+
+        clientSends(playerAction(CREATIVE_DESTROY_BLOCK, BlockPos(1, -64, 0)))
+        assertEquals(stone.networkId, world.blockAt(BlockPos(1, -64, 0)))
+        assertTrue(receivedPackets().any { it.contentEquals(UpdateBlock(BlockPos(1, -64, 0), stone.networkId).encode()) })
+        clientSends(placeBlock(against = BlockPos(1, -64, 0), face = 1, slot = 0))
+        assertEquals(AIR_NETWORK_ID, world.blockAt(BlockPos(1, -63, 0)))
+
+        allowed = true
+        clientSends(placeBlock(against = BlockPos(1, -64, 0), face = 1, slot = 0))
+        clientSends(playerAction(CREATIVE_DESTROY_BLOCK, BlockPos(2, -64, 0)))
+        assertEquals(planks.networkId, world.blockAt(BlockPos(1, -63, 0)))
+        assertEquals(
+            listOf(
+                "breaking minecraft:stone at ${BlockPos(1, -64, 0)}", "placing minecraft:oak_planks over minecraft:air at ${BlockPos(1, -63, 0)}",
+                "placing minecraft:oak_planks over minecraft:air at ${BlockPos(1, -63, 0)}", "placed minecraft:oak_planks",
+                "breaking minecraft:stone at ${BlockPos(2, -64, 0)}", "broke minecraft:stone",
+            ),
+            heard,
+        )
     }
 
     @Test

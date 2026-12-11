@@ -18,6 +18,7 @@ import org.graalvm.polyglot.proxy.ProxyExecutable
 import org.graalvm.polyglot.proxy.ProxyObject
 import org.koremc.WorldOptions
 import org.koremc.parse
+import org.koremc.world.BlockPos
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -141,15 +142,28 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
     private val modules = HashMap<Path, Value>()
     private val core: Value
     private val fireStartup: Value
+    private val dispatch: Value
+    private val ticker: Value
+
+    /** The running server, once its world is open, which the plugin's calls reach. */
+    private var server: PluginServer? = null
+    private val ops = PluginOps { server }
 
     /** Throws [message] as a JavaScript error, so the plugin can catch it, from code the plugin called. */
     private val thrower = context.eval("js", "(message) => { throw new Error(message); }")
 
     init {
-        val host = ProxyObject.fromMap(mapOf("log" to ProxyExecutable { args -> log(args[0].asString(), args[1].asString()); null }))
+        val host = ProxyObject.fromMap(
+            mapOf(
+                "log" to ProxyExecutable { args -> log(args[0].asString(), args[1].asString()); null },
+                "call" to ProxyExecutable { args -> ops.call(args.firstOrNull()?.takeIf { it.isString }?.asString().orEmpty(), args.drop(1)) },
+            ),
+        )
         val made = context.eval(Source.newBuilder("js", resource("core.js"), "kore-core.js").build()).execute(host)
         core = made.getMember("core")
         fireStartup = made.getMember("fireStartup")
+        dispatch = made.getMember("dispatch")
+        ticker = made.getMember("tick")
         context.getBindings("js").putMember("console", made.getMember("console"))
     }
 
@@ -183,6 +197,33 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
             fireStartup.execute(proxy)
         } catch (e: PolyglotException) {
             log("error", "The startup event failed: ${shown(e)}")
+        }
+    }
+
+    /** Lets the plugin reach [server], the world now open. */
+    fun attach(server: PluginServer) {
+        this.server = server
+    }
+
+    /**
+     * Fires the event [name], one of `world.beforeEvents` if [before], or
+     * else of `world.afterEvents`, with what it's about in [payload], at the
+     * plugin's subscribers. A before event comes [cancelled] if an earlier
+     * plugin cancelled it, and returns whether it's cancelled now.
+     */
+    fun fire(name: String, before: Boolean, payload: String, cancelled: Boolean = false): Boolean = try {
+        dispatch.execute(name, before, payload, cancelled).asBoolean()
+    } catch (e: PolyglotException) {
+        log("error", "The $name event failed: ${shown(e)}")
+        cancelled
+    }
+
+    /** Ticks the plugin's timers, running those due. */
+    fun tick() {
+        try {
+            ticker.execute()
+        } catch (e: PolyglotException) {
+            log("error", "A tick failed: ${shown(e)}")
         }
     }
 
@@ -265,11 +306,58 @@ private fun shown(e: PolyglotException): String {
  * engine, as the server starts. A plugin that can't be read, or fails as it
  * starts, is left out, saying why, and the rest go on.
  */
-class Plugins private constructor(private val engine: Engine?, private val compiler: PluginCompiler?, loaded: List<Plugin>) : AutoCloseable {
+class Plugins private constructor(private val engine: Engine?, private val compiler: PluginCompiler?, loaded: List<Plugin>) : AutoCloseable, ServerEvents {
     private val running = loaded.toMutableList()
 
     /** The plugins running. */
     val all: List<Plugin> get() = running
+
+    /** Lets every plugin reach [server], the world now open. */
+    fun attach(server: PluginServer) = running.forEach { it.attach(server) }
+
+    override fun tick() = running.forEach(Plugin::tick)
+
+    override fun playerJoined(player: PluginPlayer) = after("playerJoin", idAndName(player.entityId, player.name))
+
+    override fun playerSpawned(player: PluginPlayer, initial: Boolean) =
+        after("playerSpawn", JsonObject(mapOf("player" to playerRef(player), "initialSpawn" to JsonPrimitive(initial))))
+
+    override fun playerLeaving(player: PluginPlayer) {
+        before("playerLeave", JsonObject(mapOf("player" to playerRef(player))))
+    }
+
+    override fun playerLeft(entityId: Long, name: String) = after("playerLeave", idAndName(entityId, name))
+
+    override fun chatting(player: PluginPlayer, message: String) = before("chatSend", chat(player, message))
+
+    override fun chatted(player: PluginPlayer, message: String) = after("chatSend", chat(player, message))
+
+    override fun breaking(player: PluginPlayer, pos: BlockPos, block: String) =
+        before("playerBreakBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos))))
+
+    override fun broke(player: PluginPlayer, pos: BlockPos, block: String) =
+        after("playerBreakBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos), "brokenBlockPermutation" to permutationRef(block))))
+
+    override fun placing(player: PluginPlayer, pos: BlockPos, block: String, replaced: String) =
+        before("playerPlaceBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos), "permutationToPlace" to permutationRef(block))))
+
+    override fun placed(player: PluginPlayer, pos: BlockPos, block: String) =
+        after("playerPlaceBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos))))
+
+    /** Fires the before event [name] at each plugin in turn, each seeing whether those before cancelled it. Returns whether it goes ahead. */
+    private fun before(name: String, payload: JsonObject): Boolean {
+        val text = payload.toString()
+        return !running.toList().fold(false) { cancelled, plugin -> plugin.fire(name, before = true, text, cancelled) }
+    }
+
+    private fun after(name: String, payload: JsonObject) {
+        val text = payload.toString()
+        running.toList().forEach { it.fire(name, before = false, text) }
+    }
+
+    private fun idAndName(entityId: Long, name: String) = JsonObject(mapOf("playerId" to JsonPrimitive(entityId.toString()), "playerName" to JsonPrimitive(name)))
+
+    private fun chat(player: PluginPlayer, message: String) = JsonObject(mapOf("sender" to playerRef(player), "message" to JsonPrimitive(message)))
 
     /** Subscribes every plugin to [system]'s startup event, so each one's own subscribers see it. */
     fun subscribeTo(system: KoreSystem) {

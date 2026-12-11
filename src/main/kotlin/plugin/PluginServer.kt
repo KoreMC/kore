@@ -1,0 +1,92 @@
+package org.koremc.plugin
+
+import org.koremc.command.CommandResult
+import org.koremc.protocol.GameMode
+import org.koremc.protocol.Text
+import org.koremc.world.BlockPos
+import org.koremc.world.Vec3
+
+/**
+ * A player as plugins reach them, which each player's session is: who they
+ * are, where, and what a plugin can do to them. Script API's `Player` is
+ * this, by the player's [entityId].
+ */
+interface PluginPlayer {
+    val entityId: Long
+    val name: String
+    /** Their XUID, or nothing, offline. */
+    val xuid: String
+    val feet: Vec3
+    val yaw: Float
+    val pitch: Float
+    val gameMode: GameMode
+    val isOperator: Boolean
+    val isInGame: Boolean
+
+    /** Shows them [text]. */
+    fun message(text: Text)
+    fun changeGameMode(mode: GameMode)
+    fun teleport(feet: Vec3, yaw: Float, pitch: Float)
+
+    /** Runs the command [line] as them, as if they'd typed it, whatever they may run. */
+    fun runCommand(line: String): CommandResult
+}
+
+/**
+ * What plugins reach of the running server, once its world is open: the
+ * players in the game, the world's blocks, and commands. The sessions are it.
+ */
+interface PluginServer {
+    /** The players in the game. */
+    val players: List<PluginPlayer>
+
+    /** The player in the game with the entity ID [id], if there is one. */
+    fun player(id: Long): PluginPlayer? = players.find { it.entityId == id }
+
+    /** Shows everyone in the game [text]. */
+    fun tellEveryone(text: Text)
+
+    /** Runs the command [line] as the server, as the console does. */
+    fun runCommand(line: String): CommandResult
+
+    /** The name of the block at [pos], or null outside the world. */
+    fun blockAt(pos: BlockPos): String?
+
+    /**
+     * Puts the block called [name], in its default state, at [pos], for
+     * everyone to see, as `/setblock` does. Throws [IllegalArgumentException]
+     * for a block the game hasn't got, or a spot outside the world.
+     */
+    fun setBlock(pos: BlockPos, name: String)
+}
+
+/**
+ * What happens in the server that plugins hear of, as Script API's world
+ * events: each `before` one can stop what it's about, by returning false,
+ * and each after one only hears of it. The sessions say each, on their own
+ * thread, as it happens, and [tick] once a tick, which runs plugins' timers.
+ */
+interface ServerEvents {
+    fun tick() {}
+    fun playerJoined(player: PluginPlayer) {}
+    fun playerSpawned(player: PluginPlayer, initial: Boolean) {}
+    fun playerLeaving(player: PluginPlayer) {}
+    fun playerLeft(entityId: Long, name: String) {}
+
+    /** A player about to say [message] in chat. Returns whether they may. */
+    fun chatting(player: PluginPlayer, message: String): Boolean = true
+    fun chatted(player: PluginPlayer, message: String) {}
+
+    /** A player about to break [block] at [pos]. Returns whether they may. */
+    fun breaking(player: PluginPlayer, pos: BlockPos, block: String): Boolean = true
+    fun broke(player: PluginPlayer, pos: BlockPos, block: String) {}
+
+    /** A player about to place [block] at [pos], where [replaced] is now. Returns whether they may. */
+    fun placing(player: PluginPlayer, pos: BlockPos, block: String, replaced: String): Boolean = true
+    fun placed(player: PluginPlayer, pos: BlockPos, block: String) {}
+
+    companion object {
+        /** Nobody listening, as for a server without plugins. */
+        val NONE = object : ServerEvents {}
+    }
+}

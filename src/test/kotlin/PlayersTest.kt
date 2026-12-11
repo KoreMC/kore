@@ -8,6 +8,8 @@ import org.cloudburstmc.nbt.NbtType
 import org.koremc.auth.MultiplayerTokenVerifier
 import org.koremc.auth.TestAuthority
 import org.koremc.auth.ecKeyPair
+import org.koremc.plugin.PluginPlayer
+import org.koremc.plugin.ServerEvents
 import org.koremc.protocol.ARMOUR_WINDOW
 import org.koremc.protocol.ActorDataId
 import org.koremc.protocol.ActorEvent
@@ -153,6 +155,9 @@ class PlayersTest {
     private val authenticator = LoginAuthenticator(MultiplayerTokenVerifier(keys = { authority.keys }), onlineMode = true)
     private var config = ServerConfig(protocol = PROTOCOL, viewDistance = 8, gameMode = GameMode.SURVIVAL)
 
+    /** What plugins would hear of the players, with no plugins unless a test says. */
+    private var events: ServerEvents = ServerEvents.NONE
+
     private val stone = BlockState("minecraft:stone", NbtMap.EMPTY, version = 18168865)
     private val palette = BlockPalette(listOf(BlockState(AIR, NbtMap.EMPTY, version = 18168865), stone))
     private val world = FlatWorld(palette, listOf(stone))
@@ -216,6 +221,7 @@ class PlayersTest {
             config, game, networkId = "network-$entityId", entityId, key.public as ECPublicKey, authenticator,
             viewers = { clients.map { it.session } },
             schedule = { _, task -> scheduled += task },
+            events = events,
         ) { sent += it }
 
         /** Every packet the client got as it joined. */
@@ -1435,6 +1441,33 @@ class PlayersTest {
 
         alex.sends(Text(Text.CHAT, "   ").encode())
         assertTrue(steve.received().isEmpty())
+    }
+
+    @Test
+    fun `plugins hear players join, spawn, chat and leave, and can keep a chat message from going out`() {
+        val heard = mutableListOf<String>()
+        events = object : ServerEvents {
+            override fun playerJoined(player: PluginPlayer) { heard += "joined ${player.name}" }
+            override fun playerSpawned(player: PluginPlayer, initial: Boolean) { heard += "spawned ${player.name} $initial" }
+            override fun chatting(player: PluginPlayer, message: String) = (message != "secret").also { heard += "chatting $message" }
+            override fun chatted(player: PluginPlayer, message: String) { heard += "chatted $message" }
+            override fun playerLeaving(player: PluginPlayer) { heard += "leaving ${player.name}" }
+            override fun playerLeft(entityId: Long, name: String) { heard += "left $entityId $name" }
+        }
+        val steve = Client(1, "Steve", "1111")
+        val alex = Client(2, "Alex", "2222")
+        steve.received()
+
+        alex.sends(Text(Text.CHAT, "secret").encode())
+        assertTrue(steve.received().isEmpty(), "a plugin stopped it")
+        alex.sends(Text(Text.CHAT, "hello").encode())
+        assertContentEquals(Text(Text.CHAT, "hello", sourceName = "Alex", xuid = "2222").encode(), steve.received().single())
+        alex.session.leave()
+
+        assertEquals(
+            listOf("joined Steve", "spawned Steve true", "joined Alex", "spawned Alex true", "chatting secret", "chatting hello", "chatted hello", "leaving Alex", "left 2 Alex"),
+            heard,
+        )
     }
 
     private fun joined(name: String) = Text(Text.TRANSLATION, "\u00a7e%multiplayer.player.joined", parameters = listOf(name), needsTranslation = true).encode()

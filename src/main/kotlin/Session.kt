@@ -89,6 +89,9 @@ import org.koremc.protocol.ItemStackRequest
 import org.koremc.protocol.ItemStackResponse
 import org.koremc.protocol.ItemUse
 import org.koremc.protocol.ItemUseAction
+import org.koremc.plugin.PluginPlayer
+import org.koremc.plugin.ServerEvents
+import org.koremc.plugin.PluginServer
 import org.koremc.protocol.ItemUseOnEntity
 import org.koremc.protocol.MAIN_HAND
 import org.koremc.protocol.OFF_HAND
@@ -495,6 +498,8 @@ import org.koremc.world.facesFront
 import org.koremc.world.facing
 import org.koremc.world.fertilize
 import org.koremc.world.fertilizeSeabed
+import org.koremc.world.BlockBox
+import org.koremc.world.fill
 import org.koremc.world.fillBucket
 import org.koremc.world.fillPortalFrame
 import org.koremc.world.fireworkDamage
@@ -604,6 +609,7 @@ import org.koremc.world.sleepersNeeded
 import org.koremc.world.skipNight
 import org.koremc.world.SLEEP_TICKS
 import org.koremc.world.bedRespawn
+import org.koremc.world.replaceable
 import org.koremc.world.BedRespawn
 import org.koremc.protocol.BlockPosItem
 import org.koremc.protocol.LevelEventGeneric
@@ -1186,7 +1192,7 @@ class Session(
     private val game: GameData,
     private val networkId: String,
     /** The player's entity ID, unique across the server. */
-    val entityId: Long,
+    override val entityId: Long,
     /** The key the client proved when it connected, which its login must match. */
     private val offerKey: ECPublicKey?,
     private val authenticator: LoginAuthenticator,
@@ -1196,8 +1202,10 @@ class Session(
     private val schedule: (ticks: Int, task: () -> Unit) -> Unit,
     /** The commands players run, which the whole server shares. */
     private val commands: Commands = Commands(config, game, viewers),
+    /** What plugins hear of what the player does, which may stop some of it. */
+    private val events: ServerEvents = ServerEvents.NONE,
     private val send: (ByteArray) -> Unit,
-) : CommandSource, Selectable {
+) : CommandSource, Selectable, PluginPlayer {
     private enum class State { AWAITING_NETWORK_SETTINGS_REQUEST, AWAITING_LOGIN, NEGOTIATING_RESOURCE_PACKS, LOADING_WORLD, SPAWNING, IN_GAME, CLOSED }
 
     private val batches = BatchCodec()
@@ -1300,7 +1308,7 @@ class Session(
     val isLoadingWorld get() = state == State.LOADING_WORLD
 
     /** Whether the player has spawned. */
-    val isInGame get() = state == State.IN_GAME
+    override val isInGame get() = state == State.IN_GAME
 
     /** How many chunks around the player to send, once the client has asked. */
     var chunkRadius: Int? = null
@@ -1473,7 +1481,11 @@ class Session(
     override val level get() = experience.level
 
     /** Whether the player is one of the server's operators. */
-    val isOperator get() = player?.let { commands.operators.contains(it.displayName, it.xuid) } == true
+    override val isOperator get() = player?.let { commands.operators.contains(it.displayName, it.xuid) } == true
+
+    override val xuid get() = player?.xuid.orEmpty()
+
+    override fun runCommand(line: String) = commands.run(this, line)
 
     /** What the player may do with commands: an operator's commands, or everyone's. */
     override val permission get() = if (isOperator) CommandPermission.ADMIN else CommandPermission.ANY
@@ -3583,7 +3595,9 @@ class Session(
         val placer = Placer(facing(yaw), yaw, position, sneaking)
         // An item whose block placer names the blocks it goes on goes only on those.
         val allowed = stack?.item?.placesOn.orEmpty().let { it.isEmpty() || world.stateAt(use.position)?.name in it }
-        val placed = if (block != null && allowed && canBuild() && inReach(use.position.side(face))) {
+        // A plugin can stop it, given the block to place and what it would replace: the block clicked, if it gives way, or the one beyond.
+        val target = use.position.takeIf { world.stateAt(it)?.replaceable == true } ?: use.position.side(face)
+        val placed = if (block != null && allowed && canBuild() && inReach(use.position.side(face)) && events.placing(this, target, block.name, world.stateAt(target)?.name ?: AIR)) {
             world.place(block, use.position, face, use.clickPosition.y, placer, stack)
         } else {
             emptyList()
@@ -3608,6 +3622,7 @@ class Session(
             if (world.stateAt(first)?.isSign == true && !restored) send(OpenSign(first, front = true))
             if (!creative) takeFromHand()
             log.debug("{} placed {} at {}", player?.displayName, world.stateAt(first)?.let { it.name + it.properties }, first)
+            world.stateAt(first)?.let { events.placed(this, first, it.name) }
         }
         val corrections = (listOf(use.position, use.position.side(face)) - placed.toSet()).map { UpdateBlock(it, world.blockAt(it)) }
         if (corrections.isNotEmpty()) send(*corrections.toTypedArray())
@@ -3812,6 +3827,12 @@ class Session(
             send(UpdateBlock(pos, world.blockAt(pos)))
             return
         }
+        // A plugin can stop it, and the client sees the block back, with what it holds, like a sign's writing.
+        if (!events.breaking(this, pos, state.name)) {
+            log.debug("A plugin stopped {} breaking {} at {}", player?.displayName, state.name, pos)
+            send(*world.withData(pos).map { it.second }.toTypedArray())
+            return
+        }
         // A bed broken wakes whoever sleeps in it.
         if (isBed(state.name)) world.bedHalves(pos)?.first?.let { head -> viewers().filter { it.sleepingIn == head }.forEach { it.wake() } }
         // A hive broken without Silk Touch sends its bees out angry, and the bees about hear it.
@@ -3831,6 +3852,7 @@ class Session(
         }
         viewers().forEach { it.containerBroke(changes.broken.keys) }
         log.debug("{} broke {} at {}", player?.displayName, state.name, pos)
+        events.broke(this, pos, state.name)
         if (creative) return
         wearHeld(game.mining[state.name]?.let { wearFromBreaking(it, held) } ?: 0)
         exhaust(BREAK_EXHAUSTION)
@@ -5569,6 +5591,8 @@ class Session(
         showSavedEffects()
         log.info("{} joined the game", player?.displayName)
         announceJoin()
+        events.playerJoined(this)
+        events.playerSpawned(this, initial = true)
     }
 
     /**
@@ -5601,8 +5625,11 @@ class Session(
             log.debug("Refused a blank chat message from {}", identity.displayName)
             return
         }
+        // A plugin can keep it from going out at all.
+        if (!events.chatting(this, message)) return log.debug("A plugin stopped {} saying {}", identity.displayName, message)
         if (config.logs.chat) chatLog.info("{} said {}", identity.displayName, message)
         tellEveryone(Text(Text.CHAT, message, sourceName = identity.displayName, xuid = identity.xuid.orEmpty()))
+        events.chatted(this, message)
     }
 
     /**
@@ -5617,7 +5644,7 @@ class Session(
     }
 
     /** Shows the player [text], if they're in the game. */
-    fun message(text: Text) {
+    override fun message(text: Text) {
         if (isInGame) send(text)
     }
 
@@ -5625,7 +5652,7 @@ class Session(
      * Puts the player in [mode]. The client changes what its player can do,
      * and everyone hears of it, which changes how they see the player.
      */
-    fun changeGameMode(mode: GameMode) {
+    override fun changeGameMode(mode: GameMode) {
         gameMode = mode
         if (mode != GameMode.SURVIVAL) stopBreaking()
         if (Ability.MAY_FLY !in abilitiesFor(mode)) flying = false
@@ -5650,7 +5677,7 @@ class Session(
      * and [pitch] say. Their view follows, and the client gets the chunks
      * around them it doesn't have.
      */
-    fun teleport(feet: Vec3, yaw: Float, pitch: Float) {
+    override fun teleport(feet: Vec3, yaw: Float, pitch: Float) {
         wake()
         leaveVehicle(land = false)
         position = Vec3(feet.x, feet.y + PLAYER_EYE_HEIGHT, feet.z)
@@ -6739,6 +6766,7 @@ class Session(
         val look = look()
         viewers().forEach { it.showAlive(entityId, look) }
         log.debug("{} respawned", name)
+        events.playerSpawned(this, initial = false)
     }
 
     /**
@@ -6987,6 +7015,7 @@ class Session(
     fun leave(announce: Boolean = true) {
         val identity = player ?: return
         if (state != State.IN_GAME) return
+        events.playerLeaving(this)
         closeWindow(reply = false)
         leaveVehicle(land = false)
         wake()
@@ -7000,6 +7029,7 @@ class Session(
         state = State.CLOSED
         // One fewer online, the share that must sleep may be fewer too.
         viewers().showSleepers(world)
+        events.playerLeft(entityId, identity.displayName)
         if (!announce) return log.debug("{} left as the server stopped", identity.displayName)
         log.info("{} left the game", identity.displayName)
         tellEveryone(Text(Text.TRANSLATION, LEFT, parameters = listOf(identity.displayName), needsTranslation = true))
@@ -8311,7 +8341,9 @@ class Sessions(
     private val stop: () -> Unit = {},
     /** Saves the world, besides its players, which the sessions save. */
     private val saveWorld: () -> Unit = {},
-) {
+    /** What plugins hear of the game, ticked with it. */
+    private val events: ServerEvents = ServerEvents.NONE,
+) : PluginServer {
     /** How many times the game has ticked, which it saves every [AUTOSAVE_TICKS] of. */
     private var ticks = 0L
     private val sessions = HashMap<NetherNetConnection, Session>()
@@ -8384,6 +8416,27 @@ class Sessions(
         sessions.values.syncMaps(game.world)
         // Everyone's been shown where the water inside blocks changed.
         game.world.liquidChanges.clear()
+        // Plugins' timers run last, seeing the tick done.
+        events.tick()
+    }
+
+    override val players: List<PluginPlayer> get() = sessions.values.filter { it.isInGame }
+
+    override fun tellEveryone(text: Text) = sessions.values.filter { it.isInGame }.forEach { it.message(text) }
+
+    override fun runCommand(line: String) = commands.run(console, line)
+
+    override fun blockAt(pos: BlockPos): String? = game.world.stateAt(pos)?.name
+
+    override fun setBlock(pos: BlockPos, name: String) {
+        require(pos.y in MIN_Y..MAX_Y) { "${pos.x}, ${pos.y}, ${pos.z} is outside the world" }
+        val state = game.world.blocks.defaultOf(name) ?: throw IllegalArgumentException("There's no block called $name")
+        val changes = game.world.fill(BlockBox(pos, pos), state).changes
+        // As /setblock shows its change: to everyone with the chunk, what broke with it dropping, and any window on it closing.
+        sessions.values.filter { it.isInGame }.showAround(game.world.packetsFor(changes))
+        changes.broken.forEach { (at, broken) -> game.dropBroken(at, broken, harvested = true) }
+        val changed = (changes.broken.keys + changes.reshaped).toSet()
+        sessions.values.forEach { it.containerBroke(changed) }
     }
 
     fun connect(connection: NetherNetConnection) {
@@ -8393,6 +8446,7 @@ class Sessions(
             // A task that throws would otherwise fail quietly, in a future nobody looks at.
             schedule = { ticks, task -> loop.schedule({ runCatching(task).onFailure { log.error("A scheduled task failed", it) } }, ticks * TICK_MILLIS, TimeUnit.MILLISECONDS) },
             commands = commands,
+            events = events,
         ) { message ->
             // A connection that's gone takes nothing more, as what a leaving player's window gives back.
             try {
