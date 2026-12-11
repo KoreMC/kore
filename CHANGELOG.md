@@ -162,6 +162,11 @@ Each release, newest first, with the client version it's for. What's done since 
   and now and then swoop down and bite, pulling up when hurt or bumped. They burn by day and keep away from cats. They come
   at night over players who haven't rested in three days, 20 to 34 blocks up, as the game counts it with `doInsomnia`.
   Each player's time since they rested is saved with them, and sleeping, or the game rule off, resets it
+- TNT, ported from Basalt: flint and steel, a fire charge, a Fire Aspect item, redstone power, fire or a dispenser lights
+  it, with its hiss, while `tntExplodes` is on. Lit TNT hops, falls and slides to a stop, and goes off after four seconds
+  with a blast of power 4 that breaks blocks whatever `mobGriefing` says, dropping all of them unless
+  `tntExplosionDropDecay` is on. TNT a blast reaches lights with a half to two second fuse, so chains go off, and a blast
+  throws lit TNT near it. Flint and steel wears lighting it; a fire charge isn't used up. Lit TNT is saved as BDS saves it.
 - Minecarts, chest minecarts, hopper minecarts and TNT minecarts, ported from Basalt: one used on a rail, or dispensed onto
   the rail in front, rolls along straight, sloped and curved track as BDS's carts do, slowing as it goes. A plain cart seats
   a player, who pushes it off the way they look, or a mob it bumps into; players and mobs walking into a cart push it, and

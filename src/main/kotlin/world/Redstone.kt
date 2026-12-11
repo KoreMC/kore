@@ -424,6 +424,8 @@ private fun FlatWorld.answerPower(pos: BlockPos, changed: MutableSet<BlockPos>, 
             if (settled || !redstoneDue.add(pos)) return
             schedule(pos, COMPARATOR_DELAY, BlockUpdate.COMPARATOR)
         }
+        // TNT lights as power reaches it.
+        state.name == TNT -> if (isPowered(pos) && primeTnt(pos, kotlin.random.Random.Default) != null) changed += pos
         state.name == GOLDEN_RAIL || state.name == ACTIVATOR_RAIL -> {
             val powered = railPowered(pos, state)
             if (powered == state.railOn) return

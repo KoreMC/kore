@@ -3,6 +3,7 @@ package org.koremc.world
 import org.cloudburstmc.nbt.NbtMap
 import org.cloudburstmc.nbt.NbtMapBuilder
 import org.cloudburstmc.nbt.NbtType
+import kotlin.random.Random
 import org.koremc.inventory.Container
 import org.koremc.inventory.SlotStack
 import org.koremc.registry.AIR
@@ -278,7 +279,8 @@ internal fun FlatWorld.savedActors(uniqueId: (Long) -> Long = { it }): Map<Chunk
         mob.position.toBlockPos().chunk to savedMob(mob, uniqueId(mob.id))
     }
     val boats = boats.map { boat -> boat.at.toBlockPos().chunk to savedBoat(boat, uniqueId(boat.id)) } +
-        carts.map { cart -> cart.at.toBlockPos().chunk to savedCart(cart, uniqueId(cart.id)) }
+        carts.map { cart -> cart.at.toBlockPos().chunk to savedCart(cart, uniqueId(cart.id)) } +
+        primedTnt.map { lit -> lit.shown.toBlockPos().chunk to savedTnt(lit, uniqueId(lit.id)) }
     val paintings = paintings.map { painting -> painting.at.toBlockPos().chunk to savedPainting(painting, uniqueId(painting.id)) }
     return (items + orbs + falling + mobs + boats + paintings).groupBy({ it.first }, { it.second })
 }
@@ -305,6 +307,17 @@ internal fun savedBoat(boat: Boat, id: Long): NbtMap = NbtMap.builder()
     .putInt("Variant", boat.wood)
     .apply { boat.nameTag?.let { putString("CustomName", it) } }
     .apply { boat.slots?.let(::putItems) }
+    .build()
+
+/** Lit TNT as BDS saves it: the middle of its box, as it's shown, and its fuse. */
+internal fun savedTnt(lit: PrimedTnt, id: Long): NbtMap = NbtMap.builder()
+    .putString("identifier", TNT)
+    .putLong("UniqueID", id)
+    .putList("Pos", NbtType.FLOAT, listOf(lit.shown.x, lit.shown.y, lit.shown.z))
+    .putList("Motion", NbtType.FLOAT, lit.velocity.toList())
+    .putList("Rotation", NbtType.FLOAT, listOf(0f, 0f))
+    .putByte("Fuse", lit.fuse.coerceIn(0, 255).toByte())
+    .putBoolean("IsFuseLit", lit.lit)
     .build()
 
 /** [cart] as BDS saves one: a chest or hopper cart's items, and a TNT cart's fuse. */
@@ -500,6 +513,13 @@ internal fun FlatWorld.restoreActor(data: NbtMap, items: ItemStacks): Boolean {
             val direction = if (data.containsKey("Direction")) data.getByte("Direction").toInt() else null
             val old = if (data.containsKey("Dir")) data.getByte("Dir").toInt() else null
             hangPainting(floatArrayOf(position.x, position.y, position.z), savedDirection(direction, old), motiveNamed(name))
+        }
+        TNT -> {
+            val lit = spawnTnt(Vec3(position.x, position.y - TNT_HALF_SIZE, position.z), data.getByte("Fuse", 0).toInt() and 0xFF, Random.Default)
+            lit.lit = data.getBoolean("IsFuseLit")
+            lit.velocity[0] = velocity.x
+            lit.velocity[1] = velocity.y
+            lit.velocity[2] = velocity.z
         }
         in CartKind.entries.map { it.identifier } -> {
             val cart = spawnCart(CartKind.of(data.getString("identifier"))!!, position)

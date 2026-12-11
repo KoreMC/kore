@@ -60,6 +60,7 @@ private val BlockState.isCandle get() = name.endsWith("candle") || name.endsWith
  */
 fun FlatWorld.ignite(pos: BlockPos, face: Face, held: ItemStack, random: Random = Random.Default): ItemUsedOn? {
     val clicked = stateAt(pos) ?: return null
+    if (clicked.name == TNT) return lightTntWith(pos, held, random)
     if (clicked.isCampfire && clicked.properties[CAMPFIRE_OUT] == bit(false)) return null
     val lit = when {
         isWet(pos) -> null
@@ -227,6 +228,11 @@ internal fun FlatWorld.tickFire(pos: BlockPos, state: BlockState, random: Random
  */
 private fun FlatWorld.burn(pos: BlockPos, against: Int, age: Int, random: Random, changed: MutableList<BlockPos>) {
     if (pos.y !in MIN_Y..MAX_Y || random.nextInt(against) >= burnOddsAt(pos)) return
+    // TNT that catches lights instead of burning away.
+    if (stateAt(pos)?.name == TNT) {
+        if (primeTnt(pos, random) != null) changed += pos
+        return
+    }
     // A hive burning sends its bees out fleeing.
     hiveItems?.let { hiveBurning(pos, it, random) }
     set(pos, blocks.stateOf(AIR))

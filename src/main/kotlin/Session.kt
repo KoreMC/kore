@@ -318,6 +318,12 @@ import org.koremc.world.Machine
 import org.koremc.world.MapData
 import org.koremc.world.Mob
 import org.koremc.world.Boat
+import org.koremc.world.TNT
+import org.koremc.world.TNT_HALF_SIZE
+import org.koremc.world.ignitesTnt
+import org.koremc.world.lightTntWith
+import org.koremc.world.tickTnt
+import org.koremc.world.tntExploded
 import org.koremc.world.CART_HALF_WIDTH
 import org.koremc.world.CART_HEIGHT
 import org.koremc.world.CartKind
@@ -3220,6 +3226,7 @@ class Session(
             blockFirst && isHive(clicked.name) && held != null -> world.useHive(pos, held.item.name, game.items, game.random)
             boneMeal -> world.fertilize(pos, clicked, game.items) ?: if (face == Face.UP) world.fertilizeSeabed(pos) else null
             held?.item?.name == ENDER_EYE -> world.fillPortalFrame(pos, clicked)
+            clicked.name == TNT && ignitesTnt(held) -> world.lightTntWith(pos, held!!, game.random)
             held?.item?.name == FLINT_AND_STEEL || held?.item?.name == FIRE_CHARGE -> world.ignite(pos, face, held)
             held?.item?.name == FIREWORK_ROCKET && world.features.projectiles -> launchFirework(use, pos, face, held)
             held != null -> world.useToolOn(pos, face, held, facing(yaw), game.items)
@@ -4268,6 +4275,28 @@ class Session(
             rider.landing = rider.position
         }
         log.debug("{} broke a {}", name, boat.itemName)
+    }
+
+    /** The lit TNT the client has been shown, by entity ID. */
+    private val shownTnt = HashSet<Long>()
+
+    /** Shows the client the lit TNT in the chunks it has: new TNT appears, the rest moves and burns its fuse, and what's gone goes. Run once a tick. */
+    fun syncTnt() {
+        if (state != State.IN_GAME) return
+        val inView = world.primedTnt.filter { it.shown.toBlockPos().chunk in sentChunks }
+        val ids = inView.mapTo(HashSet()) { it.id }
+        val packets = shownTnt.filter { it !in ids }.map(::RemoveActor).toMutableList<ServerPacket>()
+        for (lit in inView) {
+            if (lit.id !in shownTnt) {
+                packets += AddBoat(lit.id, TNT, lit.shown, Vec3(lit.velocity[0], lit.velocity[1], lit.velocity[2]), 0f, tntData(lit))
+                continue
+            }
+            if (lit.shifted) packets += MoveActorAbsolute(lit.id, lit.shown, lit.onGround, yaw = 0f, headYaw = 0f)
+            packets += SetActorData(lit.id, listOf(IntItem(ActorDataId.FUSE_TIME, lit.fuse)))
+        }
+        shownTnt.retainAll(ids)
+        shownTnt += ids
+        if (packets.isNotEmpty()) send(*packets.toTypedArray())
     }
 
     /** The minecarts the client has been shown, by their entity IDs. */
@@ -7175,6 +7204,24 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
     }
 }
 
+/** Lit TNT's actor data, as BDS sends it: lit, its fuse, and its size. */
+private fun tntData(lit: org.koremc.world.PrimedTnt): List<DataItem> = listOf(
+    LongItem(ActorDataId.FLAGS, flagsItem(setOf(ActorFlag.HAS_GRAVITY, ActorFlag.HAS_COLLISION, ActorFlag.IGNITED)).value),
+    IntItem(ActorDataId.FUSE_TIME, lit.fuse),
+    FloatItem(ActorDataId.WIDTH, 2 * TNT_HALF_SIZE),
+    FloatItem(ActorDataId.HEIGHT, 2 * TNT_HALF_SIZE),
+    FloatItem(ActorDataId.SCALE, 1f),
+)
+
+/** Runs the world's lit TNT a tick, its fuses hissing where it was lit, and what burns down goes off. */
+internal fun Collection<Session>.tickTnt(game: GameData) {
+    val world = game.world
+    val hisses = world.fuseHisses.toList()
+    world.fuseHisses.clear()
+    if (hisses.isNotEmpty()) showAround(hisses.map { it.toBlockPos() to LevelEvent(FUSE_HISS, it, 0) })
+    for (blast in world.tickTnt()) explode(blast, null, game)
+}
+
 /** A TNT cart's prime, as an actor event, and the hiss of its fuse, as a level event. */
 private const val CART_PRIMED = 31
 private const val FUSE_HISS = 1005
@@ -7340,6 +7387,16 @@ internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData)
         landRiders(off)
     }
     showCartNews(cartNews, game)
+    // It throws lit TNT near it.
+    for (lit in world.primedTnt) {
+        val p = lit.position
+        val box = Box(doubleArrayOf((p[0] - TNT_HALF_SIZE).toDouble(), p[1].toDouble(), (p[2] - TNT_HALF_SIZE).toDouble()), doubleArrayOf((p[0] + TNT_HALF_SIZE).toDouble(), (p[1] + 2 * TNT_HALF_SIZE).toDouble(), (p[2] + TNT_HALF_SIZE).toDouble()))
+        val (_, impact) = explosionImpact(blast.power, blast.at.distanceTo(lit.shown), world.exposure(blast.at, box)) ?: continue
+        val push = awayFrom(lit.shown, blast.at, impact)
+        lit.velocity[0] += push.x
+        lit.velocity[1] += push.y
+        lit.velocity[2] += push.z
+    }
     // It takes down the paintings near it.
     showAround(world.blastPaintings(blast.at, blast.power, game.items).flatMap { paintingDown(it, world) })
     if (!blast.breaks || (!blast.tnt && !world.rules.mobGriefing)) return
@@ -7347,14 +7404,23 @@ internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData)
     val reshaped = mutableListOf<BlockPos>()
     for (pos in world.explosionBlocks(blast.at, blast.power, { game.mining[it]?.resistance ?: 0.0 }, game.random)) {
         if (game.mining[world.stateAt(pos)?.name]?.unbreakable == true) continue
+        // TNT the blast takes lights with a short fuse, dropping nothing, which sets off chains.
+        val tnt = world.stateAt(pos)?.name == TNT
         val changes = world.breakBlock(pos)
-        broken += changes.broken
+        if (tnt) {
+            reshaped += changes.broken.keys
+            world.tntExploded(pos, game.random)
+        } else {
+            broken += changes.broken
+        }
         reshaped += changes.reshaped
     }
-    if (broken.isEmpty()) return
+    if (broken.isEmpty() && reshaped.isEmpty()) return
     showAround(world.packetsFor(Changes(emptyMap(), (broken.keys + reshaped).distinct())))
     forEach { it.containerBroke(broken.keys) }
-    broken.forEach { (pos, block) -> game.dropBroken(pos, block, harvested = game.random.nextFloat() < 1f / blast.power) }
+    // TNT's blast drops all it breaks unless tntExplosionDropDecay is on; other blasts drop one in their power.
+    val all = blast.tnt && !world.rules.tntExplosionDropDecay
+    broken.forEach { (pos, block) -> game.dropBroken(pos, block, harvested = all || game.random.nextFloat() < 1f / blast.power) }
 }
 
 /** How near a player must be to hit or use a leash knot. */
@@ -7803,6 +7869,7 @@ class Sessions(
         sessions.values.tickMobs(game)
         sessions.values.tickBoats(game)
         sessions.values.tickCarts(game)
+        sessions.values.tickTnt(game)
         // A painting that no longer fits on its wall comes down.
         sessions.values.showAround(game.world.tickPaintings(game.items, game.random).flatMap { paintingDown(it, game.world) })
         sessions.values.forEach { it.followVehicle() }
@@ -7818,9 +7885,11 @@ class Sessions(
         game.world.mobs.forEach { it.shown() }
         sessions.values.forEach { it.syncBoats() }
         sessions.values.forEach { it.syncCarts() }
+        sessions.values.forEach { it.syncTnt() }
         sessions.values.forEach { it.syncPaintings() }
         game.world.boats.forEach { it.shown() }
         game.world.carts.forEach { it.shown() }
+        game.world.primedTnt.forEach { it.shownAll() }
         sessions.values.forEach { it.syncWindow() }
         sessions.values.forEach { it.syncPlayers() }
         sessions.values.forEach { it.syncLinks() }

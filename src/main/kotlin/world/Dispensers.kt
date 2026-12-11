@@ -57,7 +57,7 @@ data class Fired(val pos: BlockPos, val facing: Face, val dispensed: Boolean, va
  */
 private val HELD = setOf(
     "arrow", "egg", "snowball", "experience_bottle", "splash_potion", "lingering_potion", "firework_rocket", "fire_charge",
-    "wind_charge", "trident", "tnt", "flint_and_steel", "shears", "brush", "armor_stand", "carved_pumpkin",
+    "wind_charge", "trident", "flint_and_steel", "shears", "brush", "armor_stand", "carved_pumpkin",
     "wither_skeleton_skull",
 )
 private val HELD_ENDINGS = listOf("_spawn_egg", "shulker_box")
@@ -94,6 +94,12 @@ internal fun FlatWorld.fire(pos: BlockPos, dispenser: Dispenser, recipes: Recipe
     if (dispenser.kind == DispenserKind.DISPENSER) MobKind.hatchedFrom(there.stack.item.name)?.let { kind ->
         dispenser.slots[slot] = there.less(1)
         spawnMob(kind, eggFeet(pos, front, kind.height), spawnEvent = org.koremc.entity.EntityDefinition.SPAWNED)
+        return Fired(pos, facing, dispensed = true)
+    }
+    // TNT comes out lit in front of a dispenser, as BDS's does, while TNT goes off; otherwise it drops out as an item.
+    if (dispenser.kind == DispenserKind.DISPENSER && there.stack.item.name == TNT && rules.tntExplodes) {
+        dispenser.slots[slot] = there.less(1)
+        dispenseTnt(front, Random.Default)
         return Fired(pos, facing, dispensed = true)
     }
     // A boat goes out onto the water in front of a dispenser, from where it shoots, as BDS's does; with none there, it drops out as an item.

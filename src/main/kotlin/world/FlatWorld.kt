@@ -326,6 +326,22 @@ class FlatWorld(
     /** Puts a new boat of [wood], with a chest or not, [chest], in the world at [position], OFFSET above its bottom, facing [yaw]. */
     fun spawnBoat(wood: Int, chest: Boolean, position: Vec3, yaw: Float): Boat = Boat(newEntityId(), wood, chest, position, yaw).also { boatEntities[it.id] = it }
 
+    private val tntEntities = LinkedHashMap<Long, PrimedTnt>()
+
+    /** The lit TNT. */
+    val primedTnt: Collection<PrimedTnt> get() = tntEntities.values
+
+    internal fun addTnt(lit: PrimedTnt): PrimedTnt = lit.also { tntEntities[it.id] = it }
+
+    fun tntWith(id: Long): PrimedTnt? = tntEntities[id]
+
+    fun removeTnt(id: Long) {
+        tntEntities.remove(id)
+    }
+
+    /** Where TNT was lit since those around last heard its fuse hiss. */
+    internal val fuseHisses = mutableListOf<Vec3>()
+
     private val cartEntities = LinkedHashMap<Long, Minecart>()
 
     /** The minecarts. */
