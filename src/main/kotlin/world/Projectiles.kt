@@ -304,9 +304,17 @@ class Projectile(
         jumped = true
     }
 
-    /** Bounces it back off someone it didn't hurt, slower. */
-    fun bounce() {
+    /**
+     * What it last bounced off, which it passes by until it's clear of it,
+     * rather than bouncing off it again every tick from its edge.
+     */
+    var bouncedOff: Long? = null
+        internal set
+
+    /** Bounces it back off [off], someone or something it didn't hurt, slower, as off a shield. */
+    fun bounce(off: Long? = null) {
         velocity = Vec3(velocity.x * BOUNCE, velocity.y * BOUNCE, velocity.z * BOUNCE)
+        bouncedOff = off
     }
 
     /** Turns it back, as the entity [by] hits it, flying [velocity] now, as theirs. */
@@ -404,7 +412,7 @@ fun lookVector(yaw: Float, pitch: Float): Vec3 {
  * high enough above the world, and goes after a minute, and a firework
  * rocket flies as [flyRocket] has it. Returns what each that hit, hit.
  */
-internal fun FlatWorld.tickProjectiles(targets: Map<Long, Box>, eyes: Map<Long, Vec3> = emptyMap()): List<ProjectileHit> {
+internal fun FlatWorld.tickProjectiles(targets: Map<Long, Box>, eyes: Map<Long, Vec3> = emptyMap(), arrowTargets: Map<Long, Box> = emptyMap()): List<ProjectileHit> {
     val hits = mutableListOf<ProjectileHit>()
     for (projectile in projectiles.toList()) {
         projectile.startTick()
@@ -450,8 +458,10 @@ internal fun FlatWorld.tickProjectiles(targets: Map<Long, Box>, eyes: Map<Long, 
             continue
         }
         val blocked = firstBlockBetween(from, to)
-        val struck = targets.asSequence()
+        // Arrows hit lit TNT too, and bounce off it, as on BDS.
+        val struck = (if (kind == ProjectileKind.ARROW) targets + arrowTargets else targets).asSequence()
             .filter { (id, _) -> (id != projectile.thrower || projectile.age - projectile.thrownAt >= THROWER_MISSED_FOR) && id !in projectile.pierced && !projectile.spent }
+            .filter { (id, box) -> id != projectile.bouncedOff || box.grown(HIT_REACH).enteredAlong(from, from) == null }
             .mapNotNull { (id, box) -> box.grown(HIT_REACH).enteredAlong(from, to)?.let { id to it } }
             .minByOrNull { it.second }
         val hit = when {
@@ -459,7 +469,7 @@ internal fun FlatWorld.tickProjectiles(targets: Map<Long, Box>, eyes: Map<Long, 
             blocked != null -> ProjectileHit.Block(projectile, along(from, to, blocked.first), blocked.second)
             else -> null
         }
-        if (hit is ProjectileHit.Block && kind.sticks) projectile.stick(hit.at, hit.pos) else projectile.flown(hit?.at ?: to, velocity)
+        if (hit is ProjectileHit.Block && kind.sticks && !lightsTnt(projectile, hit.pos)) projectile.stick(hit.at, hit.pos) else projectile.flown(hit?.at ?: to, velocity)
         if (hit != null) hits += hit
         val fallenOut = to.y < MIN_Y - VOID_DEPTH
         if (fallenOut && projectile.loyalty > 0 && home != null) projectile.setOffBack()

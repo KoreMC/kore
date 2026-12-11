@@ -6813,7 +6813,7 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
     val players = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }
     val mobs = if (game.world.features.mobs) game.world.mobs.filter { !it.dead } else emptyList()
     val targets = players.associate { it.entityId to it.hitbox } + mobs.associate { it.id to it.box }
-    val hits = game.world.tickProjectiles(targets, players.associate { it.entityId to it.position })
+    val hits = game.world.tickProjectiles(targets, players.associate { it.entityId to it.position }, game.world.primedTnt.associate { it.id to it.box })
     // A trident setting off back to whoever threw it calls out.
     for (trident in game.world.projectiles.filter { it.setOffBack }) showAround(listOf(trident.position.toBlockPos() to LevelSoundEvent(LevelSoundEvent.TRIDENT_RETURN, trident.position, -1)))
     for (hit in hits) {
@@ -6836,7 +6836,7 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
                 val hurt = target?.shotBy(projectile, thrower, archer) == true
                 val piercing = projectile.arrow?.piercing ?: 0
                 when {
-                    !hurt -> projectile.bounce()
+                    !hurt -> projectile.bounce(hit.entityId)
                     // A piercing arrow goes on through, as many as its Piercing lets it.
                     projectile.pierced.size < piercing -> projectile.pierced += hit.entityId
                     else -> game.world.removeProjectile(projectile.id)
@@ -6845,9 +6845,9 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
             // A burning arrow that sticks in TNT lights it, put down to the player who shot it.
             if (hit is ProjectileHit.Block && projectile.arrow?.burns == true) {
                 val shooter = projectile.thrower.takeIf { id -> any { it.entityId == id } }
-                if (game.world.burningShotIn(hit.pos, game.random, shooter) != null) showAround(game.world.packetsFor(Changes(emptyMap(), listOf(hit.pos))))
+                if (game.world.burningShotIn(projectile, hit.pos, game.random, shooter) != null) showAround(game.world.packetsFor(Changes(emptyMap(), listOf(hit.pos))))
             }
-            val sounds = listOf(LevelSoundEvent(LevelSoundEvent.BOW_HIT, hit.at, -1)) + listOfNotNull(ActorEvent(projectile.id, ActorEvent.ARROW_SHAKE, ARROW_SHAKE_TICKS).takeIf { hit is ProjectileHit.Block })
+            val sounds = listOf(LevelSoundEvent(LevelSoundEvent.BOW_HIT, hit.at, -1)) + listOfNotNull(ActorEvent(projectile.id, ActorEvent.ARROW_SHAKE, ARROW_SHAKE_TICKS).takeIf { hit is ProjectileHit.Block && projectile.stuckIn != null })
             showAround(sounds.map { hit.at.toBlockPos() to it })
             continue
         }
@@ -6906,7 +6906,7 @@ private fun Collection<Session>.hitMob(hit: ProjectileHit, mob: Mob, thrower: Se
                 if (shot.burns) mob.setOnFire(FLAME_TICKS)
                 if (projectile.pierced.size < shot.piercing) projectile.pierced += mob.id else game.world.removeProjectile(projectile.id)
             } else {
-                projectile.bounce()
+                projectile.bounce(mob.id)
             }
             showAround(listOf(hit.at.toBlockPos() to LevelSoundEvent(LevelSoundEvent.BOW_HIT, hit.at, -1)))
         }
@@ -6917,7 +6917,7 @@ private fun Collection<Session>.hitMob(hit: ProjectileHit, mob: Mob, thrower: Se
                 if (fresh) mob.knockBack(from)
                 projectile.fallAway()
             } else {
-                projectile.bounce()
+                projectile.bounce(mob.id)
             }
         }
         projectile.kind.thrownPotion -> splashPotion(hit, null, thrower, game)
@@ -7397,9 +7397,7 @@ internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData)
     showCartNews(cartNews, game)
     // It throws lit TNT near it.
     for (lit in world.primedTnt) {
-        val p = lit.position
-        val box = Box(doubleArrayOf((p[0] - TNT_HALF_SIZE).toDouble(), p[1].toDouble(), (p[2] - TNT_HALF_SIZE).toDouble()), doubleArrayOf((p[0] + TNT_HALF_SIZE).toDouble(), (p[1] + 2 * TNT_HALF_SIZE).toDouble(), (p[2] + TNT_HALF_SIZE).toDouble()))
-        val (_, impact) = explosionImpact(blast.power, blast.at.distanceTo(lit.shown), world.exposure(blast.at, box)) ?: continue
+        val (_, impact) = explosionImpact(blast.power, blast.at.distanceTo(lit.shown), world.exposure(blast.at, lit.box)) ?: continue
         val push = awayFrom(lit.shown, blast.at, impact)
         lit.velocity[0] += push.x
         lit.velocity[1] += push.y
@@ -7478,7 +7476,7 @@ private fun Collection<Session>.landTrident(hit: ProjectileHit, target: Session?
     val sound = if (hit is ProjectileHit.Entity) LevelSoundEvent.TRIDENT_HIT else LevelSoundEvent.TRIDENT_HIT_GROUND
     showAround(listOf(hit.at.toBlockPos() to LevelSoundEvent(sound, hit.at, -1)))
     if (hit !is ProjectileHit.Entity) return
-    if (target?.stabbedBy(trident, thrower) != true) return trident.bounce()
+    if (target?.stabbedBy(trident, thrower) != true) return trident.bounce(hit.entityId)
     trident.fallAway()
     if ((trident.item?.levelOf(CHANNELING) ?: 0) == 0 || !target.channelsLightning) return
     val changed = mutableListOf<BlockPos>()

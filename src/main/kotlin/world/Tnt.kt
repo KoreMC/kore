@@ -61,6 +61,12 @@ class PrimedTnt internal constructor(val id: Long, feet: Vec3, fuse: Int, angle:
     /** Where BDS shows it: the middle of its box, half its height above its feet. */
     val shown get() = Vec3(position[0], position[1] + TNT_HALF_SIZE, position[2])
 
+    /** Its box, 0.98 each way, standing on its feet. */
+    internal val box get() = Box(
+        doubleArrayOf((position[0] - TNT_HALF_SIZE).toDouble(), position[1].toDouble(), (position[2] - TNT_HALF_SIZE).toDouble()),
+        doubleArrayOf((position[0] + TNT_HALF_SIZE).toDouble(), (position[1] + 2 * TNT_HALF_SIZE).toDouble(), (position[2] + TNT_HALF_SIZE).toDouble()),
+    )
+
     /** Where it goes off. */
     val blastCentre get() = Vec3(position[0], position[1] + BLAST_HEIGHT, position[2])
 
@@ -125,10 +131,7 @@ internal fun FlatWorld.tickTnt(): List<Blast> {
         val before = lit.position.copyOf()
         v[1] -= GRAVITY
         val p = lit.position
-        var box = Box(
-            doubleArrayOf((p[0] - TNT_HALF_SIZE).toDouble(), p[1].toDouble(), (p[2] - TNT_HALF_SIZE).toDouble()),
-            doubleArrayOf((p[0] + TNT_HALF_SIZE).toDouble(), (p[1] + 2 * TNT_HALF_SIZE).toDouble(), (p[2] + TNT_HALF_SIZE).toDouble()),
-        )
+        var box = lit.box
         var hitY = false
         for (axis in listOf(Axis.Y, Axis.X, Axis.Z)) {
             val a = axis.ordinal
@@ -172,8 +175,22 @@ fun FlatWorld.lightTntWith(pos: BlockPos, held: ItemStack, random: Random = Rand
 }
 
 /**
- * A burning arrow, shot by [shooter] if a player shot it, sticking in the
- * block at [pos]: TNT there lights, as BDS's TntBlock does. The lit TNT, or null.
+ * Whether [projectile] hitting the block at [pos] lights TNT there: a
+ * burning arrow does, while TNT goes off, and flies on rather than sticking,
+ * to bounce off the TNT it lit, as on BDS.
  */
-internal fun FlatWorld.burningShotIn(pos: BlockPos, random: Random, shooter: Long? = null): PrimedTnt? =
-    if (stateAt(pos)?.name == TNT) primeTnt(pos, random, shooter) else null
+internal fun FlatWorld.lightsTnt(projectile: Projectile, pos: BlockPos) =
+    projectile.kind == ProjectileKind.ARROW && projectile.arrow?.burns == true && rules.tntExplodes && stateAt(pos)?.name == TNT
+
+/**
+ * A burning [arrow], shot by [shooter] if a player shot it, hitting the
+ * block at [pos]: TNT there lights, as BDS's TntBlock does, and the arrow
+ * bounces straight back off it, rather than waiting a tick to meet the lit
+ * TNT. The lit TNT, or null.
+ */
+internal fun FlatWorld.burningShotIn(arrow: Projectile, pos: BlockPos, random: Random, shooter: Long? = null): PrimedTnt? {
+    if (stateAt(pos)?.name != TNT) return null
+    val lit = primeTnt(pos, random, shooter) ?: return null
+    arrow.bounce(lit.id)
+    return lit
+}

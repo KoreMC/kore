@@ -144,15 +144,64 @@ class TntTest {
     @Test
     fun `a burning arrow stuck in TNT lights it, and its blast is put down to the archer`() {
         world[tntAt] = block(TNT)
-        val lit = assertNotNull(world.burningShotIn(tntAt, Random(1), shooter = 7))
+        val arrow = world.spawnProjectile(ProjectileKind.ARROW, thrower = 7, Vec3(1f, ground + 0.5f, 3.5f), Vec3(1.5f, 0f, 0f), ArrowShot(2f, burns = true))
+        val lit = assertNotNull(world.burningShotIn(arrow, tntAt, Random(1), shooter = 7))
         assertEquals(7, lit.owner)
-        assertNull(world.burningShotIn(BlockPos(0, MIN_Y, 0), Random(1), shooter = 7), "stone doesn't light")
+        assertNull(world.burningShotIn(arrow, BlockPos(0, MIN_Y, 0), Random(1), shooter = 7), "stone doesn't light")
+        world.removeProjectile(arrow.id)
         val blast = (0..TNT_FUSE).flatMap { world.tickTnt() }.single()
         assertEquals(7, blast.owner)
         // TNT that blast sets off is theirs too.
         world[tntAt] = block(TNT)
         world.tntExploded(tntAt, Random(2), blast.owner)
         assertEquals(7, world.primedTnt.single().owner)
+    }
+
+    @Test
+    fun `an arrow bounces off lit TNT, a tenth as fast, as on BDS`() {
+        val lit = world.spawnTnt(Vec3(8.5f, ground.toFloat(), 0.5f), TNT_FUSE, Random(1))
+        lit.velocity.fill(0f)
+        val arrow = world.spawnProjectile(ProjectileKind.ARROW, thrower = 9, Vec3(6.5f, ground + 0.5f, 0.5f), Vec3(1.5f, 0f, 0f), ArrowShot(2f))
+        val hit = world.tickProjectiles(emptyMap(), arrowTargets = mapOf(lit.id to lit.box)).single()
+        assertEquals(lit.id, (hit as ProjectileHit.Entity).entityId)
+        // Kore's session bounces what it can't hurt, as off a shield.
+        arrow.bounce(lit.id)
+        assertTrue(arrow.velocity.x < 0f && arrow.velocity.x > -0.16f, "back the way it came: ${arrow.velocity.x}")
+        val bouncedAt = arrow.position.x
+        val later = (1..10).flatMap { world.tickProjectiles(emptyMap(), arrowTargets = mapOf(lit.id to lit.box)) }
+        assertTrue(later.none { it is ProjectileHit.Entity }, "it doesn't bounce off it again and again: $later")
+        assertTrue(arrow.position.x < bouncedAt - 0.5f, "it flew off back the way it came: ${arrow.position.x}")
+    }
+
+    @Test
+    fun `a burning arrow lights a TNT block and flies on into it rather than sticking`() {
+        world[tntAt] = block(TNT)
+        val arrow = world.spawnProjectile(ProjectileKind.ARROW, thrower = 9, Vec3(1f, ground + 0.5f, 3.5f), Vec3(1.5f, 0f, 0f), ArrowShot(2f, burns = true))
+        val hit = generateSequence { world.tickProjectiles(emptyMap()) }.take(3).flatten().first() as ProjectileHit.Block
+        assertEquals(tntAt, hit.pos)
+        assertNull(arrow.stuckIn, "it didn't stick")
+        assertTrue(arrow.velocity.x > 1f, "it flies on")
+        // The session lights it, and the arrow bounces straight back off it.
+        val struckAt = arrow.position.x
+        val lit = assertNotNull(world.burningShotIn(arrow, hit.pos, Random(1)))
+        assertTrue(arrow.velocity.x < 0f, "it's on its way back at once: ${arrow.velocity.x}")
+        // As the session does, it bounces off the TNT whenever it hits it, which it doesn't again: it's clear of it.
+        val first = world.tickProjectiles(emptyMap(), arrowTargets = mapOf(lit.id to lit.box))
+        assertTrue(first.isEmpty())
+        assertTrue(arrow.position.x < struckAt, "it moved back the very next tick: ${arrow.position.x}")
+        val entityHits = (1..15).flatMap {
+            val hits = world.tickProjectiles(emptyMap(), arrowTargets = mapOf(lit.id to lit.box))
+            world.tickTnt()
+            hits.filterIsInstance<ProjectileHit.Entity>().onEach { arrow.bounce(it.entityId) }
+        }
+        assertTrue(entityHits.isEmpty(), "it never hit the lit TNT again: $entityHits")
+        assertTrue(arrow.position.x < 7.5f, "and flew back off it: ${arrow.position.x}")
+
+        world[tntAt] = block("minecraft:stone")
+        val plain = world.spawnProjectile(ProjectileKind.ARROW, thrower = 9, Vec3(1f, ground + 0.5f, 3.5f), Vec3(1.5f, 0f, 0f), ArrowShot(2f))
+        world.removeProjectile(arrow.id)
+        repeat(3) { world.tickProjectiles(emptyMap()) }
+        assertEquals(tntAt, plain.stuckIn, "a plain arrow sticks in what it hits")
     }
 
     @Test
