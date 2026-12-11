@@ -130,4 +130,25 @@ class ArrowBlocksTest {
         repeat(5) { world.tickProjectiles(emptyMap()) }
         assertNull(world.arrowPresses(beside, mutableListOf()))
     }
+
+    @Test
+    fun `something thrown or shot tips a big dripleaf's leaf right over`() {
+        val leaf = BlockPos(2, ground, 2)
+        world[leaf] = block("minecraft:big_dripleaf", "big_dripleaf_head" to 1.toByte())
+        assertEquals("tilt_down.big_dripleaf", world.projectileTilts(leaf)?.sound)
+        assertEquals("full_tilt", world.stateAt(leaf)!!.properties["big_dripleaf_tilt"])
+        assertNull(world.projectileTilts(leaf), "it's over already")
+        tick(100)
+        assertEquals("none", world.stateAt(leaf)!!.properties["big_dripleaf_tilt"], "and back up in five seconds")
+    }
+
+    @Test
+    fun `anything thrown breaks a decorated pot or chorus flower, but only a trident pointed dripstone`() {
+        assertTrue(breaksOnHit(block("minecraft:decorated_pot"), ProjectileKind.SNOWBALL))
+        assertTrue(breaksOnHit(block("minecraft:chorus_flower"), ProjectileKind.ARROW))
+        assertTrue(!breaksOnHit(block("minecraft:pointed_dripstone"), ProjectileKind.ARROW))
+        assertTrue(breaksOnHit(block("minecraft:pointed_dripstone"), ProjectileKind.TRIDENT))
+        assertTrue(!breaksOnHit(block("minecraft:glass"), ProjectileKind.TRIDENT))
+        assertTrue(world.rules.projectilesCanBreakBlocks, "which the rule allows at first")
+    }
 }

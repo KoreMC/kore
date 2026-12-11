@@ -92,6 +92,7 @@ class GameRules(saved: Map<String, Any> = emptyMap()) {
     val doMobLoot get() = values["domobloot"] == true
     val doEntityDrops get() = values["doentitydrops"] == true
     val tntExplodes get() = values["tntexplodes"] == true
+    val projectilesCanBreakBlocks get() = values["projectilescanbreakblocks"] == true
     val tntExplosionDropDecay get() = values["tntexplosiondropdecay"] == true
     val doMobSpawning get() = values["domobspawning"] == true
     val doInsomnia get() = values["doinsomnia"] == true

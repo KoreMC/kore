@@ -177,6 +177,8 @@ Each release, newest first, with the client version it's for. What's done since 
 - An arrow presses a wooden button, flying or stuck, and holds it in while it's there; stone and polished blackstone ones
   don't feel arrows. Wooden and weighted pressure plates feel arrows and what else is thrown, lit TNT, minecarts and
   boats; stone ones, and all the others, feel mobs as well as players.
+- Something thrown or shot tips a big dripleaf's leaf right over. While `projectilesCanBreakBlocks` is on, it shatters a
+  decorated pot and breaks a chorus flower, and a trident snaps pointed dripstone, as on BDS.
 - A Flame bow's arrow burns for five seconds, as on BDS, then goes out, and lights or sets alight nothing after.
 - An arrow shot in creative or with Infinity, which gives nothing back, is cleared only by a player in creative.
 - An arrow or trident that bounces off a shield, a mob it can't hurt or lit TNT flies clear of it, rather than bouncing

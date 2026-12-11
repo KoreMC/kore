@@ -322,6 +322,8 @@ import org.koremc.world.TNT
 import org.koremc.world.PROJECTILE_SIZE
 import org.koremc.world.arrowPresses
 import org.koremc.world.hitTarget
+import org.koremc.world.breaksOnHit
+import org.koremc.world.projectileTilts
 import org.koremc.world.burningShotIn
 import org.koremc.world.TNT_HALF_SIZE
 import org.koremc.world.ignitesTnt
@@ -6833,6 +6835,17 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
     for (hit in hits.filterIsInstance<ProjectileHit.Block>()) {
         val pointed = hit.projectile.kind == ProjectileKind.ARROW || hit.projectile.kind == ProjectileKind.TRIDENT
         game.world.hitTarget(hit.pos, Vec3(hit.at.x, hit.at.y + PROJECTILE_SIZE / 2, hit.at.z), pointed)
+        // A big dripleaf's leaf tips right over.
+        game.world.projectileTilts(hit.pos)?.let { showAround(game.world.packetsFor(Changes(emptyMap(), listOf(hit.pos), listOf(it)))) }
+        // A decorated pot shatters and a chorus flower breaks, and a trident snaps pointed dripstone.
+        val state = game.world.stateAt(hit.pos) ?: continue
+        if (game.world.rules.projectilesCanBreakBlocks && breaksOnHit(state, hit.projectile.kind)) {
+            if (state.name == "minecraft:decorated_pot") showAround(listOf(hit.pos to LevelSoundEvent("shatter_pot", hit.pos.centre, -1)))
+            val changes = game.world.breakBlock(hit.pos)
+            showAround(game.world.packetsFor(changes))
+            forEach { it.containerBroke(changes.broken.keys) }
+            changes.broken.forEach { (pos, broken) -> game.dropBroken(pos, broken, harvested = true) }
+        }
     }
     for (hit in hits) {
         val projectile = hit.projectile

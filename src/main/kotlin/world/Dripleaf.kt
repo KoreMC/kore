@@ -85,3 +85,16 @@ internal fun FlatWorld.tiltOn(pos: BlockPos, state: BlockState): BlockSound? {
     wait?.let { schedule(pos, it, BlockUpdate.TILT) }
     return BlockSound(pos, sound, -1)
 }
+
+/**
+ * Something thrown or shot hitting the big dripleaf at [pos]: its leaf
+ * tips right over at once, as BDS's does, to come back up in five seconds.
+ * Returns the sound of it going down, or null if it isn't a leaf, or one
+ * already right over.
+ */
+internal fun FlatWorld.projectileTilts(pos: BlockPos): BlockSound? {
+    val leaf = stateAt(pos)?.takeIf { it.isDripleafLeaf && it.properties[TILT] != "full_tilt" } ?: return null
+    set(pos, blocks.find(BIG_DRIPLEAF, leaf.properties + (TILT to "full_tilt")) ?: return null)
+    schedule(pos, TICKS_UNTIL_UPRIGHT, BlockUpdate.TILT)
+    return BlockSound(pos, "tilt_down.big_dripleaf", -1)
+}

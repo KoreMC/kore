@@ -582,3 +582,15 @@ internal fun Box.enteredAlong(from: Vec3, to: Vec3): Double? {
     }
     return enter
 }
+
+/**
+ * Whether [kind] hitting the block [state] breaks it, while the
+ * `projectilesCanBreakBlocks` rule is on, as each block's projectile hit
+ * has it on BDS: anything breaks a decorated pot or a chorus flower, and
+ * a trident pointed dripstone.
+ */
+internal fun breaksOnHit(state: org.koremc.registry.BlockState, kind: ProjectileKind): Boolean = when (state.name) {
+    "minecraft:decorated_pot", "minecraft:chorus_flower" -> true
+    "minecraft:pointed_dripstone" -> kind == ProjectileKind.TRIDENT
+    else -> false
+}
