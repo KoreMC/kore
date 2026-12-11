@@ -29,6 +29,13 @@ private val log = LoggerFactory.getLogger("org.koremc.WorldConfig")
 /** The name of the file in each world's folder with the world's own settings. */
 const val WORLD_CONFIG = "config.json"
 
+/**
+ * The Off-hand Parity experiment, by its level.dat name: players use what's
+ * in their off-hand, as in Java, and swap it with their hand by a key, and
+ * mobs take what they're given from whichever hand the player uses.
+ */
+const val OFFHAND_PARITY = "offhand_parity"
+
 /** How a new world's terrain is made, by the names plugins and config.json give them. */
 enum class WorldGenerator(val title: String) {
     /** Worlds that go on for ever, with hills, caves and oceans, which Kore can't make yet, and makes classic flat ones instead. */

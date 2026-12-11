@@ -216,6 +216,10 @@ Each release, newest first, with the client version it's for. What's done since 
   types stripped by Sucrase as they load, so `main` runs as written. Each runs sandboxed, with no reach into Java, files,
   threads or the other plugins, and imports `@kore-bds/core` and its own files, JSON included. One that fails to load is
   left out, saying why, and the rest run. What they log goes to the console under their names
+- The Off-hand Parity experiment, `offhand_parity` in a world's `experiments`: players use what's in their off-hand,
+  eating, throwing, placing and the rest, when their client says the use is the off-hand's, and the swap key swaps
+  their hand and off-hand. Mobs read the experiment's own files, so a cow milks from a bucket in either hand, as with
+  Mojang's server. Attacks stay with the main hand
 - Plugins register worlds as the server starts, shaped after Script API: `system.beforeEvents.startup` gives
   `worldRegistry.registerWorld(name, options)`, as custom dimensions are registered, throwing Script API style errors
   for a world registered twice, a name a folder can't have, or options a world can't have. `@kore-bds/core` types it.

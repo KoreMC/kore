@@ -30,6 +30,10 @@ private const val HELD_DOWN = 2
 /** What the player did with their item. Declared in wire order: each is sent as its ordinal. */
 enum class ItemUseAction { PLACE, USE, DESTROY, USE_AS_ATTACK }
 
+/** The hand a player uses an item in, as `HandSlot` numbers them: the off-hand only with the Off-hand Parity experiment on. */
+const val MAIN_HAND = 0
+const val OFF_HAND = 1
+
 /**
  * The player using their held item on a block, reported once the client
  * has predicted what happens: placing a block against [face] of the block
@@ -51,6 +55,8 @@ data class ItemUse(
     val predictedToWork: Boolean,
     /** Whether the client is trying the use again because the player holds the button down, rather than because they clicked. */
     val repeated: Boolean = false,
+    /** The hand the item's in, [MAIN_HAND] or [OFF_HAND]. */
+    val hand: Int = MAIN_HAND,
 )
 
 /**
@@ -65,6 +71,8 @@ data class ItemUseOnEntity(
     val heldItem: Int,
     /** Where on the entity the player clicked. */
     val clickPosition: Vec3 = Vec3(0f, 0f, 0f),
+    /** The hand the item's in, [MAIN_HAND] or [OFF_HAND]. */
+    val hand: Int = MAIN_HAND,
 ) {
     companion object {
         const val INTERACT = 0
@@ -142,6 +150,8 @@ data class PlayerAction(val runtimeId: Long, val action: Int, val position: Bloc
 
         /** The player asking to get out of bed. */
         const val STOP_SLEEPING = 6
+        /** Swapping what's in the player's hand with their off-hand, with the Off-hand Parity experiment on. */
+        const val SWAP_OFFHAND = 38
 
         /** A survival player giving up on breaking a block. */
         const val ABORT_DESTROY_BLOCK = 1
@@ -495,11 +505,11 @@ private fun ByteBuf.readItemUseOnEntity(): ItemUseOnEntity {
     val target = readVarULong()
     val action = readVarInt()
     val hotbarSlot = readVarInt()
-    readUnsignedByte() // The hand holding the item
+    val hand = readUnsignedByte().toInt()
     val heldItem = readClientItem().runtimeId
     readVec3() // Where the player was
     val click = readVec3()
-    return ItemUseOnEntity(target, action, hotbarSlot, heldItem, click)
+    return ItemUseOnEntity(target, action, hotbarSlot, heldItem, click, hand)
 }
 
 private fun ByteBuf.readItemUse(): ItemUse {
@@ -508,14 +518,14 @@ private fun ByteBuf.readItemUse(): ItemUse {
     val position = readBlockPos()
     val face = readUnsignedByte().toInt()
     val hotbarSlot = readVarInt()
-    readUnsignedByte() // The hand holding the item
+    val hand = readUnsignedByte().toInt()
     val heldItem = readClientItem().runtimeId
     readVec3() // Where the player was
     val clickPosition = readVec3()
     val clickedBlock = readVarUInt()
     val predictedToWork = readUnsignedByte().toInt() == PREDICTED_SUCCESS
     readUnsignedByte() // Whether the item was cooling down
-    return ItemUse(action, position, face, hotbarSlot, heldItem, clickPosition, clickedBlock, predictedToWork, repeated)
+    return ItemUse(action, position, face, hotbarSlot, heldItem, clickPosition, clickedBlock, predictedToWork, repeated, hand)
 }
 
 /**

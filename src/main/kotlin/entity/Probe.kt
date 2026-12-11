@@ -90,6 +90,12 @@ interface PlayerView {
     val uuid: String? get() = null
     /** What they hold in their other hand. */
     val offhandItem: String get() = AIR
+    /**
+     * What's in the hand they're interacting with: the off-hand, if that's
+     * the hand they use, with the Off-hand Parity experiment on, as its
+     * `interaction_hand` tests ask.
+     */
+    val interactionItem: String get() = heldItem
     /** What they hold carries Silk Touch, which a bee's block sensor asks. */
     val silkTouch: Boolean get() = false
 }
@@ -281,13 +287,14 @@ class Probe(
             // A mob's hands, armour or inventory, or a player's hands.
             "all_slots_empty" -> when {
                 subject != null -> when (test.textValue) {
-                    "hand" -> has(subject.heldItem == AIR)
+                    "hand", "interaction_hand" -> has(subject.heldItem == AIR)
                     "armor" -> has(subject.armour.all { it == AIR })
                     "inventory" -> has(subject.inventoryItems.isEmpty())
                     "any" -> has(subject.heldItem == AIR && subject.armour.all { it == AIR } && subject.inventoryItems.isEmpty())
                     else -> null
                 }
                 player != null && test.textValue == "hand" -> has(player.heldItem == AIR && player.offhandItem == AIR)
+                player != null && test.textValue == "interaction_hand" -> has(player.interactionItem == AIR)
                 else -> null
             }
             "has_equipment_tag" -> hasEquipment(test, subject, player, tagged = true)
@@ -344,6 +351,8 @@ class Probe(
         val armourSlot = ARMOUR_DOMAINS.indexOf(domain)
         val worn = when {
             domain == "" || domain == "hand" || domain == "main_hand" || domain == "any" -> listOf(subject?.heldItem ?: player?.heldItem ?: return null)
+            // A mob has the one hand.
+            domain == "interaction_hand" -> listOf(subject?.heldItem ?: player?.interactionItem ?: return null)
             domain == "armor" -> subject?.armour ?: player?.armour ?: return null
             armourSlot >= 0 -> listOf((subject?.armour ?: player?.armour ?: return null).getOrElse(armourSlot) { AIR })
             domain == "inventory" -> subject?.inventoryItems ?: return null

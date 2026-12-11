@@ -90,6 +90,7 @@ import org.koremc.protocol.ItemStackResponse
 import org.koremc.protocol.ItemUse
 import org.koremc.protocol.ItemUseAction
 import org.koremc.protocol.ItemUseOnEntity
+import org.koremc.protocol.OFF_HAND
 import org.koremc.protocol.JigsawStructureData
 import org.koremc.protocol.LIGHTNING_BOLT
 import org.koremc.protocol.LecternUpdate
@@ -757,8 +758,8 @@ private const val ELYTRA = "minecraft:elytra"
 /** The armour slot the item called [name] is worn in, or null for something that isn't worn. */
 private fun armourSlotFor(name: String): Int? = if (name == ELYTRA) 1 else ARMOUR_PIECES.indexOfFirst(name::endsWith).takeIf { it >= 0 }
 
-/** A player eating: the item, from the hotbar [slot] they hold, and the client's tick they started on. */
-private class Eating(val slot: Int, val item: String, val since: Long)
+/** A player eating: the item, from the hotbar [slot] they hold, or their [offhand], and the client's tick they started on. */
+private class Eating(val slot: Int, val item: String, val since: Long, val offhand: Boolean = false)
 
 /** Buckets: empty, and full of each liquid. */
 private const val BUCKET = "minecraft:bucket"
@@ -1363,8 +1364,45 @@ class Session(
     /** The bow the player's drawing, while they hold use down. */
     private var drawing: Drawing? = null
 
-    /** A bow drawn, or a crossbow loading, in hotbar [slot], since when, in [aliveTicks]. */
-    private class Drawing(val slot: Int, val since: Int)
+    /** A bow drawn, or a crossbow loading, in hotbar [slot], or the [offhand], since when, in [aliveTicks]. */
+    private class Drawing(val slot: Int, val since: Int, val offhand: Boolean = false)
+
+    /**
+     * Whether the item being used is the one in the player's off-hand, as
+     * the client says of each use with the Off-hand Parity experiment on.
+     * It's only so while that use, or one started in the off-hand before,
+     * is handled: otherwise the hand is the hotbar slot held. Kore's uses
+     * all go through [hand] and [handSlot], so each works from either hand.
+     */
+    private var offhandInUse = false
+
+    /** The container of the hand the item being used is in, its slot there, and the window the client knows it by. */
+    private val hand: Container get() = if (offhandInUse) inventory.offhand else inventory.items
+    private val handSlot: Int get() = if (offhandInUse) 0 else heldSlot
+    private val handWindow: Int get() = if (offhandInUse) OFFHAND_WINDOW else INVENTORY_WINDOW
+
+    /** What tells the client what the hand in use holds now. */
+    private fun handShown(): ServerPacket = slotPacket(handSlot, hand[handSlot], handWindow)
+
+    /** Takes [count] of what's in the hand in use. */
+    private fun takeFromHand(count: Int = 1) {
+        val there = hand[handSlot] ?: return
+        hand[handSlot] = there.less(count)
+    }
+
+    /** Runs [block] with the item used in the [offhand], or the hand held. */
+    private inline fun <T> withHand(offhand: Boolean, block: () -> T): T {
+        val was = offhandInUse
+        offhandInUse = offhand
+        try {
+            return block()
+        } finally {
+            offhandInUse = was
+        }
+    }
+
+    /** Whether the world has the Off-hand Parity experiment on, which lets players use what's in their off-hand, and swap it with their hand. */
+    private val offhandParity get() = OFFHAND_PARITY in config.experiments
 
     /** The crossbow the player's loading, while they hold use down. */
     private var loading: Drawing? = null
@@ -1537,6 +1575,7 @@ class Session(
                 is PlayerAction -> when (packet.action) {
                     PlayerAction.CREATIVE_DESTROY_BLOCK -> onBreak(packet.position, creativeOnly = true)
                     PlayerAction.STOP_SLEEPING -> wake()
+                    PlayerAction.SWAP_OFFHAND -> swapOffhand()
                 }
                 is MobEquipment -> onEquip(packet)
                 is ActorEvent -> if (packet.event == ActorEvent.EATING_ITEM) onEating()
@@ -1824,6 +1863,7 @@ class Session(
         val wasSwimming = swimming
         val wasGliding = gliding
 
+        if (InputFlag.SWAP_OFFHAND in inputs) swapOffhand()
         if (InputFlag.START_FLYING in inputs) flying = true
         if (InputFlag.STOP_FLYING in inputs) flying = false
         if (InputFlag.START_SWIMMING in inputs) swimming = true
@@ -2364,6 +2404,24 @@ class Session(
     }
 
     /**
+     * Swaps what the player holds with what's in their off-hand, as the swap
+     * key does with the Off-hand Parity experiment on, which both the
+     * player's input and a player action can say: once a tick, if both do.
+     * The client hears both slots, and everyone who sees the player, what
+     * each hand holds now. Whatever either hand was being used for stops.
+     */
+    private fun swapOffhand() {
+        if (!offhandParity || gameMode == GameMode.SPECTATOR || dead || swappedOn == aliveTicks) return
+        swappedOn = aliveTicks
+        inventory.items[heldSlot] = inventory.offhand[0].also { inventory.offhand[0] = inventory.items[heldSlot] }
+        send(slotOf(heldSlot), slotPacket(0, inventory.offhand[0], OFFHAND_WINDOW))
+        if (stopUsingWhatsGone()) send(SetActorData(entityId, listOf(flagsItem(playerFlags()))))
+    }
+
+    /** The tick the player last swapped hands on, in [aliveTicks]. */
+    private var swappedOn = -1
+
+    /**
      * Stops the player eating, drawing or loading what they no longer hold,
      * dropped, moved or swapped for something else, which their client lets
      * go of without a word. Left, they'd be shown still using it, and their
@@ -2371,11 +2429,10 @@ class Session(
      * Returns whether they stopped.
      */
     private fun stopUsingWhatsGone(): Boolean {
-        val held = heldStack?.item?.name
         val was = eating != null || drawing != null || loading != null
-        if (eating?.let { it.slot != heldSlot || it.item != held } == true) eating = null
-        if (drawing?.let { it.slot != heldSlot || (held != BOW && held != TRIDENT) } == true) drawing = null
-        if (loading?.let { it.slot != heldSlot || held != CROSSBOW } == true) loading = null
+        if (eating?.let { withHand(it.offhand) { it.slot != handSlot || it.item != heldStack?.item?.name } } == true) eating = null
+        if (drawing?.let { withHand(it.offhand) { val held = heldStack?.item?.name; it.slot != handSlot || (held != BOW && held != TRIDENT) } } == true) drawing = null
+        if (loading?.let { withHand(it.offhand) { it.slot != handSlot || heldStack?.item?.name != CROSSBOW } } == true) loading = null
         return was && eating == null && drawing == null && loading == null
     }
 
@@ -2453,23 +2510,29 @@ class Session(
      * way the client didn't predict, like wearing out a tool it thought had
      * a use left, the client hears what the slot holds now.
      */
-    private fun onTransaction(packet: InventoryTransaction, tick: Long? = null) {
-        val held = inventory.items[heldSlot]
+    private fun onTransaction(packet: InventoryTransaction, tick: Long? = null) = withHand(offhandParity && (packet.use?.hand ?: packet.useOnEntity?.hand) == OFF_HAND) {
+        val held = hand[handSlot]
         heldShown = false
+        if (offhandInUse) {
+            val said = packet.use?.heldItem ?: packet.useOnEntity?.heldItem
+            log.debug("{} used their off-hand's {}, which their client says is item {}", player?.displayName, held?.stack?.item?.name ?: "nothing", said)
+        }
         when (packet.type) {
             InventoryTransaction.USE_ITEM -> packet.use?.let { onItemUse(it, tick, packet.legacyRequestId) }
+            // What's let go of is what was drawn or loading, in whichever hand it was.
             InventoryTransaction.RELEASE_ITEM -> {
                 eating = null
-                drawing?.let { if (inventory.items[it.slot]?.stack?.item?.name == TRIDENT) throwTrident(it) else loose(it) }
+                drawing?.let { drawn -> withHand(drawn.offhand) { if (hand[drawn.slot]?.stack?.item?.name == TRIDENT) throwTrident(drawn) else loose(drawn) } }
                 drawing = null
-                loadOnRelease()
+                loading?.let { withHand(it.offhand) { loadOnRelease() } }
                 loading = null
             }
-            InventoryTransaction.USE_ITEM_ON_ENTITY -> packet.useOnEntity?.let { if (it.action == ItemUseOnEntity.ATTACK) attack(it) else if (it.action == ItemUseOnEntity.INTERACT) interactWith(it) }
+            // Attacks are with the main hand, whichever the client names.
+            InventoryTransaction.USE_ITEM_ON_ENTITY -> packet.useOnEntity?.let { if (it.action == ItemUseOnEntity.ATTACK) withHand(false) { attack(it) } else if (it.action == ItemUseOnEntity.INTERACT) interactWith(it) }
             InventoryTransaction.NORMAL -> onDropFromSlot(packet.actions)
         }
         val acknowledged = if (packet.legacyRequestId != 0) acknowledge(packet) else emptyList()
-        if (packet.type == InventoryTransaction.USE_ITEM && inventory.items[heldSlot] != held && heldSlot !in acknowledged && !heldShown) send(slotOf(heldSlot))
+        if (packet.type == InventoryTransaction.USE_ITEM && hand[handSlot] != held && (offhandInUse || heldSlot !in acknowledged) && !heldShown) send(handShown())
     }
 
     /**
@@ -2549,7 +2612,7 @@ class Session(
      */
     private fun useInAir(use: ItemUse, tick: Long?, legacyRequestId: Int) {
         if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
-        val held = inventory.items[heldSlot]?.takeIf { use.hotbarSlot == heldSlot && it.stack.item.runtimeId == use.heldItem } ?: return
+        val held = hand[handSlot]?.takeIf { (offhandInUse || use.hotbarSlot == heldSlot) && it.stack.item.runtimeId == use.heldItem } ?: return
         if (gameMode == GameMode.SPECTATOR) return
         if (boostMount(held.stack.item.name)) return
         armourSlotFor(held.stack.item.name)?.let { return putOn(it, held, legacyRequestId) }
@@ -2595,7 +2658,7 @@ class Session(
             cooldowns[cooldown.category] = aliveTicks + cooldown.ticks
             send(PlayerStartItemCooldown(cooldown.category, cooldown.ticks))
         }
-        if (!creative) inventory.remove(heldSlot)
+        if (!creative) takeFromHand()
         // What's thrown makes the sound, its own since 1.26.60, a snowball's whoosh, an ice ball's crackle, from the thrower's hand. As the player's,
         // the client plays an eye of ender's launch.
         val facing = Math.toRadians(yaw.toDouble())
@@ -2616,7 +2679,7 @@ class Session(
         val bow = held.stack.item.name == BOW
         if (bow && !creative && arrowToShoot() == null) return
         if (!bow && held.stack.damage >= held.stack.item.maxDurability - 1) return
-        if (drawing?.slot != heldSlot) drawing = Drawing(heldSlot, aliveTicks)
+        if (drawing?.let { it.slot == handSlot && it.offhand == offhandInUse } != true) drawing = Drawing(handSlot, aliveTicks, offhandInUse)
     }
 
     /** Whether the player's in water or out in the rain, where Impaling hurts them more and Riptide launches them. */
@@ -2631,7 +2694,7 @@ class Session(
      * as it does in Java. Everyone around hears it.
      */
     private fun throwTrident(drawn: Drawing) {
-        val held = inventory.items[drawn.slot]?.takeIf { drawn.slot == heldSlot && it.stack.item.name == TRIDENT } ?: return
+        val held = hand[drawn.slot]?.takeIf { drawn.slot == handSlot && it.stack.item.name == TRIDENT } ?: return
         if (aliveTicks - drawn.since < TRIDENT_CHARGE_TICKS) return
         val riptide = held.stack.levelOf(RIPTIDE)
         if (riptide > 0) {
@@ -2648,8 +2711,8 @@ class Session(
             Vec3(look.x * TRIDENT_SPEED, look.y * TRIDENT_SPEED, look.z * TRIDENT_SPEED), item = trident, fromCreative = creative,
         )
         if (!creative) {
-            inventory.items[heldSlot] = null
-            send(slotOf(heldSlot))
+            hand[handSlot] = null
+            send(handShown())
         }
         showAround(position.toBlockPos(), LevelSoundEvent(LevelSoundEvent.TRIDENT_THROW, position, -1))
         log.debug("{} threw their trident", name)
@@ -2667,11 +2730,11 @@ class Session(
     private fun useCrossbow(held: SlotStack) {
         if (!world.features.projectiles) return
         if (held.stack.nbt.containsKey(CHARGED_ITEM)) return fireCrossbow(held)
-        val started = loading?.takeIf { it.slot == heldSlot }
+        val started = loading?.takeIf { it.slot == handSlot && it.offhand == offhandInUse }
         val quickCharge = held.stack.levelOf(QUICK_CHARGE)
         if (started == null) {
             if (!creative && crossbowAmmo() == null) return
-            loading = Drawing(heldSlot, aliveTicks)
+            loading = Drawing(handSlot, aliveTicks, offhandInUse)
             send(SetActorData(entityId, listOf(flagsItem(playerFlags()))))
             val sound = if (quickCharge > 0) LevelSoundEvent.CROSSBOW_QUICK_CHARGE_START else LevelSoundEvent.CROSSBOW_LOADING_START
             showAround(position.toBlockPos(), LevelSoundEvent(sound, position, -1))
@@ -2688,7 +2751,11 @@ class Session(
      */
     private fun tickLoading() {
         val started = loading ?: return
-        val held = inventory.items[started.slot]?.takeIf { started.slot == heldSlot && it.stack.item.name == CROSSBOW } ?: return
+        withHand(started.offhand) { tickLoading(started) }
+    }
+
+    private fun tickLoading(started: Drawing) {
+        val held = hand[started.slot]?.takeIf { started.slot == handSlot && it.stack.item.name == CROSSBOW } ?: return
         val quickCharge = held.stack.levelOf(QUICK_CHARGE)
         val drawn = aliveTicks - started.since
         if (drawn >= crossbowChargeTicks(quickCharge)) return loadCrossbow(held, completed = true)
@@ -2704,7 +2771,7 @@ class Session(
      */
     private fun loadOnRelease() {
         val started = loading ?: return
-        val held = inventory.items[started.slot]?.takeIf { started.slot == heldSlot && it.stack.item.name == CROSSBOW } ?: return
+        val held = hand[started.slot]?.takeIf { started.slot == handSlot && it.stack.item.name == CROSSBOW } ?: return
         if (aliveTicks - started.since >= crossbowChargeTicks(held.stack.levelOf(QUICK_CHARGE)) - CROSSBOW_CHARGE_SLACK) loadCrossbow(held, completed = true)
     }
 
@@ -2731,8 +2798,8 @@ class Session(
         }
         val charged = NbtMap.builder().putString("Name", ammo.item.name).putByte("Count", 1).putShort("Damage", ammo.aux.toShort()).putByte("WasPickedUp", 0)
             .apply { if (ammo.nbt.isNotEmpty()) putCompound("tag", ammo.nbt) }.build()
-        inventory.items[heldSlot] = held.copy(stack = held.stack.copy(nbt = held.stack.nbt.toBuilder().putCompound(CHARGED_ITEM, charged).build()))
-        packets += slotOf(heldSlot)
+        hand[handSlot] = held.copy(stack = held.stack.copy(nbt = held.stack.nbt.toBuilder().putCompound(CHARGED_ITEM, charged).build()))
+        packets += handShown()
         packets += ActorEvent(entityId, ActorEvent.FINISHED_CHARGING_ITEM, 0)
         if (completed) packets += CompletedUsingItem(held.stack.item.runtimeId, CompletedUsingItem.LOADED_CROSSBOW)
         packets += SetActorData(entityId, listOf(flagsItem(playerFlags())))
@@ -2775,7 +2842,7 @@ class Session(
         }
         val unloaded = crossbow.copy(nbt = crossbow.nbt.toBuilder().apply { remove(CHARGED_ITEM) }.build())
         val worn = if (creative) unloaded else unloaded.worn(turns.size * if (rocket != null) CROSSBOW_FIREWORK_WEAR else 1)
-        inventory.items[heldSlot] = worn?.let { held.copy(stack = it) }
+        hand[handSlot] = worn?.let { held.copy(stack = it) }
         if (worn == null) showAround(position.toBlockPos(), LevelSoundEvent(LevelSoundEvent.BREAK, position, -1))
         showAround(position.toBlockPos(), LevelSoundEvent(LevelSoundEvent.CROSSBOW_SHOOT, position, -1))
         log.debug("{} fired their crossbow", name)
@@ -2828,7 +2895,7 @@ class Session(
      * be picked up again. The bow wears, and everyone around hears it.
      */
     private fun loose(drawn: Drawing) {
-        val bow = inventory.items[drawn.slot]?.stack?.takeIf { drawn.slot == heldSlot && it.item.name == BOW } ?: return
+        val bow = hand[drawn.slot]?.stack?.takeIf { drawn.slot == handSlot && it.item.name == BOW } ?: return
         val force = bowForce(aliveTicks - drawn.since) ?: return
         val loaded = arrowToShoot()
         val arrow = loaded?.let { (container, slot) -> container[slot] }
@@ -2864,10 +2931,10 @@ class Session(
     private fun eatFrom(held: SlotStack, food: Food, tick: Long) {
         if (!world.features.food) return
         val meal = eating
-        if (meal == null || meal.slot != heldSlot || meal.item != held.stack.item.name) {
+        if (meal == null || meal.slot != handSlot || meal.offhand != offhandInUse || meal.item != held.stack.item.name) {
             if (eatsOnlyHungry() && hunger.full && !food.canAlwaysEat) return
             if (food.cooldown?.let { (cooldowns[it.category] ?: 0) > aliveTicks } == true) return
-            eating = Eating(heldSlot, held.stack.item.name, tick)
+            eating = Eating(handSlot, held.stack.item.name, tick, offhandInUse)
             return
         }
         if (tick - meal.since < food.ticks - EATING_SLACK) return
@@ -2875,7 +2942,7 @@ class Session(
         eat(held, food)
         // Holding the button down, the client goes straight on to the next of them, if there is one, and
         // the use that finishes that is the next it sends. Its wait between chorus fruit doesn't stop it.
-        if (!dead && inventory.items[heldSlot]?.stack?.item?.name == meal.item) eating = Eating(heldSlot, meal.item, tick)
+        if (!dead && hand[handSlot]?.stack?.item?.name == meal.item) eating = Eating(handSlot, meal.item, tick, offhandInUse)
     }
 
     /**
@@ -2907,7 +2974,7 @@ class Session(
         }
         if (!creative) {
             val leaves = food.leaves?.let { game.items.of(it) }
-            if (leaves != null) swapHeld(leaves) else inventory.remove(heldSlot)
+            if (leaves != null) swapHeld(leaves) else takeFromHand()
         }
         if (food.feeds) showAround(position.toBlockPos(), LevelSoundEvent(BURP, position, -1))
         sendHunger()
@@ -2927,7 +2994,7 @@ class Session(
     private fun useCake(use: ItemUse, cake: BlockState): Boolean {
         if (use.hotbarSlot !in 0 until HOTBAR_SIZE || !inReach(use.position)) return false
         heldSlot = use.hotbarSlot
-        val held = inventory.items[heldSlot]?.stack?.item?.name.takeIf { use.heldItem != 0 }
+        val held = hand[handSlot]?.stack?.item?.name.takeIf { use.heldItem != 0 }
         if (cake.hasCandle && (held == FLINT_AND_STEEL || held == FIRE_CHARGE)) return false
         val candle = held?.takeIf { isCandle(it) && canBuild() }
         val used = candle?.let { world.putCandleOn(use.position, cake, it) } ?: world.putOutCandle(use.position, cake) ?: return eatCake(use, cake)
@@ -2983,7 +3050,7 @@ class Session(
     private fun putOn(slot: Int, held: SlotStack, legacyRequestId: Int) {
         val worn = inventory.armour[slot]
         inventory.armour[slot] = held
-        inventory.items[heldSlot] = worn
+        hand[handSlot] = worn
         if (legacyRequestId != 0) stackRequests.rememberLegacyAt(legacyRequestId, listOf(Location(inventory.armour, slot)))
         send(InventorySlot(slot, held.stack, held.id, ARMOUR_WINDOW))
         // As BDS, the piece sounds where it goes: a helmet just under the eyes, boots at the feet, the rest at the middle.
@@ -3249,7 +3316,7 @@ class Session(
     private fun useItemOn(use: ItemUse, clicked: BlockState, blockFirst: Boolean): Boolean {
         val face = Face.of(use.face) ?: return false
         if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
-        val held = inventory.items[heldSlot]?.stack?.takeIf { use.hotbarSlot == heldSlot && it.item.runtimeId == use.heldItem }
+        val held = hand[handSlot]?.stack?.takeIf { (offhandInUse || use.hotbarSlot == heldSlot) && it.item.runtimeId == use.heldItem }
         if ((use.heldItem != 0 && held == null) || !canBuild() || !inReach(use.position)) return false
         val pos = use.position
         val headOnTop = headOnNoteBlock(use, clicked)
@@ -3301,7 +3368,7 @@ class Session(
         when {
             used.held == HeldAfter.CHANGED -> used.given?.let { swapHeld(it, used.count) }
             creative -> {}
-            used.held == HeldAfter.USED_UP -> inventory.remove(heldSlot, used.count)
+            used.held == HeldAfter.USED_UP -> takeFromHand(used.count)
             used.held == HeldAfter.WORN -> wearHeld(1)
             used.held == HeldAfter.SWAPPED -> used.given?.let { swapHeld(it, used.count) }
         }
@@ -3316,15 +3383,15 @@ class Session(
      * room. The client hears of the slots that changed.
      */
     private fun swapHeld(swapped: ItemStack, count: Int = 1) {
-        val held = inventory.items[heldSlot] ?: return
+        val held = hand[handSlot] ?: return
         if (held.stack.count <= count) {
-            inventory.items[heldSlot] = SlotStack(swapped, inventory.newStackId())
-            send(slotOf(heldSlot))
+            hand[handSlot] = SlotStack(swapped, inventory.newStackId())
+            send(handShown())
             return
         }
-        inventory.items[heldSlot] = held.less(count)
+        hand[handSlot] = held.less(count)
         val (filled, left) = inventory.add(swapped)
-        send(*(filled + heldSlot).distinct().map(::slotOf).toTypedArray())
+        send(*(if (offhandInUse) filled.distinct().map(::slotOf) + handShown() else (filled + heldSlot).distinct().map(::slotOf)).toTypedArray())
         if (left > 0) throwItem(swapped.copy(count = left))
     }
 
@@ -3339,7 +3406,7 @@ class Session(
         if (gameMode == GameMode.SPECTATOR || !inReach(pos)) return
         val front = facesFront(pos, sign, position)
         if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
-        val held = inventory.items[heldSlot]?.stack?.takeIf { use.hotbarSlot == heldSlot && it.item.runtimeId == use.heldItem }
+        val held = hand[handSlot]?.stack?.takeIf { (offhandInUse || use.hotbarSlot == heldSlot) && it.item.runtimeId == use.heldItem }
         val marked = if (canBuild()) world.markSign(pos, front, held) else null
         when {
             marked != null -> showUsed(marked, pos)
@@ -3403,11 +3470,11 @@ class Session(
             return true
         }
         if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
-        val held = inventory.items[heldSlot]?.takeIf { use.hotbarSlot == heldSlot && it.stack.item.runtimeId == use.heldItem }
+        val held = hand[handSlot]?.takeIf { (offhandInUse || use.hotbarSlot == heldSlot) && it.stack.item.runtimeId == use.heldItem }
         if (held?.stack?.goesOnLectern != true) return false
         if (gameMode == GameMode.SPECTATOR || !inReach(pos) || !world.putOnLectern(pos, held.stack)) return true
-        if (!creative) inventory.items[heldSlot] = held.less(1)
-        send(slotOf(heldSlot))
+        if (!creative) hand[handSlot] = held.less(1)
+        send(handShown())
         showAround(pos, BlockActorData(pos, world.blockEntityAt(pos)!!), LevelSoundEvent(BOOK_PUT, pos.centre, -1))
         log.debug("{} put {} on the lectern at {}", player?.displayName, held.stack.item.name, pos)
         return true
@@ -3503,7 +3570,7 @@ class Session(
         val face = Face.of(use.face) ?: return
         if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
         // The client's item must be the one Kore has in the slot.
-        val stack = inventory.items[heldSlot]?.stack?.takeIf { use.hotbarSlot == heldSlot && it.item.runtimeId == use.heldItem }
+        val stack = hand[handSlot]?.stack?.takeIf { (offhandInUse || use.hotbarSlot == heldSlot) && it.item.runtimeId == use.heldItem }
         if (stack?.item?.name in BUCKETS) return useBucket(use, face, stack!!)
         heldSpawnEgg(use)?.let { return useSpawnEgg(use, face, it) }
         heldBoat(use)?.let { (wood, chest) -> return useBoatItem(use, face, wood, chest) }
@@ -3538,13 +3605,13 @@ class Session(
             }
             // A sign just put up opens to write on, on its front, which faces the player, unless it came written.
             if (world.stateAt(first)?.isSign == true && !restored) send(OpenSign(first, front = true))
-            if (!creative) inventory.remove(heldSlot)
+            if (!creative) takeFromHand()
             log.debug("{} placed {} at {}", player?.displayName, world.stateAt(first)?.let { it.name + it.properties }, first)
         }
         val corrections = (listOf(use.position, use.position.side(face)) - placed.toSet()).map { UpdateBlock(it, world.blockAt(it)) }
         if (corrections.isNotEmpty()) send(*corrections.toTypedArray())
         // Outside creative, the client used up the item it placed, which it gets back if nothing was placed.
-        if (placed.isEmpty() && !creative) send(slotOf(heldSlot))
+        if (placed.isEmpty() && !creative) send(handShown())
     }
 
     private val creative get() = gameMode == GameMode.CREATIVE
@@ -3578,7 +3645,7 @@ class Session(
         if (at == null) {
             log.debug("Refused {} using {} on {} {}", player?.displayName, held.item.name, use.position, face)
             send(*listOf(use.position, use.position.side(face)).flatMap { listOf(UpdateBlock(it, world.blockAt(it)), UpdateBlock(it, world.liquidAt(it)?.networkId ?: AIR_NETWORK_ID, layer = 1)) }.toTypedArray())
-            send(slotOf(heldSlot))
+            send(handShown())
             return
         }
         val sound = if (filling) "bucket.fill.${taken!!.name.lowercase()}" else "bucket.empty.${liquid!!.name.lowercase()}"
@@ -3776,10 +3843,10 @@ class Session(
      * hit's.
      */
     private fun wearHeld(uses: Int, unforeseen: Boolean = false) {
-        val held = inventory.items[heldSlot] ?: return
+        val held = hand[handSlot] ?: return
         val worn = held.stack.worn(uses)
         if (worn == held.stack) return
-        if (unforeseen) send(replaceSlot(inventory.items, heldSlot, INVENTORY_WINDOW, worn)) else inventory.items[heldSlot] = worn?.let { held.copy(stack = it) }
+        if (unforeseen) send(replaceSlot(hand, handSlot, handWindow, worn)) else hand[handSlot] = worn?.let { held.copy(stack = it) }
         if (worn == null) {
             showAround(position.toBlockPos(), LevelSoundEvent(LevelSoundEvent.BREAK, position, -1))
             log.debug("{}'s {} broke", player?.displayName, held.stack.item.name)
@@ -4245,7 +4312,7 @@ class Session(
 
     /** The wood boat or chest boat the player uses on a block, by the item the client names, as its wood and whether it has a chest. */
     private fun heldBoat(use: ItemUse): Pair<Int, Boolean>? {
-        val held = inventory.items[heldSlot]?.stack?.item?.takeIf { it.runtimeId == use.heldItem } ?: return null
+        val held = hand[handSlot]?.stack?.item?.takeIf { it.runtimeId == use.heldItem } ?: return null
         return boatOfItem(held.name)
     }
 
@@ -4384,8 +4451,8 @@ class Session(
             StandUse.Posed -> return
             is StandUse.PutOne -> if (done.usedUp) useUpHeld()
             is StandUse.Swapped -> {
-                inventory.items[heldSlot] = done.hand?.let { SlotStack(it, inventory.newStackId()) }
-                send(slotOf(heldSlot))
+                hand[handSlot] = done.hand?.let { SlotStack(it, inventory.newStackId()) }
+                send(handShown())
             }
         }
         val at = Vec3(stand.position[0], stand.position[1] + 0.5f, stand.position[2])
@@ -4658,8 +4725,8 @@ class Session(
         if (!creative && boosted.damage > 0) {
             wearHeld(boosted.damage, unforeseen = true)
             if (heldStack == null) boosted.replace?.let(game.items::of)?.let { replaced ->
-                inventory.items[heldSlot] = SlotStack(replaced, inventory.newStackId())
-                send(slotOf(heldSlot))
+                hand[handSlot] = SlotStack(replaced, inventory.newStackId())
+                send(handShown())
             }
         }
         log.debug("{} boosted their {}", name, mob.kind.title)
@@ -5323,7 +5390,7 @@ class Session(
     /** The slot of the player's items numbered [slot], as it is now, for the client. */
     private fun slotOf(slot: Int) = inventory.items[slot].let { InventorySlot(slot, it?.stack, it?.id ?: 0) }
 
-    private fun heldItem() = inventory.items[heldSlot]?.stack?.item?.name
+    private fun heldItem() = hand[handSlot]?.stack?.item?.name
 
     /**
      * Whether a break the client reported at its [tick] came sooner after
@@ -5988,6 +6055,7 @@ class Session(
         override val sprinting get() = this@Session.sprinting
         override val riding get() = this@Session.riding != null
         override val offhandItem get() = inventory.offhand[0]?.stack?.item?.name ?: AIR
+        override val interactionItem get() = hand[handSlot]?.stack?.item?.name ?: AIR
     })
 
     /**
@@ -6038,8 +6106,8 @@ class Session(
                 useUpHeld()
             }
             interaction.takeItem && held == null -> mob.giveUpHeld()?.let { taken ->
-                inventory.items[heldSlot] = SlotStack(taken, inventory.newStackId())
-                send(slotOf(heldSlot))
+                hand[handSlot] = SlotStack(taken, inventory.newStackId())
+                send(handShown())
                 sounds += "item_taken"
             }
         }
@@ -6064,7 +6132,7 @@ class Session(
     /** The kind of mob the spawn egg [use] is made with makes, if it's one of Kore's, in the hotbar slot it names. */
     private fun heldSpawnEgg(use: ItemUse): MobKind? {
         if (use.hotbarSlot != heldSlot && use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
-        val held = inventory.items[heldSlot]?.stack?.takeIf { it.item.runtimeId == use.heldItem } ?: return null
+        val held = hand[handSlot]?.stack?.takeIf { it.item.runtimeId == use.heldItem } ?: return null
         return MobKind.hatchedFrom(held.item.name)
     }
 
@@ -6087,8 +6155,8 @@ class Session(
     /** Uses up one of what the player holds, outside creative, telling their client. */
     private fun useUpHeld() {
         if (creative) return
-        inventory.remove(heldSlot)
-        send(slotOf(heldSlot))
+        takeFromHand()
+        send(handShown())
     }
 
     /**
@@ -6404,7 +6472,7 @@ class Session(
      */
     private fun onEating() {
         if (!world.features.food || dead) return
-        val held = inventory.items[heldSlot]?.stack?.takeIf { it.item.food != null } ?: return
+        val held = withHand(eating?.offhand == true) { hand[handSlot] }?.stack?.takeIf { it.item.food != null } ?: return
         val event = ActorEvent(entityId, ActorEvent.EATING_ITEM, (held.item.runtimeId shl EATING_ITEM_SHIFT) or held.aux)
         viewers().filter { it.isInGame }.forEach { it.showEating(entityId, event) }
     }
@@ -6685,13 +6753,13 @@ class Session(
     }
 
     /** What the player holds, if anything. */
-    val heldStack: ItemStack? get() = inventory.items[heldSlot]?.stack
+    val heldStack: ItemStack? get() = hand[handSlot]?.stack
 
     /** Puts [stack] in the player's hand in place of what they held, as the same stack, changed. */
     fun replaceHeld(stack: ItemStack) {
-        val held = inventory.items[heldSlot] ?: return
-        inventory.items[heldSlot] = SlotStack(stack, inventory.newStackId())
-        send(slotOf(heldSlot))
+        val held = hand[handSlot] ?: return
+        hand[handSlot] = SlotStack(stack, inventory.newStackId())
+        send(handShown())
         log.debug("{}'s {} is now {}", name, held.stack.item.name, stack)
     }
 

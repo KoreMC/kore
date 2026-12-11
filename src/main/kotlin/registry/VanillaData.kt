@@ -16,6 +16,9 @@ import org.cloudburstmc.nbt.NbtUtils
 import java.nio.file.Path
 import java.util.Base64
 import kotlin.io.path.inputStream
+import kotlin.io.path.isDirectory
+import kotlin.io.path.listDirectoryEntries
+import kotlin.io.path.name
 import kotlin.io.path.readText
 import kotlin.math.roundToInt
 
@@ -54,7 +57,13 @@ data class VanillaData(
     val loot: LootTables = LootTables.NONE,
     /** The items in each item tag. */
     val itemTags: Map<String, Set<String>> = emptyMap(),
+    /** The entity files experiments put in place of the game's own, by the experiment's level.dat name, as the game's packs for them have them. */
+    val experimentEntities: Map<String, EntityDefinitions> = emptyMap(),
 ) {
+    /** The game's entities in a world with [experiments] on, each experiment's own files in place of the game's. */
+    fun entitiesWith(experiments: List<String>): EntityDefinitions =
+        experiments.mapNotNull(experimentEntities::get).fold(entities) { all, experiment -> all + experiment }
+
     companion object {
         /**
          * Reads the data from [directory], which holds the files from KoreMC/data
@@ -85,10 +94,17 @@ data class VanillaData(
                 entities = EntityDefinitions.read(directory.resolve("entities")),
                 loot = LootTables.read(directory.resolve("entity_loot.json")),
                 itemTags = tags,
+                experimentEntities = readExperimentEntities(directory.resolve("experiments")),
             )
         }
     }
 }
+
+/** Each experiment's entity files in [directory], as `experiments/offhand_parity/entities` has them, by the experiment's name. */
+private fun readExperimentEntities(directory: Path): Map<String, EntityDefinitions> =
+    if (!directory.isDirectory()) emptyMap()
+    else directory.listDirectoryEntries().filter { it.resolve("entities").isDirectory() }.sortedBy { it.name }
+        .associate { it.name to EntityDefinitions.read(it.resolve("entities")) }
 
 /** An entry in `runtime_item_states.json`. */
 @Serializable

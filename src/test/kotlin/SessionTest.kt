@@ -20,6 +20,7 @@ import org.koremc.auth.TestAuthority
 import org.koremc.auth.XUID
 import org.koremc.auth.ecKeyPair
 import org.koremc.inventory.HOTBAR_SIZE
+import org.koremc.inventory.SlotStack
 import org.koremc.protocol.ARMOUR_WINDOW
 import org.koremc.protocol.ActorDataId
 import org.koremc.protocol.ActorEvent
@@ -41,11 +42,13 @@ import org.koremc.protocol.EnumProperty
 import org.koremc.protocol.FloatItem
 import org.koremc.protocol.GameMode
 import org.koremc.protocol.GameVersion
+import org.koremc.protocol.InventoryContent
 import org.koremc.protocol.InventorySlot
 import org.koremc.protocol.ItemRegistry
 import org.koremc.protocol.LevelEvent
 import org.koremc.protocol.LevelSoundEvent
 import org.koremc.protocol.MobEffect
+import org.koremc.protocol.OFFHAND_WINDOW
 import org.koremc.protocol.OpenSign
 import org.koremc.protocol.PlaySound
 import org.koremc.protocol.PlayerStartItemCooldown
@@ -166,6 +169,10 @@ private const val DISC_ITEM = 545
 private const val HELMET_ITEM = 338
 private const val ZOMBIE_HEAD_ITEM = 339
 private const val APPLE_ITEM = 257
+
+/** Swapping hands, with Off-hand Parity: the input flag, and the player action. */
+private const val SWAP_OFFHAND_INPUT = 65
+private const val SWAP_OFFHAND_ACTION = 38
 private const val STEW_ITEM = 260
 private const val BOWL_ITEM = 281
 private const val POTION_ITEM = 427
@@ -206,6 +213,7 @@ class SessionTest {
     private val air = BlockState(AIR, NbtMap.EMPTY, version = 18168865)
     private val stone = BlockState("minecraft:stone", NbtMap.EMPTY, version = 18168865)
     private val planks = BlockState("minecraft:oak_planks", NbtMap.EMPTY, version = 18168865)
+    private val planksItem = ItemDefinition("minecraft:oak_planks", PLANKS_ITEM, componentBased = false, ItemVersion.NONE)
     private val torch = BlockState("minecraft:torch", NbtMap.builder().putString("torch_facing_direction", "east").build(), version = 18168865)
     private val levers = (0..1).map { on -> state("minecraft:lever", "lever_direction" to "up_east_west", "open_bit" to on.toByte()) }
     private val buttons = (0..1).map { pressed -> state("minecraft:wooden_button", "button_pressed_bit" to pressed.toByte(), "facing_direction" to 1) }
@@ -259,7 +267,7 @@ class SessionTest {
     private val creative = CreativeInventory(
         listOf(CreativeGroup(CreativeCategory.CONSTRUCTION, "", icon = null)),
         listOf(
-            CreativeItem(ItemStack(ItemDefinition("minecraft:oak_planks", PLANKS_ITEM, componentBased = false, ItemVersion.NONE), block = planks), group = 0),
+            CreativeItem(ItemStack(planksItem, block = planks), group = 0),
             // Door items place their door, without a block state of their own.
             CreativeItem(ItemStack(ItemDefinition("minecraft:wooden_door", DOOR_ITEM, componentBased = false, ItemVersion.NONE)), group = 0),
             CreativeItem(ItemStack(ItemDefinition("minecraft:oak_fence", FENCE_ITEM, componentBased = false, ItemVersion.NONE), block = fences[0]), group = 0),
@@ -1649,6 +1657,80 @@ class SessionTest {
     }
 
     @Test
+    fun `with Off-hand Parity, a player eats from their off-hand when the client says so, leaving their hand alone`() {
+        config = config.copy(experiments = listOf(OFFHAND_PARITY))
+        spawn()
+        session.inventory.offhand[0] = SlotStack(ItemStack(apple, count = 2), 900)
+        session.give(ItemStack(planksItem, count = 3, block = planks))
+        session.hunger.food = 10
+
+        clientSends(useInAir(slot = 0, held = APPLE_ITEM, legacyRequestId = 0, hand = 1))
+        repeat(32) { session.tickHealth() }
+        sent.clear()
+        clientSends(useInAir(slot = 0, held = APPLE_ITEM, legacyRequestId = 0, hand = 1))
+
+        assertEquals(14, session.hunger.food)
+        assertEquals(1, session.inventory.offhand[0]?.stack?.count)
+        assertEquals(3, session.heldStack?.count, "the planks in hand")
+        val offhand = InventoryContent(OFFHAND_WINDOW, listOf(session.inventory.offhand[0]!!.let { it.stack to it.id }))
+        assertTrue(receivedPackets().any { it.contentEquals(offhand.encode()) }, "the client hears what's left in the off-hand")
+    }
+
+    @Test
+    fun `without Off-hand Parity, a use the client says is the off-hand's is the hand's`() {
+        spawn()
+        session.inventory.offhand[0] = SlotStack(ItemStack(apple, count = 2), 900)
+        session.hunger.food = 10
+
+        clientSends(useInAir(slot = 0, held = APPLE_ITEM, legacyRequestId = 0, hand = 1))
+        repeat(32) { session.tickHealth() }
+        clientSends(useInAir(slot = 0, held = APPLE_ITEM, legacyRequestId = 0, hand = 1))
+
+        assertEquals(10, session.hunger.food)
+        assertEquals(2, session.inventory.offhand[0]?.stack?.count)
+    }
+
+    @Test
+    fun `with Off-hand Parity, a block in the off-hand is placed from it`() {
+        config = config.copy(experiments = listOf(OFFHAND_PARITY))
+        spawn()
+        session.inventory.offhand[0] = SlotStack(ItemStack(planksItem, count = 2, block = planks), 900)
+
+        clientSends(placeBlock(against = BlockPos(1, -64, 0), face = 1, slot = 0, hand = 1))
+
+        assertEquals(planks.networkId, world.blockAt(BlockPos(1, -63, 0)))
+        assertEquals(1, session.inventory.offhand[0]?.stack?.count)
+        assertNull(session.heldStack)
+    }
+
+    @Test
+    fun `with Off-hand Parity, the swap key swaps the hand and off-hand, once a tick however the client says it, and only with the experiment`() {
+        config = config.copy(experiments = listOf(OFFHAND_PARITY))
+        spawn()
+        session.give(ItemStack(planksItem, count = 3, block = planks))
+        session.inventory.offhand[0] = SlotStack(ItemStack(apple, count = 2), 900)
+
+        clientSends(playerAuthInput(standing, inputs = listOf(SWAP_OFFHAND_INPUT), tick = 101), playerAction(SWAP_OFFHAND_ACTION, BlockPos(0, 0, 0)))
+
+        assertEquals(apple, session.heldStack?.item)
+        assertEquals(planksItem, session.inventory.offhand[0]?.stack?.item)
+        session.tickHealth()
+        clientSends(playerAction(SWAP_OFFHAND_ACTION, BlockPos(0, 0, 0)))
+        assertEquals(planksItem, session.heldStack?.item, "a tick on, it swaps back")
+    }
+
+    @Test
+    fun `without Off-hand Parity, the swap key does nothing`() {
+        spawn()
+        session.give(ItemStack(planksItem, count = 3, block = planks))
+        session.inventory.offhand[0] = SlotStack(ItemStack(apple, count = 2), 900)
+
+        clientSends(playerAction(SWAP_OFFHAND_ACTION, BlockPos(0, 0, 0)))
+
+        assertEquals(planksItem, session.heldStack?.item)
+    }
+
+    @Test
     fun `a full player can't start eating, and a bowl of stew eaten leaves the bowl in their hand`() {
         spawn()
         session.give(ItemStack(stew))
@@ -2302,14 +2384,14 @@ class SessionTest {
      * clicked, rather than holding the button down, unless [repeated] does.
      */
     private fun placeBlock(
-        against: BlockPos, face: Int, slot: Int, held: Int = PLANKS_ITEM, predictedToWork: Boolean = true, legacyRequestId: Int = 0, repeated: Boolean = false,
+        against: BlockPos, face: Int, slot: Int, held: Int = PLANKS_ITEM, predictedToWork: Boolean = true, legacyRequestId: Int = 0, repeated: Boolean = false, hand: Int = 0,
     ) = ByteBufUtil.getBytes(
         Unpooled.buffer().writeVarUInt(30).writeVarInt(legacyRequestId).writeBoolean(false).writeVarUInt(2)
             .apply {
                 // A legacy request names the slot it changes, here unchanged, as a creative player's is.
                 if (legacyRequestId == 0) writeVarUInt(0) else writeVarUInt(1).writeVarUInt(0).writeBoolean(true).writeByte(0).writeBoolean(false).writeVarUInt(slot).heldItem(held).heldItem(held)
             }
-            .writeVarInt(0).writeByte(if (repeated) 2 else 1).writeBlockPos(against).writeByte(face).writeVarInt(slot).writeByte(0)
+            .writeVarInt(0).writeByte(if (repeated) 2 else 1).writeBlockPos(against).writeByte(face).writeVarInt(slot).writeByte(hand)
             .heldItem(held)
             .writeFloatLE(standing.x).writeFloatLE(standing.y).writeFloatLE(standing.z)
             .writeFloatLE(0.5f).writeFloatLE(1f).writeFloatLE(0.5f)
@@ -2321,10 +2403,10 @@ class SessionTest {
      * [slot] in the air, by legacy request [legacyRequestId], as putting on
      * armour does: the client has emptied the slot already.
      */
-    private fun useInAir(slot: Int, held: Int, legacyRequestId: Int) = ByteBufUtil.getBytes(
+    private fun useInAir(slot: Int, held: Int, legacyRequestId: Int, hand: Int = 0) = ByteBufUtil.getBytes(
         Unpooled.buffer().writeVarUInt(30).writeVarInt(legacyRequestId).writeBoolean(false).writeVarUInt(2)
             .writeVarUInt(1).writeVarUInt(0).writeBoolean(true).writeByte(0).writeBoolean(false).writeVarUInt(slot).heldItem(held, 1).heldItem(0)
-            .writeVarInt(1).writeByte(1).writeBlockPos(BlockPos(0, 0, 0)).writeByte(255).writeVarInt(slot).writeByte(0)
+            .writeVarInt(1).writeByte(1).writeBlockPos(BlockPos(0, 0, 0)).writeByte(255).writeVarInt(slot).writeByte(hand)
             .heldItem(held, 1)
             .writeFloatLE(standing.x).writeFloatLE(standing.y).writeFloatLE(standing.z)
             .writeFloatLE(0f).writeFloatLE(0f).writeFloatLE(0f)

@@ -32,7 +32,7 @@ private class TestWorld(val biomeTags: Set<String> = emptySet(), override val di
     override fun biomeTags(entity: EntityView) = biomeTags
 }
 
-private class TestPlayer(override val heldItem: String) : PlayerView
+private class TestPlayer(override val heldItem: String, override val interactionItem: String = heldItem) : PlayerView
 
 /** The farm animals' components and sensors, read from the game's own files as Basalt reads them. */
 class ComponentsTest {
@@ -78,6 +78,20 @@ class ComponentsTest {
         assertTrue(milking.passes(Probe(cow, world, Other.Player(TestPlayer("minecraft:bucket")))))
         assertFalse(milking.passes(Probe(cow, world, Other.Player(TestPlayer("minecraft:wheat")))))
         assertFalse(milking.passes(Probe(cow, world)), "nobody holds a bucket")
+    }
+
+    @Test
+    fun `with Off-hand Parity, a cow's file takes the bucket from whichever hand the player uses, as the experiment's pack has it`() {
+        val parity = entities + EntityDefinitions.read(gameData.resolve("experiments/offhand_parity/entities"))
+        val cow = TestEntity(assertNotNull(parity["minecraft:cow"]))
+        val world = TestWorld()
+        cow.run.init(EntityDefinition.SPAWNED, Probe(cow, world))
+        val milking = cow.traits.interactions.single().onInteract!!
+        val offhandBucket = TestPlayer(heldItem = "minecraft:wheat", interactionItem = "minecraft:bucket")
+        assertTrue(milking.passes(Probe(cow, world, Other.Player(offhandBucket))))
+        assertFalse(milking.passes(Probe(cow, world, Other.Player(TestPlayer(heldItem = "minecraft:bucket", interactionItem = "minecraft:wheat")))), "the hand used holds wheat")
+        val (vanilla, _) = spawn("minecraft:cow")
+        assertFalse(vanilla.traits.interactions.single().onInteract!!.passes(Probe(vanilla, world, Other.Player(offhandBucket))), "without it, only the main hand's bucket milks")
     }
 
     @Test

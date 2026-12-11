@@ -115,6 +115,8 @@ enum class InputFlag(val id: Int) {
     /** A trident's Riptide spinning the player off, and done spinning. */
     START_SPIN_ATTACK(56),
     STOP_SPIN_ATTACK(57),
+    /** Swapping what's in the player's hand with their off-hand, with the Off-hand Parity experiment on. */
+    SWAP_OFFHAND(65),
 }
 
 private val INPUT_FLAGS = InputFlag.entries.associateBy(InputFlag::id)

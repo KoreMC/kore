@@ -90,7 +90,7 @@ Kore writes three kinds of settings file on first run:
   | `generator` | `Flat`, `Void`, or `Default`, which Kore makes classic flat until it can generate terrain. |
   | `flatPreset` | The flat preset, by the game's name for it, like `Classic Flat` or `The Void`. |
   | `biome` | The biome, like `minecraft:cherry_grove`. Left out, the preset's. |
-  | `experiments` | The game's experiments the world has on, by their level.dat names, like `gametest`. |
+  | `experiments` | The game's experiments the world has on, by their level.dat names, like `gametest`. Kore plays `offhand_parity`: players use their off-hand's item and swap hands with a key. Others only reach the client. |
   | `plugins` | The plugins that run in the world, by ID. Empty, every plugin does. |
   | `features` | The game's systems Kore runs in the world, each `true` or `false`: `redstone`, `liquids`, `fallingBlocks`, `growth`, `machines`, `damage`, `hunger`, `food`, `combat`, `projectiles` and `mobs`. |
 

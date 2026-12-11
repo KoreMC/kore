@@ -30,6 +30,18 @@ class BlocksTest {
     }
 
     @Test
+    fun `a use names the hand the item's in, the off-hand with Off-hand Parity`() {
+        val packet = packet(30) {
+            writeVarInt(0).writeBoolean(false)
+            writeVarUInt(2)
+            writeVarUInt(0)
+            itemUse(action = 1, face = 255, hand = OFF_HAND)
+        }
+
+        assertEquals(OFF_HAND, (decodeClientPacket(packet) as InventoryTransaction).use?.hand)
+    }
+
+    @Test
     fun `a use the client tries again, with the button held down, says so`() {
         val packet = packet(30) {
             writeVarInt(0).writeBoolean(false)
@@ -186,8 +198,8 @@ class BlocksTest {
     }
 
     /** The item use itself, with the player holding item 5 in hotbar slot 4 and clicking grass. */
-    private fun ByteBuf.itemUse(action: Int, face: Int, trigger: Int = 1) {
-        writeVarInt(action).writeByte(trigger).writeBlockPos(clicked).writeByte(face).writeVarInt(4).writeByte(0)
+    private fun ByteBuf.itemUse(action: Int, face: Int, trigger: Int = 1, hand: Int = MAIN_HAND) {
+        writeVarInt(action).writeByte(trigger).writeBlockPos(clicked).writeByte(face).writeVarInt(4).writeByte(hand)
         item(id = 5, stackId = 3)
         writeVec3(Vec3(2.5f, -58.38f, -1f)).writeVec3(click).writeVarUInt(GRASS)
         writeByte(1).writeByte(0) // Predicted to work, not cooling down

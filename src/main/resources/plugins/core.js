@@ -10,6 +10,7 @@
         UpcomingCreatorFeatures: "upcoming_creator_features",
         CreatorCameras: "experimental_creator_cameras",
         VillagerTradesRebalance: "villager_trades_rebalance",
+        OffhandParity: "offhand_parity",
     });
     const FlatPreset = Object.freeze({
         BottomlessPit: "Bottomless Pit",

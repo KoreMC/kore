@@ -118,7 +118,7 @@ fun main() {
         forceGameMode = true, levelType = world.generator.levelType, experiments = world.experiments,
     )
     val storage = try {
-        WorldStorage.open(worldDirectory, config.level, world.layers(vanilla.blocks), vanilla.blocks, items, settings, vanilla.traits, vanilla.biomes, vanilla.entities, vanilla.loot, vanilla.itemTags)
+        WorldStorage.open(worldDirectory, config.level, world.layers(vanilla.blocks), vanilla.blocks, items, settings, vanilla.traits, vanilla.biomes, vanilla.entitiesWith(world.experiments), vanilla.loot, vanilla.itemTags)
     } catch (e: Exception) {
         log.error("Couldn't open the world in {}", worldDirectory.toAbsolutePath(), e)
         exitProcess(1)
