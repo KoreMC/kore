@@ -25,6 +25,36 @@
     });
     const GameMode = Object.freeze({ Adventure: "Adventure", Creative: "Creative", Spectator: "Spectator", Survival: "Survival" });
     const Generator = Object.freeze({ Default: "Default", Flat: "Flat", Void: "Void" });
+    const CommandPermissionLevel = Object.freeze({ Any: "Any", GameDirectors: "GameDirectors", Admin: "Admin", Host: "Host", Owner: "Owner" });
+    const CommandParamType = Object.freeze({
+        Boolean: "Boolean",
+        Integer: "Integer",
+        Float: "Float",
+        String: "String",
+        EntitySelector: "EntitySelector",
+        PlayerSelector: "PlayerSelector",
+        Location: "Location",
+        BlockType: "BlockType",
+        ItemType: "ItemType",
+        Enum: "Enum",
+        EntityType: "EntityType",
+        Message: "Message",
+        Json: "Json",
+        BlockLocation: "BlockLocation",
+    });
+    const CommandStatus = Object.freeze({ Success: "Success", Failure: "Failure" });
+    const CommandSource = Object.freeze({ Entity: "Entity", Server: "Server" });
+    const CommandErrorReason = Object.freeze({
+        AlreadyRegistered: "AlreadyRegistered",
+        EnumDependencyMissing: "EnumDependencyMissing",
+        InvalidEnum: "InvalidEnum",
+        InvalidName: "InvalidName",
+        InvalidParameter: "InvalidParameter",
+        InvalidSubcommand: "InvalidSubcommand",
+        MissingCallback: "MissingCallback",
+        NamespaceRequired: "NamespaceRequired",
+        RegistryReadOnly: "RegistryReadOnly",
+    });
 
     function error(name) {
         const type = class extends Error {
@@ -43,6 +73,15 @@
     const InvalidEntityError = error("InvalidEntityError");
     const LocationOutOfWorldBoundariesError = error("LocationOutOfWorldBoundariesError");
     const errors = { WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError, InvalidEntityError, LocationOutOfWorldBoundariesError };
+
+    /** A command, or an enum, that can't be registered, and why, by one of CommandErrorReason. */
+    class CommandError extends Error {
+        constructor(reason, message) {
+            super(message);
+            this.name = "CommandError";
+            this.reason = reason;
+        }
+    }
 
     /** Calls into the server by [op]'s name, giving back what it answers, or throwing what it failed with. */
     function call(op, ...args) {
@@ -75,10 +114,84 @@
         }
     }
 
+    // The plugin's command callbacks, by the numbers the server knows them by.
+    const commandCallbacks = new Map();
+    let nextCallback = 1;
+
+    function registered(failed) {
+        if (failed == null) return;
+        const [reason, message] = String(failed).split("\n", 2);
+        throw new CommandError(reason, message);
+    }
+
+    function parameters(list, where, key) {
+        if (list === undefined || list === null) return [];
+        if (!Array.isArray(list)) throw new TypeError(`${where}: ${key} is a list of parameters`);
+        return list.map((param) => {
+            if (param === null || typeof param !== "object") throw new TypeError(`${where}: each of ${key} is a parameter, { name, type }`);
+            return { name: param.name, type: param.type, enumName: param.enumName };
+        });
+    }
+
+    /** What the server takes of a command, or a subcommand: everything but its callbacks, which stay here, by number. */
+    function described(node, callback, where, added) {
+        const plain = {
+            name: node.name,
+            description: node.description,
+            permissionLevel: node.permissionLevel,
+            cheatsRequired: node.cheatsRequired,
+            mandatoryParameters: parameters(node.mandatoryParameters, where, "mandatoryParameters"),
+            optionalParameters: parameters(node.optionalParameters, where, "optionalParameters"),
+        };
+        if (callback !== undefined) {
+            if (typeof callback !== "function") throw new TypeError(`${where}: a callback must be a function`);
+            const id = nextCallback++;
+            commandCallbacks.set(id, callback);
+            added.push(id);
+            plain.callback = id;
+        }
+        const subcommands = node.subcommands ?? [];
+        if (!Array.isArray(subcommands)) throw new TypeError(`${where}: subcommands is a list`);
+        plain.subcommands = subcommands.map((sub) => {
+            if (sub === null || typeof sub !== "object") throw new TypeError(`${where}: each subcommand is an object, { name, ... }`);
+            return described(sub, sub.callback, `${where} ${sub.name}`, added);
+        });
+        return plain;
+    }
+
+    /** Where plugins register their commands, and the enums their parameters take, as the server starts. */
+    class CommandRegistry {
+        constructor(key, registry) {
+            made(key);
+            registries.set(this, registry);
+        }
+
+        /** Registers the enum [name], like "kore:preset", for commands' Enum parameters to take, by its name. */
+        registerEnum(name, values) {
+            if (typeof name !== "string") throw new TypeError("An enum's name must be text");
+            if (!Array.isArray(values)) throw new TypeError("An enum's values are a list of text");
+            registered(registries.get(this).registerEnum(name, JSON.stringify(values)));
+        }
+
+        /** Registers the command [definition] describes, which runs [callback] as it is, and its subcommands' own. */
+        registerCommand(definition, callback) {
+            if (definition === null || typeof definition !== "object") throw new TypeError("A command's definition must be an object");
+            const added = [];
+            try {
+                const plain = described(definition, callback ?? definition.callback, `/${definition.name}`, added);
+                registered(registries.get(this).registerCommand(JSON.stringify(plain)));
+            } catch (e) {
+                for (const id of added) commandCallbacks.delete(id);
+                throw e;
+            }
+        }
+    }
+
     class StartupEvent {
-        constructor(key, worldRegistry) {
+        constructor(key, worldRegistry, commandRegistry) {
             made(key);
             this.worldRegistry = worldRegistry;
+            this.commandRegistry = commandRegistry;
             Object.freeze(this);
         }
     }
@@ -177,6 +290,24 @@
     }
 
     class BlockType {
+        constructor(key, id) {
+            made(key);
+            this.id = id;
+            Object.freeze(this);
+        }
+    }
+
+    /** A kind of item, by the game's name for it. */
+    class ItemType {
+        constructor(key, id) {
+            made(key);
+            this.id = id;
+            Object.freeze(this);
+        }
+    }
+
+    /** A kind of entity, by the game's name for it. */
+    class EntityType {
         constructor(key, id) {
             made(key);
             this.id = id;
@@ -386,6 +517,11 @@
         if (value.$player) return playerOf(value.$player);
         if (value.$block) return new Block(making, value.$block.x, value.$block.y, value.$block.z);
         if ("$permutation" in value) return new BlockPermutation(making, value.$permutation);
+        if ("$blockType" in value) return new BlockType(making, value.$blockType);
+        if ("$itemType" in value) return new ItemType(making, value.$itemType);
+        if ("$entityType" in value) return new EntityType(making, value.$entityType);
+        // JSON a command was given, as it is.
+        if ("$json" in value) return value.$json;
         const revived = {};
         for (const [key, inner] of Object.entries(value)) revived[key] = revive(inner);
         return revived;
@@ -514,9 +650,30 @@
         debug: logger("debug"),
     });
 
-    /** Fires the startup event at the plugin's subscribers, with the server's world registry; one failing doesn't stop the rest. */
+    /**
+     * Runs the command callback numbered [id], for the command [name], as [origin], with
+     * [args], as the server wrote them. Returns what it came to: a failure, with the error's
+     * message, if it threw, which the console logs with where.
+     */
+    function runCommand(id, originJson, argsJson, name) {
+        const callback = commandCallbacks.get(id);
+        if (!callback) return JSON.stringify({ status: CommandStatus.Failure, message: `/${name} has nothing to run` });
+        const origin = Object.freeze(revive(JSON.parse(originJson)));
+        const args = revive(JSON.parse(argsJson)).map((arg) => (arg === null ? undefined : arg));
+        try {
+            const result = callback(origin, ...args);
+            if (result === undefined || result === null) return JSON.stringify({ status: CommandStatus.Success });
+            const failed = result.status === CommandStatus.Failure;
+            return JSON.stringify({ status: failed ? CommandStatus.Failure : CommandStatus.Success, message: result.message == null ? undefined : String(result.message) });
+        } catch (e) {
+            host.log("error", `/${name} failed: ${shown(e)}`);
+            return JSON.stringify({ status: CommandStatus.Failure, message: e instanceof Error ? e.message : String(e) });
+        }
+    }
+
+    /** Fires the startup event at the plugin's subscribers, with the server's registries; one failing doesn't stop the rest. */
     function fireStartup(registry) {
-        const event = new StartupEvent(making, new WorldRegistry(making, registry));
+        const event = new StartupEvent(making, new WorldRegistry(making, registry), new CommandRegistry(making, registry));
         for (const callback of [...startupCallbacks]) {
             try {
                 callback(event);
@@ -528,11 +685,13 @@
 
     const core = Object.freeze({
         Difficulty, Experiment, FlatPreset, GameMode, Generator,
-        Block, BlockPermutation, BlockType, Dimension, Player, World, WorldEventSignal,
+        CommandErrorReason, CommandParamType, CommandPermissionLevel, CommandSource, CommandStatus,
+        Block, BlockPermutation, BlockType, Dimension, EntityType, ItemType, Player, World, WorldEventSignal,
+        CommandError, CommandRegistry,
         StartupBeforeEventSignal, StartupEvent, System, SystemBeforeEvents, WorldRegistry,
         InvalidEntityError, LocationOutOfWorldBoundariesError,
         WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError,
         system, world,
     });
-    return { core, console, fireStartup, dispatch, tick: ticked };
+    return { core, console, fireStartup, runCommand, dispatch, tick: ticked };
 })

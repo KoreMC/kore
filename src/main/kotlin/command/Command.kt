@@ -8,8 +8,12 @@ import org.koremc.world.Vec3
 /** A parameter of a way to write a command: its name, as the client shows it, what it takes, and whether it can be left out. */
 data class Param(val name: String, val type: ParamType, val optional: Boolean = false)
 
-/** One way to write a command, and what the command does written that way. */
-class Overload(val params: List<Param>, val run: CommandCall.() -> Unit)
+/**
+ * One way to write a command, and what the command does written that way:
+ * who may write it this way, and whether it's a cheat, which are the
+ * command's unless it says, as a plugin command's subcommands can.
+ */
+class Overload(val params: List<Param>, val permission: CommandPermission? = null, val cheat: Boolean? = null, val run: CommandCall.() -> Unit)
 
 /**
  * A command players and the console can run: its [name], and any others
@@ -29,12 +33,21 @@ class Command(
     val sentToClients: Boolean = true,
 ) {
     /** How `/help` shows each way to write it, like `/gamemode <gameMode: GameMode> [player: target]`, or `/xp <amount: int>L`. */
-    val usages: List<String>
-        get() = overloads.map { overload ->
+    val usages: List<String> get() = usages { true }
+
+    /** How `/help` shows the ways to write it [shown] picks. */
+    fun usages(shown: (Overload) -> Boolean): List<String> =
+        overloads.filter(shown).map { overload ->
             (listOf("/$name") + overload.params.map { param ->
-                val inside = if (param.type is EnumType && param.type.values.size == 1) param.type.usage else "${param.name}: ${param.type.usage}"
+                val keyword = param.type is EnumType && param.type.values.size == 1
+                val inside = if (keyword) param.type.usage else "${param.name}: ${param.type.usage}"
                 val suffix = (param.type as? SuffixedIntType)?.suffix.orEmpty()
-                if (param.optional) "[$inside]$suffix" else "<$inside>$suffix"
+                // A keyword that must be there, like a subcommand's, is written as it is, as the game's own help writes them.
+                when {
+                    param.optional -> "[$inside]$suffix"
+                    keyword -> inside
+                    else -> "<$inside>$suffix"
+                }
             }).joinToString(" ")
         }
 }
@@ -44,7 +57,7 @@ class CommandBuilder {
     internal val overloads = mutableListOf<Overload>()
 
     fun overload(vararg params: Param, run: CommandCall.() -> Unit) {
-        overloads += Overload(params.toList(), run)
+        overloads += Overload(params.toList(), run = run)
     }
 }
 
@@ -90,6 +103,9 @@ class CommandCall(val source: CommandSource, private val values: Map<String, Any
 
     /** How many times the command did what it does, as its output counts them. */
     var successes = 0
+
+    /** The value the parameter called [name] took, if it was given. */
+    fun value(name: String): Any? = values[name]
 
     /** Whether the parameter called [name] was given. */
     fun has(name: String) = name in values

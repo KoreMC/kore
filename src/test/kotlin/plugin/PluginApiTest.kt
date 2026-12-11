@@ -1,5 +1,9 @@
 package org.koremc.plugin
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import org.koremc.command.CommandResult
 import org.koremc.protocol.GameMode
 import org.koremc.protocol.Text
@@ -334,6 +338,169 @@ class PluginApiTest {
     fun `no plugin can have the ID all, which reload takes for every plugin`() {
         val plugins = load("all" to echo("all"))
         assertTrue(plugins.manifests.isEmpty())
+    }
+
+    /** Fires the startup event at the plugins, as the server does as it starts, for them to register their commands. */
+    private fun startUp(plugins: Plugins) {
+        val system = KoreSystem()
+        plugins.subscribeTo(system)
+        system.beforeEvents.startup.fire()
+    }
+
+    /** What a plugin's command, by [name], comes to, run by [path], as [origin], with [arguments]. */
+    private fun Plugins.run(name: String, path: List<String>, arguments: JsonArray, origin: JsonObject = JsonObject(mapOf("sourceType" to JsonPrimitive("Server")))) =
+        runCommand(commands.single { it.name == name }, path, origin, arguments)
+
+    private val camera = """
+        import { CommandParamType, CommandPermissionLevel, CommandSource, CommandStatus, system } from '@kore-bds/core';
+        system.beforeEvents.startup.subscribe(({ commandRegistry }) => {
+            commandRegistry.registerEnum('kore:preset', ['free', 'first_person']);
+            commandRegistry.registerCommand({
+                name: 'kore:cam',
+                description: "Moves players' cameras",
+                permissionLevel: CommandPermissionLevel.GameDirectors,
+                mandatoryParameters: [{ name: 'players', type: CommandParamType.PlayerSelector }],
+                subcommands: [
+                    { name: 'clear', callback: (origin, players) => ({ status: CommandStatus.Success, message: 'cleared ' + players.map((p) => p.name).join(' ') }) },
+                    {
+                        name: 'set',
+                        mandatoryParameters: [{ name: 'preset', type: CommandParamType.Enum, enumName: 'kore:preset' }],
+                        callback: (origin, players, preset) => ({ message: `set ${'$'}{preset} by ${'$'}{origin.sourceType === CommandSource.Entity ? origin.sourceEntity.name : 'the server'}` }),
+                        subcommands: [{
+                            name: 'pos',
+                            mandatoryParameters: [{ name: 'position', type: CommandParamType.Location }],
+                            optionalParameters: [{ name: 'block', type: CommandParamType.BlockType }, { name: 'data', type: CommandParamType.Json }],
+                            callback: (origin, players, preset, position, block, data) =>
+                                ({ message: `${'$'}{players[0].name} ${'$'}{preset} ${'$'}{position.x},${'$'}{position.y},${'$'}{position.z} ${'$'}{block?.id} ${'$'}{JSON.stringify(data)} ${'$'}{block === undefined}` }),
+                        }],
+                    },
+                ],
+            });
+        });
+    """.trimIndent()
+
+    @Test
+    fun `plugins register commands with subcommands in subcommands, whose callbacks get Script API's values`() {
+        val plugins = load("cams" to camera)
+        startUp(plugins)
+
+        val cam = plugins.commands.single()
+        assertEquals("kore:cam", cam.name)
+        assertEquals(org.koremc.protocol.CommandPermission.GAME_DIRECTORS, cam.permission)
+        assertTrue(cam.cheats, "a command is a cheat unless it says")
+        assertEquals(mapOf("kore:preset" to listOf("free", "first_person")), cam.enums)
+        assertEquals(listOf("clear", "set"), cam.root.subcommands.map { it.word })
+        assertEquals(listOf("pos"), cam.root.at(listOf("set"))!!.subcommands.map { it.word })
+
+        val players = JsonArray(listOf(playerRef(steve)))
+        assertEquals(CommandAnswer(true, "cleared Steve"), plugins.run("kore:cam", listOf("clear"), JsonArray(listOf(players))))
+        assertEquals(
+            CommandAnswer(true, "set free by Alex"),
+            plugins.run("kore:cam", listOf("set"), JsonArray(listOf(players, JsonPrimitive("free"))), JsonObject(mapOf("sourceType" to JsonPrimitive("Entity"), "sourceEntity" to playerRef(alex)))),
+        )
+        val position = JsonObject(mapOf("x" to JsonPrimitive(1.5), "y" to JsonPrimitive(-60), "z" to JsonPrimitive(2)))
+        val block = JsonObject(mapOf("\$blockType" to JsonPrimitive("minecraft:stone")))
+        val data = JsonObject(mapOf("\$json" to JsonObject(mapOf("rawtext" to JsonArray(listOf(JsonObject(mapOf("\$player" to JsonPrimitive("not revived")))))))))
+        assertEquals(
+            CommandAnswer(true, "Steve free 1.5,-60,2 minecraft:stone {\"rawtext\":[{\"${'$'}player\":\"not revived\"}]} false"),
+            plugins.run("kore:cam", listOf("set", "pos"), JsonArray(listOf(players, JsonPrimitive("free"), position, block, data))),
+        )
+        assertEquals(
+            CommandAnswer(true, "Steve free 1.5,-60,2 undefined undefined true"),
+            plugins.run("kore:cam", listOf("set", "pos"), JsonArray(listOf(players, JsonPrimitive("free"), position, JsonNull, JsonNull))),
+        )
+    }
+
+    @Test
+    fun `a callback that throws, or fails, says why, and one that returns nothing worked`() {
+        val plugins = load(
+            "moody" to """
+                import { CommandStatus, system } from '@kore-bds/core';
+                system.beforeEvents.startup.subscribe(({ commandRegistry }) => {
+                    commandRegistry.registerCommand({ name: 'kore:boom', description: 'Throws' }, () => { throw new Error('kaboom'); });
+                    commandRegistry.registerCommand({ name: 'kore:nope', description: 'Fails' }, () => ({ status: CommandStatus.Failure, message: 'not today' }));
+                    commandRegistry.registerCommand({ name: 'kore:quiet', description: 'Says nothing' }, () => {});
+                });
+            """.trimIndent(),
+        )
+        startUp(plugins)
+
+        assertEquals(CommandAnswer(false, "kaboom"), plugins.run("kore:boom", emptyList(), JsonArray(emptyList())))
+        assertEquals(CommandAnswer(false, "not today"), plugins.run("kore:nope", emptyList(), JsonArray(emptyList())))
+        assertEquals(CommandAnswer(true, null), plugins.run("kore:quiet", emptyList(), JsonArray(emptyList())))
+    }
+
+    @Test
+    fun `what can't be registered throws a CommandError saying why, and nothing can be once the server's started`() {
+        val plugins = load(
+            "picky" to """
+                import { CommandParamType, system } from '@kore-bds/core';
+                const reasons = [];
+                let later;
+                const attempt = (register) => { try { register(); reasons.push('ok'); } catch (e) { reasons.push(e.name + ':' + e.reason); } };
+                system.beforeEvents.startup.subscribe(({ commandRegistry }) => {
+                    later = commandRegistry;
+                    const run = () => {};
+                    attempt(() => commandRegistry.registerCommand({ name: 'warp', description: 'x' }, run));
+                    attempt(() => commandRegistry.registerCommand({ name: 'minecraft:warp', description: 'x' }, run));
+                    attempt(() => commandRegistry.registerCommand({ name: 'kore:warp', description: 'x' }, run));
+                    attempt(() => commandRegistry.registerCommand({ name: 'kore:warp', description: 'again' }, run));
+                    attempt(() => commandRegistry.registerCommand({ name: 'kore:odd', description: 'x', mandatoryParameters: [{ name: 'mode', type: CommandParamType.Enum, enumName: 'kore:none' }] }, run));
+                    attempt(() => commandRegistry.registerCommand({ name: 'kore:empty', description: 'x' }));
+                    attempt(() => commandRegistry.registerCommand({ name: 'kore:twice', description: 'x', mandatoryParameters: [{ name: 'a', type: CommandParamType.Integer }], subcommands: [{ name: 'a', callback: run }] }));
+                    attempt(() => commandRegistry.registerCommand({ name: 'kore:rest', description: 'x', mandatoryParameters: [{ name: 'text', type: CommandParamType.Message }, { name: 'n', type: CommandParamType.Integer }] }, run));
+                    attempt(() => commandRegistry.registerCommand({ name: 'kore:type', description: 'x', mandatoryParameters: [{ name: 'n', type: 'Number' }] }, run));
+                    attempt(() => commandRegistry.registerEnum('kore:Bad', ['x']));
+                    attempt(() => commandRegistry.registerEnum('kore:colours', ['Red']));
+                    attempt(() => commandRegistry.registerCommand({ name: 'kore:reasons', description: 'x' }, () => ({ message: reasons.join(' ') })));
+                    attempt(() => commandRegistry.registerCommand({ name: 'kore:later', description: 'x' }, () => {
+                        try { later.registerCommand({ name: 'kore:late', description: 'x' }, run); return { message: 'registered' }; } catch (e) { return { message: e.reason }; }
+                    }));
+                });
+            """.trimIndent(),
+        )
+        startUp(plugins)
+
+        assertEquals(
+            "CommandError:NamespaceRequired CommandError:InvalidName ok CommandError:AlreadyRegistered CommandError:EnumDependencyMissing " +
+                "CommandError:MissingCallback CommandError:InvalidSubcommand CommandError:InvalidParameter CommandError:InvalidParameter " +
+                "CommandError:InvalidName CommandError:InvalidEnum ok ok",
+            plugins.run("kore:reasons", emptyList(), JsonArray(emptyList())).message,
+        )
+        assertEquals(listOf("kore:warp", "kore:reasons", "kore:later"), plugins.commands.map { it.name })
+        assertEquals("RegistryReadOnly", plugins.run("kore:later", emptyList(), JsonArray(emptyList())).message)
+    }
+
+    @Test
+    fun `a reload runs commands with the new copy's callbacks, and those it changed wait for a restart, saying so`() {
+        fun code(says: String, extra: String = "", description: String = "Says") = """
+            import { system } from '@kore-bds/core';
+            system.beforeEvents.startup.subscribe(({ commandRegistry, worldRegistry }) => {
+                worldRegistry.registerWorld('Ignored on reload');
+                commandRegistry.registerCommand({ name: 'kore:say', description: 'Says' }, () => ({ message: '$says' }));
+                commandRegistry.registerCommand({ name: 'kore:edited', description: '$description' }, () => ({ message: 'edited $says' }));
+                $extra
+            });
+        """.trimIndent()
+        val plugins = load("talker" to code("first", "commandRegistry.registerCommand({ name: 'kore:gone', description: 'x' }, () => ({ message: 'still here' }));"))
+        startUp(plugins)
+        val gone = plugins.commands.single { it.name == "kore:gone" }
+
+        write("talker", code("second", "commandRegistry.registerCommand({ name: 'kore:fresh', description: 'x' }, () => {});", description = "Says more"))
+        val reloaded = plugins.reload("talker").single()
+
+        assertEquals(
+            listOf(CommandChange("kore:edited", CommandChange.Kind.EDITED), CommandChange("kore:fresh", CommandChange.Kind.ADDED), CommandChange("kore:gone", CommandChange.Kind.REMOVED)),
+            reloaded.changes,
+        )
+        assertEquals(CommandAnswer(true, "second"), plugins.run("kore:say", emptyList(), JsonArray(emptyList())))
+        assertEquals(listOf("kore:say", "kore:edited", "kore:gone"), plugins.commands.map { it.name }, "the commands stay as they started until a restart")
+        assertTrue(plugins.run("kore:edited", emptyList(), JsonArray(emptyList())).message!!.contains("restart the server to use it"))
+        assertTrue(plugins.runCommand(gone, emptyList(), JsonObject(mapOf("sourceType" to JsonPrimitive("Server"))), JsonArray(emptyList())).message!!.contains("restart the server"))
+
+        write("talker", code("third"))
+        assertEquals(listOf(CommandChange("kore:gone", CommandChange.Kind.REMOVED)), plugins.reload().single().changes, "edited back, it runs again")
+        assertEquals(CommandAnswer(true, "edited third"), plugins.run("kore:edited", emptyList(), JsonArray(emptyList())))
     }
 
     @Test

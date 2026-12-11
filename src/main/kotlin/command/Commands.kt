@@ -4,6 +4,7 @@ import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
 import kotlinx.serialization.json.JsonElement
+import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import org.koremc.GameData
@@ -80,6 +81,13 @@ import org.koremc.world.BOAT_HEIGHT
 import org.koremc.world.BOAT_HALF_WIDTH
 import org.koremc.landRiders
 import org.koremc.plugin.ALL_PLUGINS
+import org.koremc.plugin.CommandNode
+import org.koremc.plugin.ParamKind
+import org.koremc.plugin.PluginCommand
+import org.koremc.plugin.PluginParam
+import org.koremc.plugin.playerRef
+import org.koremc.plugin.vectorOf
+import org.koremc.protocol.CommandPermission
 import org.koremc.plugin.PluginControl
 import org.koremc.plugin.PluginException
 import org.koremc.plugin.Reload
@@ -225,6 +233,9 @@ class Commands(
     /** The mobs Kore has, which `/summon` makes, by their short names. */
     private val entityTypes = SoftEnumType("EntityType", MobKind.entries.map { it.commandName.removePrefix("minecraft:") }.sorted(), namespace = "minecraft")
 
+    /** The commands plugins registered, by name, with what each of their ways to write it runs. */
+    private val pluginCommands = HashMap<String, Command>()
+
     val map = CommandMap(vanilla(), config.allowCheats)
 
     /** Runs [line] for [source]. */
@@ -237,7 +248,100 @@ class Commands(
             setBlock(), fill(), clone(), testForBlock(), testForBlocks(), testFor(), playSound(), stopSound(), particle(), summon(),
             kick(), op(), deop(), setMaxPlayers(), stop(),
         ) + listOfNotNull(about().takeIf { config.koreCommands.about }, reload().takeIf { config.koreCommands.reload })
-        return commands + help(commands.flatMap { listOf(it.name) + it.aliases } + listOf("help", "?"))
+        val all = commands + fromPlugins(commands.flatMap { listOf(it.name) + it.aliases }.toSet() + setOf("help", "?"))
+        return all + help(all.flatMap { listOf(it.name) + it.aliases } + listOf("help", "?"))
+    }
+
+    /**
+     * The commands plugins registered, each going by its name without its
+     * namespace too, unless the game, Kore, or a plugin before it has
+     * that name, [taken].
+     */
+    private fun fromPlugins(taken: Set<String>): List<Command> {
+        val shortNames = taken.toMutableSet()
+        return plugins.commands.map { registered ->
+            val aliases = listOf(registered.shortName).filter { shortNames.add(it) }
+            val overloads = mutableListOf<Overload>()
+            fun walk(node: CommandNode, before: List<Param>, path: List<String>, values: List<PluginParam>, permission: CommandPermission, cheat: Boolean) {
+                val here = before + node.mandatory.map { required(it.name, paramType(it, registered)) }
+                val valuesHere = values + node.mandatory
+                // Subcommands first, so a word that picks one isn't read as an optional parameter.
+                for (sub in node.subcommands) {
+                    val word = required(sub.word!!, EnumType("${registered.name}.${(path + sub.word).joinToString(".")}", listOf(sub.word)))
+                    walk(sub, here + word, path + sub.word, valuesHere, sub.permission ?: permission, sub.cheats ?: cheat)
+                }
+                if (node.callback == null) return
+                val params = valuesHere + node.optional
+                overloads += Overload(here + node.optional.map { optional(it.name, paramType(it, registered)) }, permission, cheat) {
+                    val answer = plugins.runCommand(registered, path, originOf(source), JsonArray(params.map { argument(it) }))
+                    when {
+                        !answer.success -> error(answer.message?.ifBlank { null } ?: "/${registered.name} failed")
+                        answer.message.isNullOrEmpty() -> successes++
+                        else -> success(answer.message)
+                    }
+                }
+            }
+            walk(registered.root, emptyList(), emptyList(), emptyList(), registered.permission, registered.cheats)
+            Command(
+                registered.name,
+                // As it's listed to those who may run any of it, and a cheat only if every way to write it is.
+                permission = overloads.minOf { it.permission ?: registered.permission },
+                cheat = overloads.all { it.cheat ?: registered.cheats },
+                overloads = overloads,
+                aliases = aliases,
+                description = registered.description,
+            ).also { pluginCommands[registered.name] = it }
+        }
+    }
+
+    /** What a plugin command's [param] takes, as Kore reads it. */
+    private fun paramType(param: PluginParam, command: PluginCommand): ParamType = when (param.kind) {
+        ParamKind.BOOLEAN -> booleans
+        ParamKind.INTEGER -> IntType
+        ParamKind.FLOAT -> FloatType
+        ParamKind.STRING -> StringType
+        ParamKind.ENTITY_SELECTOR, ParamKind.PLAYER_SELECTOR -> TargetType
+        ParamKind.LOCATION -> PositionType
+        ParamKind.BLOCK_LOCATION -> BlockPositionType
+        ParamKind.BLOCK_TYPE -> blockNames
+        ParamKind.ITEM_TYPE -> items
+        ParamKind.ENTITY_TYPE -> entityTypes
+        ParamKind.ENUM -> EnumType(param.enumName!!, command.enums.getValue(param.enumName))
+        ParamKind.MESSAGE -> MessageType
+        ParamKind.JSON -> JsonType
+    }
+
+    /** Whoever ran a plugin's command, as Script API's `CustomCommandOrigin`. */
+    private fun originOf(source: CommandSource): JsonObject = when (source) {
+        is Session -> JsonObject(mapOf("sourceType" to JsonPrimitive("Entity"), "sourceEntity" to playerRef(source)))
+        else -> JsonObject(mapOf("sourceType" to JsonPrimitive("Server")))
+    }
+
+    /** The value [param] took, as the plugin's callback is given it, or null, left out. */
+    private fun CommandCall.argument(param: PluginParam): JsonElement {
+        if (!has(param.name)) return JsonNull
+        val name = param.name
+        return when (param.kind) {
+            ParamKind.BOOLEAN -> JsonPrimitive(string(name) == "true")
+            ParamKind.INTEGER -> JsonPrimitive(int(name))
+            ParamKind.FLOAT -> JsonPrimitive(value(name) as Double)
+            ParamKind.STRING, ParamKind.MESSAGE, ParamKind.ENUM -> JsonPrimitive(string(name))
+            ParamKind.JSON -> {
+                val parsed = try {
+                    Json.parseToJsonElement(string(name).ifBlank { fail("commands.tellraw.error.noData") })
+                } catch (e: SerializationException) {
+                    fail("commands.tellraw.jsonStringException")
+                }
+                JsonObject(mapOf("\$json" to parsed))
+            }
+            // Plugins have players so far, so a selector picks those.
+            ParamKind.PLAYER_SELECTOR, ParamKind.ENTITY_SELECTOR -> JsonArray(players(name).map(::playerRef))
+            ParamKind.LOCATION -> vectorOf(point(name))
+            ParamKind.BLOCK_LOCATION -> block(name).let { JsonObject(mapOf("x" to JsonPrimitive(it.x), "y" to JsonPrimitive(it.y), "z" to JsonPrimitive(it.z))) }
+            ParamKind.BLOCK_TYPE -> JsonObject(mapOf("\$blockType" to JsonPrimitive("minecraft:${string(name)}")))
+            ParamKind.ITEM_TYPE -> JsonObject(mapOf("\$itemType" to JsonPrimitive(itemName(string(name)))))
+            ParamKind.ENTITY_TYPE -> JsonObject(mapOf("\$entityType" to JsonPrimitive("minecraft:${string(name)}")))
+        }
     }
 
     /**
@@ -255,14 +359,14 @@ class Commands(
             // Kore's own commands describe themselves, as the client's language has nothing for them.
             success(if (command.description.startsWith("commands.")) "§e%${command.description}" else "§e${command.description}")
             success("commands.generic.usage.noparam")
-            command.usages.forEach { success("- $it") }
+            map.usagesFor(command, source.permission).forEach { success("- $it") }
         }
         overload(required("page", IntType)) { helpPage(int("page")) }
     }
 
     /** A page of the usage of every command the player may run, the last if there aren't that many. */
     private fun CommandCall.helpPage(page: Int) {
-        val lines = map.runnableBy(source.permission).flatMap { it.usages }
+        val lines = map.runnableBy(source.permission).flatMap { map.usagesFor(it, source.permission) }
         val pages = (lines.size + HELP_PAGE_LINES - 1) / HELP_PAGE_LINES
         val shown = page.coerceIn(1, maxOf(pages, 1))
         success("§2%commands.help.header", shown, pages)
@@ -1206,6 +1310,8 @@ class Commands(
             success("§u${plugin.name} §7${plugin.version} §8(${plugin.id})")
             if (plugin.authors.isNotEmpty()) success("§7By §u${plugin.authors.joinToString("§7, §u")}")
             if (plugin.description.isNotEmpty()) success("§7${plugin.description}")
+            val added = plugins.commands.filter { it.plugin == plugin.id }.mapNotNull { pluginCommands[it.name] }
+            if (added.isNotEmpty()) success("§7Commands: ${added.joinToString("§7, ") { "§u/${it.aliases.firstOrNull() ?: it.name}" }}")
         }
     }
 
@@ -1231,6 +1337,10 @@ class Commands(
                 Reload.Outcome.FAILED -> error(
                     if (plugins.manifests.any { it.id == outcome.id }) "§cCouldn't reload $named, so it carries on as it was: ${outcome.why}" else "§cCouldn't load $named: ${outcome.why}",
                 )
+            }
+            // Players' clients have the commands the server started with, so changed ones wait for a restart.
+            if (outcome.changes.isNotEmpty()) {
+                success("§eRestart the server to use ${outcome.changes.joinToString("§e, ") { "§u/${it.name}§e (${it.kind.title})" }}")
             }
         }
     }

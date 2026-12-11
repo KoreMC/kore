@@ -146,6 +146,7 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
     private val modules = HashMap<Path, Value>()
     private val core: Value
     private val fireStartup: Value
+    private val commandRunner: Value
     private val dispatch: Value
     private val ticker: Value
 
@@ -168,6 +169,7 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
         val made = context.eval(Source.newBuilder("js", resource("core.js"), "kore-core.js").build()).execute(host)
         core = made.getMember("core")
         fireStartup = made.getMember("fireStartup")
+        commandRunner = made.getMember("runCommand")
         dispatch = made.getMember("dispatch")
         ticker = made.getMember("tick")
         context.getBindings("js").putMember("console", made.getMember("console"))
@@ -192,11 +194,17 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
         }
     }
 
-    /** The startup event, as the plugin's subscribers see it, registering worlds on [registry]. */
-    fun startup(registry: WorldRegistry) {
+    /** The startup event, as the plugin's subscribers see it, registering worlds on [registry], and commands on [commands]. */
+    fun startup(registry: WorldRegistry, commands: CommandRegistry = CommandRegistry()) {
         val proxy = ProxyObject.fromMap(
             mapOf(
                 "registerWorld" to ProxyExecutable { args -> registerWorld(registry, args[0].asString(), args[1].asString()) },
+                "registerCommand" to ProxyExecutable { args ->
+                    registering { commands.registerCommand(manifest.id, org.koremc.settingsJson.parseToJsonElement(args[0].asString()) as JsonObject) }
+                },
+                "registerEnum" to ProxyExecutable { args ->
+                    registering { commands.registerEnum(args[0].asString(), org.koremc.settingsJson.parseToJsonElement(args[1].asString())) }
+                },
             ),
         )
         try {
@@ -204,6 +212,26 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
         } catch (e: PolyglotException) {
             log("error", "The startup event failed: ${shown(e)}")
         }
+    }
+
+    /** Registers a command or an enum, or says why not: the reason and message of the `CommandError` @kore-bds/core throws for it, on two lines. */
+    private fun registering(register: () -> Unit): String? = try {
+        register()
+        null
+    } catch (e: CommandError) {
+        "${e.reason}\n${e.message}"
+    }
+
+    /**
+     * Runs the plugin's command callback [callback], by its number, as whoever
+     * ran the command, [origin], with [arguments], for the command [name].
+     */
+    fun runCommand(callback: Int, name: String, origin: String, arguments: String): CommandAnswer = try {
+        val answer = org.koremc.settingsJson.parseToJsonElement(commandRunner.execute(callback, origin, arguments, name).asString()) as JsonObject
+        CommandAnswer((answer["status"] as? JsonPrimitive)?.content != "Failure", (answer["message"] as? JsonPrimitive)?.content)
+    } catch (e: PolyglotException) {
+        log("error", "/$name failed: ${shown(e)}")
+        CommandAnswer(false, e.message)
     }
 
     /** Lets the plugin reach [server], the world now open. */
@@ -342,6 +370,13 @@ class Plugins private constructor(
     /** The ticks so far, which a plugin reloaded counts on from. */
     private var ticks = 0L
 
+    /** The commands plugins registered as the server started, which players' clients have until it restarts. */
+    override var commands: List<PluginCommand> = emptyList()
+        private set
+
+    /** The commands as the plugins running now register them, by name: those a reload changed only say so. */
+    private val live = LinkedHashMap<String, PluginCommand>()
+
     /** How deep in plugins' code the server is: a plugin can't reload plugins, its own context among them, while it runs. */
     private var depth = 0
 
@@ -407,9 +442,44 @@ class Plugins private constructor(
 
     private fun chat(player: PluginPlayer, message: String) = JsonObject(mapOf("sender" to playerRef(player), "message" to JsonPrimitive(message)))
 
-    /** Subscribes every plugin to [system]'s startup event, so each one's own subscribers see it. */
+    /** Subscribes every plugin to [system]'s startup event, so each one's own subscribers see it, and keeps the commands they register. */
     fun subscribeTo(system: KoreSystem) {
-        system.beforeEvents.startup.subscribe { event -> inPlugins { running.forEach { it.startup(event.worldRegistry) } } }
+        system.beforeEvents.startup.subscribe { event ->
+            inPlugins { running.forEach { it.startup(event.worldRegistry, event.commandRegistry) } }
+            commands = event.commandRegistry.registered
+            live.clear()
+            commands.forEach { live[it.name] = it }
+        }
+    }
+
+    override fun runCommand(command: PluginCommand, path: List<String>, origin: JsonObject, arguments: JsonArray): CommandAnswer {
+        val plugin = running.find { it.manifest.id == command.plugin } ?: return CommandAnswer(false, "/${command.name}'s plugin, ${command.plugin}, isn't running")
+        val now = live[command.name]?.takeIf { it.plugin == command.plugin }
+            ?: return CommandAnswer(false, "/${command.name} was taken out of ${plugin.manifest.name} as it reloaded: restart the server to see it go")
+        if (!now.sameAs(command)) return CommandAnswer(false, "/${command.name} changed as ${plugin.manifest.name} reloaded: restart the server to use it")
+        val callback = now.root.at(path)?.callback ?: return CommandAnswer(false, "/${command.name} has nothing to run there")
+        return inPlugins { plugin.runCommand(callback, command.name, origin.toString(), arguments.toString()) }
+    }
+
+    /**
+     * Fires the startup event at [plugin], a copy started by a reload, so it
+     * registers its commands again, for the copy's callbacks to run them:
+     * those it changed only change once the server restarts, which it says.
+     * Worlds are set until then, so those it registers are let be.
+     */
+    private fun restart(plugin: Plugin): List<CommandChange> {
+        val others = live.values.filter { it.plugin != plugin.manifest.id }
+        val registry = CommandRegistry(taken = others.map { it.name }.toSet(), known = others.flatMap { it.enums.entries }.associate { it.key to it.value })
+        val worlds = WorldRegistry(ignoring = true)
+        try {
+            inPlugins { plugin.startup(worlds, registry) }
+        } finally {
+            worlds.close()
+            registry.close()
+        }
+        live.entries.removeIf { it.value.plugin == plugin.manifest.id }
+        registry.registered.forEach { live[it.name] = it }
+        return changes(commands.filter { it.plugin == plugin.manifest.id }, registry.registered)
     }
 
     /** Stops the plugins [runs] says don't run, by their IDs, as the world played names those that do. A reload keeps to them too. */
@@ -422,6 +492,9 @@ class Plugins private constructor(
             log.info("Stopped {}: the world \"{}\" doesn't run it", plugin.manifest.name, world)
         }
         running -= stopped.toSet()
+        // Their commands aren't the world's either.
+        commands = commands.filter { command -> stopped.none { it.manifest.id == command.plugin } }
+        live.entries.removeIf { entry -> stopped.any { it.manifest.id == entry.value.plugin } }
     }
 
     /** Starts the plugin [manifest] describes, from [folder], reaching the world if it's open. */
@@ -471,8 +544,12 @@ class Plugins private constructor(
                 // One the world doesn't run, that was running, stops as the rest are seen to.
                 !runs(manifest.id) -> Unit
                 else -> try {
-                    next += start(manifest, each.folder)
-                    outcomes += Reload(manifest.id, manifest.name, manifest.version, if (old != null) Reload.Outcome.RELOADED else Reload.Outcome.LOADED)
+                    val plugin = start(manifest, each.folder)
+                    next += plugin
+                    // The old copy's commands go with it, unless the new one has them.
+                    if (old != null && old.manifest.id != manifest.id) live.entries.removeIf { it.value.plugin == old.manifest.id }
+                    val changed = restart(plugin)
+                    outcomes += Reload(manifest.id, manifest.name, manifest.version, if (old != null) Reload.Outcome.RELOADED else Reload.Outcome.LOADED, changes = changed)
                 } catch (e: PluginException) {
                     old?.let(next::add)
                     outcomes += Reload(manifest.id, manifest.name, manifest.version, Reload.Outcome.FAILED, e.message.orEmpty())
@@ -487,6 +564,7 @@ class Plugins private constructor(
                 replaced -> plugin.close()
                 wants(plugin, null) -> {
                     plugin.close()
+                    live.entries.removeIf { it.value.plugin == plugin.manifest.id }
                     val why = if (found.any { it.folder == plugin.folder }) "the world \"$world\" doesn't run it" else "its folder is gone"
                     outcomes += Reload(plugin.manifest.id, plugin.manifest.name, plugin.manifest.version, Reload.Outcome.STOPPED, why)
                 }

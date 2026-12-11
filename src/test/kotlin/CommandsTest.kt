@@ -78,11 +78,25 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonNull
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.jsonObject
+import org.koremc.command.CommandResult
 import org.koremc.inventory.SlotStack
+import org.koremc.plugin.CommandAnswer
+import org.koremc.plugin.CommandRegistry
+import org.koremc.plugin.PluginCommand
 import org.koremc.plugin.PluginControl
 import org.koremc.plugin.PluginException
 import org.koremc.plugin.PluginManifest
 import org.koremc.plugin.Reload
+import org.koremc.plugin.playerRef
+import org.koremc.protocol.CommandPermission.ADMIN
+import org.koremc.protocol.CommandPermission.ANY
+import org.koremc.protocol.CommandPermission.OWNER
 import org.koremc.world.PrimedTnt
 import org.koremc.world.CartKind
 
@@ -662,6 +676,116 @@ class CommandsTest {
         assertEquals(listOf(CommandMessage("commands.generic.unknown", false, listOf("about"))), steve.output())
         steve.runs("/reload")
         assertEquals(listOf(CommandMessage("commands.generic.unknown", false, listOf("reload"))), steve.output())
+    }
+
+    /** A plugin's commands, registered as plugins register them, with their callbacks by number, and what running them asked. */
+    private inner class PluginCommands : PluginControl {
+        override val manifests = listOf(PluginManifest("cams", "Cams", "", "1.0.0", "index.ts", emptyList()))
+        override val commands: List<PluginCommand>
+        val ran = mutableListOf<Pair<String, List<String>>>()
+        val arguments = mutableListOf<JsonArray>()
+        val origins = mutableListOf<JsonObject>()
+        var answer = CommandAnswer(true, "done")
+
+        init {
+            val registry = CommandRegistry()
+            registry.registerEnum("kore:preset", Json.parseToJsonElement("""["free", "first_person"]"""))
+            listOf(
+                """{ "name": "kore:cam", "description": "Moves cameras", "permissionLevel": "GameDirectors", "cheatsRequired": false,
+                     "mandatoryParameters": [{ "name": "players", "type": "PlayerSelector" }],
+                     "subcommands": [
+                       { "name": "clear", "callback": 1 },
+                       { "name": "set", "mandatoryParameters": [{ "name": "preset", "type": "Enum", "enumName": "kore:preset" }], "callback": 2,
+                         "subcommands": [{ "name": "pos", "mandatoryParameters": [{ "name": "position", "type": "Location" }], "callback": 3,
+                           "subcommands": [{ "name": "rot", "mandatoryParameters": [{ "name": "xRot", "type": "Float" }, { "name": "yRot", "type": "Float" }], "callback": 4 }] }] }] }""",
+                """{ "name": "kore:warp", "description": "Warps", "cheatsRequired": false, "optionalParameters": [{ "name": "place", "type": "String" }], "callback": 5,
+                     "subcommands": [
+                       { "name": "set", "permissionLevel": "Admin", "mandatoryParameters": [{ "name": "spot", "type": "String" }], "callback": 6 },
+                       { "name": "list", "callback": 7 }] }""",
+                """{ "name": "kore:list", "description": "Lists", "cheatsRequired": false, "callback": 8 }""",
+                """{ "name": "kore:shout", "description": "Shouts", "cheatsRequired": false,
+                     "mandatoryParameters": [{ "name": "loud", "type": "Boolean" }, { "name": "at", "type": "BlockLocation" }, { "name": "text", "type": "Message" }], "callback": 9 }""",
+            ).forEach { registry.registerCommand("cams", Json.parseToJsonElement(it).jsonObject) }
+            commands = registry.registered
+        }
+
+        override fun reload(id: String?) = emptyList<Reload>()
+
+        override fun runCommand(command: PluginCommand, path: List<String>, origin: JsonObject, arguments: JsonArray): CommandAnswer {
+            ran += command.name to path
+            this.arguments += arguments
+            origins += origin
+            return answer
+        }
+    }
+
+    @Test
+    fun `plugin commands run their subcommands in subcommands, by their names with and without their namespace, given what was typed`() {
+        val cams = PluginCommands()
+        plugins = cams
+        val (steve, alex) = steveAndAlex()
+
+        steve.runs("/cam Alex set free pos 1.25 2.5 3.75 rot 4 5")
+        assertEquals(listOf(CommandMessage("done", true)), steve.output())
+        steve.runs("/kore:cam @s clear")
+        assertEquals(listOf("kore:cam" to listOf("set", "pos", "rot"), "kore:cam" to listOf("clear")), cams.ran)
+        assertEquals(
+            listOf(
+                JsonArray(listOf(JsonArray(listOf(playerRef(alex.session))), JsonPrimitive("free"), JsonObject(mapOf("x" to JsonPrimitive(1.25f), "y" to JsonPrimitive(2.5f), "z" to JsonPrimitive(3.75f))), JsonPrimitive(4.0), JsonPrimitive(5.0))),
+                JsonArray(listOf(JsonArray(listOf(playerRef(steve.session))))),
+            ),
+            cams.arguments,
+        )
+        assertEquals(JsonObject(mapOf("sourceType" to JsonPrimitive("Entity"), "sourceEntity" to playerRef(steve.session))), cams.origins.first())
+
+        // Kore's /list keeps its name, so the plugin's goes by its namespace alone.
+        assertEquals(emptyList(), commands.map.find("kore:list", OWNER)!!.aliases)
+        assertEquals("list", commands.map.find("list", OWNER)!!.name)
+        assertEquals(listOf("cam"), commands.map.find("kore:cam", OWNER)!!.aliases)
+
+        val console = ConsoleSource(Vec3(0f, 0f, 0f))
+        cams.answer = CommandAnswer(true, null)
+        val shouted = commands.run(console, "shout true ~ ~1 ~ hello there")
+        assertEquals(CommandResult(emptyList(), successes = 1), shouted)
+        assertEquals(
+            JsonArray(listOf(JsonPrimitive(true), JsonObject(mapOf("x" to JsonPrimitive(0), "y" to JsonPrimitive(1), "z" to JsonPrimitive(0))), JsonPrimitive("hello there"))),
+            cams.arguments.last(),
+        )
+        assertEquals(JsonObject(mapOf("sourceType" to JsonPrimitive("Server"))), cams.origins.last())
+        cams.answer = CommandAnswer(false, "not here")
+        assertEquals(listOf(CommandMessage("not here", false)), commands.run(console, "kore:list").messages)
+    }
+
+    @Test
+    fun `a plugin command's subcommand can need more than the command, which is hidden from those who may not run it`() {
+        val cams = PluginCommands()
+        plugins = cams
+        val (steve, alex) = steveAndAlex()
+
+        alex.runs("/warp")
+        alex.runs("/warp home")
+        alex.runs("/warp list")
+        alex.runs("/warp set home")
+        steve.runs("/warp set home")
+        assertEquals(listOf("kore:warp" to emptyList(), "kore:warp" to emptyList(), "kore:warp" to listOf("list"), "kore:warp" to listOf("set")), cams.ran)
+        assertEquals(listOf(JsonArray(listOf(JsonNull)), JsonArray(listOf(JsonPrimitive("home")))), cams.arguments.take(2))
+
+        fun overloads(permission: org.koremc.protocol.CommandPermission) = commands.map.availableTo(permission).commands.single { it.name == "kore:warp" }.overloads.size
+        assertEquals(2, overloads(ANY))
+        assertEquals(3, overloads(ADMIN))
+        assertEquals(listOf("/kore:warp list", "/kore:warp [place: string]"), commands.map.usagesFor(commands.map.find("warp", ANY)!!, ANY))
+        // Only operators may run /cam at all, so it's unknown to everyone else.
+        alex.runs("/cam @s clear")
+        assertEquals(listOf(CommandMessage("commands.generic.unknown", false, listOf("cam"))), alex.output().takeLast(1))
+    }
+
+    @Test
+    fun `about lists the commands a plugin added`() {
+        plugins = PluginCommands()
+        val (steve, _) = steveAndAlex()
+
+        steve.runs("/about cams")
+        assertEquals(CommandMessage("§7Commands: §u/cam§7, §u/warp§7, §u/kore:list§7, §u/shout", true), steve.output().last())
     }
 
     @Test

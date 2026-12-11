@@ -222,6 +222,13 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- Plugins register commands as the server starts, on the startup event's `commandRegistry`: `registerCommand` and
+  `registerEnum`, as Script API's custom commands, but as a tree, where the command and each subcommand have their own
+  parameters, subcommands, callback, permission level and whether they're cheats, as `/camera` does. Each command goes by
+  its name without its namespace too, unless something else has it, and players only see what they may run. Parameters take
+  Script API's types and Kore's own, `Message`, `Json` and `BlockLocation`. A reloaded plugin registers its commands again,
+  so they run its new code, and `/reload` says which it edited, added or took out, which need a restart. `/about <plugin>`
+  lists a plugin's commands. A command's usage shows its keywords, like a subcommand's, as words
 - Kore's own commands, which `koreCommands` in kore.json can switch off one by one: `/about`, for the Kore and Minecraft
   versions the server runs and its plugins, or one plugin by its ID, with its version, authors and description; and `/reload`,
   for operators and the console, which reloads every plugin from the plugins folder, `/reload all` too, or one by its ID,

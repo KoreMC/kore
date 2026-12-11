@@ -29,13 +29,17 @@ class WorldNameError(name: String) : IllegalArgumentException("\"$name\" can't b
  * once there, has the last word: what a plugin registers is what a world
  * without one starts from, and what its config.json is missing.
  */
-class WorldRegistry {
+class WorldRegistry(
+    /** Whether it lets worlds be registered, but keeps none: as a plugin reloads, as the worlds are set until the server restarts. */
+    private val ignoring: Boolean = false,
+) {
     private val worlds = LinkedHashMap<String, WorldOptions>()
     private var open = true
 
     /** Registers the world called [name], to start with [options]. Only during the startup event, and once a world. */
     fun registerWorld(name: String, options: WorldOptions = WorldOptions()) {
         if (!open) throw WorldInvalidRegistryError()
+        if (ignoring) return
         if (name.isBlank() || name.any { it in NOT_IN_FOLDER_NAMES }) throw WorldNameError(name)
         if (name in worlds) throw WorldAlreadyRegisteredError(name)
         worlds[name] = options
@@ -51,7 +55,7 @@ class WorldRegistry {
 }
 
 /** What the startup event gives its subscribers: the registries that only take what's registered while the server starts. */
-class StartupEvent(val worldRegistry: WorldRegistry)
+class StartupEvent(val worldRegistry: WorldRegistry, val commandRegistry: CommandRegistry = CommandRegistry())
 
 /** Subscribes to the startup event, which fires once as the server starts, before it opens any world. */
 class StartupBeforeEventSignal {
@@ -70,7 +74,7 @@ class StartupBeforeEventSignal {
      * with what was registered.
      */
     fun fire(): StartupEvent {
-        val event = StartupEvent(WorldRegistry())
+        val event = StartupEvent(WorldRegistry(), CommandRegistry())
         try {
             for (callback in callbacks) {
                 try {
@@ -81,6 +85,7 @@ class StartupBeforeEventSignal {
             }
         } finally {
             event.worldRegistry.close()
+            event.commandRegistry.close()
         }
         return event
     }

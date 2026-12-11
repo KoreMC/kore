@@ -1,7 +1,18 @@
 package org.koremc.plugin
 
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonObject
+
 /** What came of reloading one plugin, by its [id] and [name]: [why], for one that failed or stopped. */
-data class Reload(val id: String, val name: String, val version: String, val outcome: Outcome, val why: String = "") {
+data class Reload(
+    val id: String,
+    val name: String,
+    val version: String,
+    val outcome: Outcome,
+    val why: String = "",
+    /** The commands the reload edited, added or took out, which only a restart brings in. */
+    val changes: List<CommandChange> = emptyList(),
+) {
     enum class Outcome {
         /** Running again, from its files as they are now. */
         RELOADED,
@@ -31,6 +42,17 @@ interface PluginControl {
      * @throws PluginException for a plugin there isn't, or reloading from a plugin.
      */
     fun reload(id: String? = null): List<Reload>
+
+    /** The commands plugins registered as the server started, which are the commands until it restarts. */
+    val commands: List<PluginCommand> get() = emptyList()
+
+    /**
+     * Runs [command]'s callback, for the subcommand the words of [path]
+     * pick, as whoever ran it, [origin], with [arguments], as plugins are
+     * given them. A command a reload changed or took out only says so.
+     */
+    fun runCommand(command: PluginCommand, path: List<String>, origin: JsonObject, arguments: JsonArray): CommandAnswer =
+        CommandAnswer(false, "/${command.name}'s plugin isn't running")
 
     companion object {
         /** No plugins, and nothing to reload them from. */

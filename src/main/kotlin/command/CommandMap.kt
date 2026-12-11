@@ -27,11 +27,17 @@ class CommandMap(val commands: List<Command>, private val allowCheats: Boolean) 
     /** The commands someone with [permission] may run, by name. */
     fun runnableBy(permission: CommandPermission): List<Command> = commands.filter { mayRun(it, permission) }.sortedBy { it.name }
 
+    /** How `/help` shows the ways to write [command] that someone with [permission] may. */
+    fun usagesFor(command: Command, permission: CommandPermission): List<String> = command.usages { mayRun(command, it, permission) }
+
     /** The command called [name], or going by it, if someone with [permission] may run it. */
     fun find(name: String, permission: CommandPermission): Command? = byName[name.lowercase()]?.takeIf { it.permission <= permission }
 
-    private fun mayRun(command: Command, permission: CommandPermission) =
-        command.permission <= permission && (!command.cheat || allowCheats || permission >= CommandPermission.OWNER)
+    private fun mayRun(command: Command, permission: CommandPermission) = command.overloads.any { mayRun(command, it, permission) }
+
+    /** Whether someone with [permission] may write [command] as [overload]: they need its permission, and a cheat needs cheats on. */
+    private fun mayRun(command: Command, overload: Overload, permission: CommandPermission) =
+        (overload.permission ?: command.permission) <= permission && (!(overload.cheat ?: command.cheat) || allowCheats || permission >= CommandPermission.OWNER)
 
     /**
      * Runs [line], like `/gamemode creative` (the slash is optional), for
@@ -49,12 +55,15 @@ class CommandMap(val commands: List<Command>, private val allowCheats: Boolean) 
 
         var furthest: SyntaxError? = null
         for (overload in command.overloads) {
+            // A way to write it they may not is as unknown to them, as a subcommand only operators may run is to the rest.
+            if ((overload.permission ?: command.permission) > source.permission) continue
             val values = try {
                 parse(overload, CommandReader(text, reader.cursor))
             } catch (e: SyntaxError) {
                 if (furthest == null || e.start > furthest.start) furthest = e
                 continue
             }
+            if (!mayRun(command, overload, source.permission)) return failed("commands.generic.disabled")
             val call = CommandCall(source, values)
             try {
                 overload.run(call)
@@ -63,7 +72,7 @@ class CommandMap(val commands: List<Command>, private val allowCheats: Boolean) 
             }
             return CommandResult(call.messages, call.successes)
         }
-        val error = checkNotNull(furthest) { "/${command.name} has no way to write it" }
+        val error = furthest ?: return failed("commands.generic.unknown", name)
         val before = text.substring(maxOf(0, error.start - SYNTAX_ERROR_CONTEXT), error.start)
         val after = text.substring(error.end, minOf(text.length, error.end + SYNTAX_ERROR_CONTEXT))
         return failed("commands.generic.syntax", before, text.substring(error.start, error.end), after)
@@ -88,9 +97,9 @@ class CommandMap(val commands: List<Command>, private val allowCheats: Boolean) 
      * its name, and each word once.
      */
     fun availableTo(permission: CommandPermission): AvailableCommands =
-        available.getOrPut(permission) { describe(runnableBy(permission).filter { it.sentToClients }) }
+        available.getOrPut(permission) { describe(runnableBy(permission).filter { it.sentToClients }, permission) }
 
-    private fun describe(commands: List<Command>): AvailableCommands {
+    private fun describe(commands: List<Command>, permission: CommandPermission): AvailableCommands {
         val words = LinkedHashMap<String, Int>()
         val enums = LinkedHashMap<String, CommandEnum>()
         val softEnums = LinkedHashMap<String, SoftEnum>()
@@ -106,7 +115,7 @@ class CommandMap(val commands: List<Command>, private val allowCheats: Boolean) 
             // A command's other names go in an enum with its own, or the client stops showing the one it was given.
             val aliases = if (command.aliases.isEmpty()) -1 else enumIndex("${command.name.replaceFirstChar(Char::uppercaseChar)}Aliases", listOf(command.name) + command.aliases)
             // The client can't take a number with a suffix, so the ways to write a command with one are left to Kore.
-            val overloads = command.overloads.filter { overload -> overload.params.none { it.type is SuffixedIntType } }.map { overload ->
+            val overloads = command.overloads.filter { overload -> overload.params.none { it.type is SuffixedIntType } && mayRun(command, overload, permission) }.map { overload ->
                 overload.params.map { param ->
                     when (val type = param.type) {
                         is EnumType -> CommandParameter(param.name, CommandParameter.VALID or CommandParameter.ENUM or enumIndex(type.name, type.values), param.optional)

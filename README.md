@@ -137,14 +137,16 @@ world.beforeEvents.playerBreakBlock.subscribe((event) => {
 system.runInterval(() => world.sendMessage('Remember to vote!'), 20 * 60 * 10);
 ```
 
-So far there are the `chatSend`, `playerBreakBlock`, `playerPlaceBlock`, `playerJoin`, `playerSpawn` and `playerLeave` events, `system.run`, `runTimeout` and `runInterval`, and players' and blocks' basics. [`@kore-bds/core`'s README](https://www.npmjs.com/package/@kore-bds/core) lists them all.
+Plugins register commands at startup too, on `commandRegistry`, as Script API's custom commands are, but with subcommands that can have their own, as `/camera` does, each with its own parameters, callback and permission level, and Kore's `Message`, `Json` and `BlockLocation` parameter types besides Script API's.
+
+So far there are the `chatSend`, `playerBreakBlock`, `playerPlaceBlock`, `playerJoin`, `playerSpawn` and `playerLeave` events, `system.run`, `runTimeout` and `runInterval`, commands, and players' and blocks' basics. [`@kore-bds/core`'s README](https://www.npmjs.com/package/@kore-bds/core) lists them all.
 
 A world's `config.json` takes over from what was registered once it's there, and its `plugins` list stops the plugins it doesn't name. Plugins run on GraalJS, interpreted on a plain JDK, so they start in a second or two.
 
 Kore has two commands of its own, which `koreCommands` in `kore.json` can take away:
 
 - `/about` says the server runs on Kore, which version, and the plugins running. `/about <plugin>` shows one, by the `id` in its `plugin.json`: its name, version, authors and description. Anyone can run it.
-- `/reload` reloads every plugin from `plugins/` as it is now, without touching the world: plugins added since start, and those taken away stop. `/reload <plugin>` reloads one, and `/reload all` is every one. A plugin's new copy only takes over once it's started, so one with a mistake carries on as it was, and the command says why. Operators and the console can run it. A reloaded plugin reaches the world straight away, but its startup event doesn't fire again, as the worlds are already registered.
+- `/reload` reloads every plugin from `plugins/` as it is now, without touching the world: plugins added since start, and those taken away stop. `/reload <plugin>` reloads one, and `/reload all` is every one. A plugin's new copy only takes over once it's started, so one with a mistake carries on as it was, and the command says why. Operators and the console can run it. A reloaded plugin reaches the world straight away, and its startup event fires again, so its commands run its new code. Players' clients keep the commands the server started with, so `/reload` says which commands it edited, added or took out, which wait for a restart.
 
 ### 🔑 The Operator Key
 
