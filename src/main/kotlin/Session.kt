@@ -5629,7 +5629,6 @@ class Session(
         showSavedEffects()
         log.info("{} joined the game", player?.displayName)
         announceJoin()
-        events.playerJoined(this)
         events.playerSpawned(this, initial = true)
         loaded()
     }

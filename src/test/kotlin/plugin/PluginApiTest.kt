@@ -138,8 +138,8 @@ class PluginApiTest {
         val plugins = load(
             "watcher" to """
                 import { world, GameMode } from '@kore-bds/core';
-                world.afterEvents.playerJoin.subscribe(({ playerId, playerName }) => world.sendMessage(`joined ${'$'}{playerName} ${'$'}{playerId}`));
                 world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
+                    if (initialSpawn) world.sendMessage(`joined ${'$'}{player.name} ${'$'}{player.id}`);
                     const { x, y, z } = player.location;
                     player.sendMessage(`welcome ${'$'}{player.name} at ${'$'}{x} ${'$'}{y} ${'$'}{z} in ${'$'}{player.getGameMode()}, op ${'$'}{player.isOperator()}, first ${'$'}{initialSpawn}`);
                     player.setGameMode(GameMode.Creative);
@@ -158,7 +158,6 @@ class PluginApiTest {
             """.trimIndent(),
         )
 
-        plugins.playerJoined(steve)
         plugins.playerSpawned(steve, initial = true)
         assertEquals(listOf("joined Steve 1"), told())
         assertEquals("welcome Steve at 1.5 -60 2.5 in Survival, op true, first true", steve.shown.single().message)
@@ -228,7 +227,7 @@ class PluginApiTest {
             "reach" to """
                 import { world, BlockPermutation, InvalidEntityError, LocationOutOfWorldBoundariesError } from '@kore-bds/core';
                 const caught = (attempt) => { try { attempt(); return 'none'; } catch (e) { return e.constructor.name; } };
-                world.afterEvents.playerJoin.subscribe(() => {
+                world.afterEvents.playerSpawn.subscribe(() => {
                     const overworld = world.getDimension('overworld');
                     const block = overworld.getBlock({ x: 5.7, y: -61, z: -2.2 });
                     block.setType('stone');
@@ -247,7 +246,7 @@ class PluginApiTest {
             """.trimIndent(),
         )
 
-        plugins.playerJoined(steve)
+        plugins.playerSpawned(steve, initial = true)
         assertEquals("minecraft:dirt", server.blocks[BlockPos(5, -61, -3)])
         assertEquals(
             listOf(

@@ -504,7 +504,6 @@ class SessionTest {
     private fun playerLoads(screenFirst: Boolean) {
         val heard = mutableListOf<String>()
         events = object : ServerEvents {
-            override fun playerJoined(player: PluginPlayer) { heard += "join" }
             override fun playerSpawned(player: PluginPlayer, initial: Boolean) { heard += "spawn" }
             override fun playerLoaded(player: PluginPlayer) { heard += "load ${player.name}" }
         }
@@ -516,11 +515,11 @@ class SessionTest {
             clientSends(setLocalPlayerAsInitialised(runtimeId = 7))
         } else {
             clientSends(setLocalPlayerAsInitialised(runtimeId = 7))
-            assertEquals(listOf("join", "spawn"), heard, "not before their loading screen closes")
+            assertEquals(listOf("spawn"), heard, "not before their loading screen closes")
             clientSends(loadingScreen(type = 2))
         }
         clientSends(loadingScreen(type = 2))
-        assertEquals(listOf("join", "spawn", "load Steve"), heard)
+        assertEquals(listOf("spawn", "load Steve"), heard)
     }
 
     @Test

@@ -400,8 +400,6 @@ class Plugins private constructor(
         inPlugins { running.toList().forEach(Plugin::tick) }
     }
 
-    override fun playerJoined(player: PluginPlayer) = after("playerJoin", idAndName(player.entityId, player.name))
-
     override fun playerSpawned(player: PluginPlayer, initial: Boolean) =
         after("playerSpawn", JsonObject(mapOf("player" to playerRef(player), "initialSpawn" to JsonPrimitive(initial))))
 

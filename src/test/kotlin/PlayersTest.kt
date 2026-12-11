@@ -1444,10 +1444,9 @@ class PlayersTest {
     }
 
     @Test
-    fun `plugins hear players join, spawn, chat and leave, and can keep a chat message from going out`() {
+    fun `plugins hear players spawn, chat and leave, and can keep a chat message from going out`() {
         val heard = mutableListOf<String>()
         events = object : ServerEvents {
-            override fun playerJoined(player: PluginPlayer) { heard += "joined ${player.name}" }
             override fun playerSpawned(player: PluginPlayer, initial: Boolean) { heard += "spawned ${player.name} $initial" }
             override fun chatting(player: PluginPlayer, message: String) = (message != "secret").also { heard += "chatting $message" }
             override fun chatted(player: PluginPlayer, message: String) { heard += "chatted $message" }
@@ -1465,7 +1464,7 @@ class PlayersTest {
         alex.session.leave()
 
         assertEquals(
-            listOf("joined Steve", "spawned Steve true", "joined Alex", "spawned Alex true", "chatting secret", "chatting hello", "chatted hello", "leaving Alex", "left 2 Alex"),
+            listOf("spawned Steve true", "spawned Alex true", "chatting secret", "chatting hello", "chatted hello", "leaving Alex", "left 2 Alex"),
             heard,
         )
     }

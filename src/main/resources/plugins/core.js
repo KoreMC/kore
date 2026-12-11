@@ -643,7 +643,7 @@
     }
 
     const BEFORE = ["chatSend", "playerBreakBlock", "playerLeave", "playerPlaceBlock"];
-    const AFTER = ["chatSend", "playerBreakBlock", "playerJoin", "playerLeave", "playerLoad", "playerPlaceBlock", "playerSpawn"];
+    const AFTER = ["chatSend", "playerBreakBlock", "playerLeave", "playerLoad", "playerPlaceBlock", "playerSpawn"];
     function signals(names) {
         const all = {};
         for (const name of names) all[name] = new WorldEventSignal(making);

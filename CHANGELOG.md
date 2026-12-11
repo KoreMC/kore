@@ -223,7 +223,9 @@ Each release, newest first, with the client version it's for. What's done since 
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
 - A `playerLoad` event for plugins, once a player who joined has finished loading: their loading screen has closed, after
-  `playerJoin` and `playerSpawn`
+  `playerSpawn`
+- No `playerJoin` event for plugins: in Kore it came as a player first spawned, with only their ID and name, where
+  `playerSpawn` with `initialSpawn` gives the player
 - Players' components for plugins, by `getComponent`, as in Script API, starting with Kore's own flight component: whether
   a player may fly, which a plugin can let a survival player do or stop a creative one doing until their game mode changes,
   whether they're flying, and how fast, across and up and down. A player can't start flying unless they may now
