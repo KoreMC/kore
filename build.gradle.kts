@@ -1,3 +1,5 @@
+import java.util.zip.ZipFile
+
 plugins {
     kotlin("jvm") version "2.4.20"
     kotlin("plugin.serialization") version "2.4.20"
@@ -33,6 +35,10 @@ dependencies {
 
     // JLine, so commands typed at the console keep their own line below what the server logs
     implementation("org.jline:jline:3.30.17")
+
+    // GraalJS, which runs plugins: modern JavaScript, sandboxed from the server, in pure Java
+    implementation("org.graalvm.polyglot:polyglot:25.6.5.1")
+    implementation("org.graalvm.polyglot:js-community:25.6.5.1")
 }
 
 kotlin {
@@ -75,11 +81,45 @@ application {
     mainClass = "org.koremc.MainKt"
 }
 
+/**
+ * Every library's services, as META-INF/services lists them, each file
+ * merged across the libraries: a jar of everything keeps one of each file,
+ * and GraalJS finds JavaScript, and the regular expressions it runs on, by
+ * services of the same name in different jars.
+ */
+val mergeServices = tasks.register("mergeServices") {
+    val jars = configurations.runtimeClasspath.map { files -> files.filter { it.name.endsWith(".jar") } }
+    inputs.files(jars)
+    val output = layout.buildDirectory.dir("merged-services")
+    outputs.dir(output)
+    doLast {
+        val merged = sortedMapOf<String, LinkedHashSet<String>>()
+        for (jar in jars.get()) {
+            ZipFile(jar).use { zip ->
+                for (entry in zip.entries()) {
+                    if (entry.isDirectory || !entry.name.startsWith("META-INF/services/")) continue
+                    val lines = zip.getInputStream(entry).bufferedReader().readLines().map { it.substringBefore('#').trim() }.filter { it.isNotEmpty() }
+                    merged.getOrPut(entry.name) { LinkedHashSet() } += lines
+                }
+            }
+        }
+        val root = output.get().asFile
+        root.deleteRecursively()
+        for ((name, lines) in merged) root.resolve(name).apply { parentFile.mkdirs() }.writeText(lines.joinToString("\n", postfix = "\n"))
+    }
+}
+
 // The jar is the whole server: Kore, what it runs on, and the game data from data/, to run with java -jar wherever it's put.
 tasks.jar {
     // The console reaches the terminal through native code, which Java asks the jar to allow.
-    manifest { attributes("Main-Class" to application.mainClass, "Implementation-Version" to version, "Enable-Native-Access" to "ALL-UNNAMED") }
-    from(configurations.runtimeClasspath.map { files -> files.map { if (it.isDirectory) it else zipTree(it) } })
+    // GraalJS's jars hold classes for newer Javas apart, which only a multi-release jar reads.
+    manifest {
+        attributes("Main-Class" to application.mainClass, "Implementation-Version" to version, "Enable-Native-Access" to "ALL-UNNAMED", "Multi-Release" to "true")
+    }
+    dependsOn(mergeServices)
+    // The services merged first, so they win over each jar's own.
+    from(mergeServices)
+    from(configurations.runtimeClasspath.map { files -> files.filter { it.isDirectory || it.name.endsWith(".jar") }.map { if (it.isDirectory) it else zipTree(it) } })
     from("data") { into("data") }
     // A signed library's signatures don't hold for a jar of everything.
     exclude("META-INF/*.SF", "META-INF/*.DSA", "META-INF/*.RSA")

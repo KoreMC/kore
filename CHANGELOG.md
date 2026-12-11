@@ -212,9 +212,14 @@ Each release, newest first, with the client version it's for. What's done since 
 - Kore's server-wide settings are plain JSON in `kore.json`, grouped and without the comments, which the README
   explains instead. A `kore.jsonc` moves over by itself, kept as `kore.jsonc.old`: its network settings go under
   `network`, and its flat world preset and features become a world's `config.json`
-- Plugins can register worlds as the server starts, shaped after Script API: `system.beforeEvents.startup` gives
-  `worldRegistry.registerWorld(name, options)`, as custom dimensions are registered. `@kore-bds/core` types it for
-  TypeScript plugins; Kore runs them once it has a plugin loader
+- Plugins, in TypeScript or JavaScript, each a folder in `plugins/` with a `plugin.json`, run on GraalJS, with their
+  types stripped by Sucrase as they load, so `main` runs as written. Each runs sandboxed, with no reach into Java, files,
+  threads or the other plugins, and imports `@kore-bds/core` and its own files, JSON included. One that fails to load is
+  left out, saying why, and the rest run. What they log goes to the console under their names
+- Plugins register worlds as the server starts, shaped after Script API: `system.beforeEvents.startup` gives
+  `worldRegistry.registerWorld(name, options)`, as custom dimensions are registered, throwing Script API style errors
+  for a world registered twice, a name a folder can't have, or options a world can't have. `@kore-bds/core` types it.
+  A world's `plugins` list stops the plugins it doesn't name
 - Every vanilla biome is known by its number, from BDS 1.26.70's biome table, for a world's `biome`
 - Sponges, ported from Basalt: a dry one put down, or with water coming beside it, takes up to 64 blocks of water
   around it, seven steps out, emptying blocks holding water too, and turns wet, with drops rising from it and the sound

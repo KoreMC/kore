@@ -96,7 +96,37 @@ Kore writes three kinds of settings file on first run:
 
   The seed, generator, flat preset and biome only matter when the world is first made. Kore plays the world named by `level-name` in `server.properties`.
 
-Plugins register worlds and their settings at startup, typed by [`@kore-bds/core`](https://www.npmjs.com/package/@kore-bds/core), shaped after Script API.
+### 🧩 Plugins
+
+Plugins are written in TypeScript or JavaScript, against an API shaped after Script API's `@minecraft/server`, typed by [`@kore-bds/core`](https://www.npmjs.com/package/@kore-bds/core). Each one is a folder in `plugins/` with a `plugin.json`:
+
+```json
+{
+	"id": "example-plugin",
+	"name": "Example Plugin",
+	"version": [1, 0, 0],
+	"main": "src/index.ts",
+	"authors": ["You"]
+}
+```
+
+Kore runs `main` as it is, stripping TypeScript's types as it loads it, so there's no build step. A plugin imports `@kore-bds/core`, and its own files by relative paths, with or without their extensions, JSON included. Each plugin runs in a sandbox of its own: it can't reach Java, the server's files, the network or other plugins. A plugin that fails to load is left out, saying why, and the rest still run.
+
+So far, plugins register worlds as the server starts, before it opens any of them:
+
+```ts
+import { Difficulty, GameMode, Generator, system } from '@kore-bds/core';
+
+system.beforeEvents.startup.subscribe(({ worldRegistry }) => {
+	worldRegistry.registerWorld('Bedrock level', {
+		gameMode: GameMode.Survival,
+		difficulty: Difficulty.Peaceful,
+		generator: Generator.Flat,
+	});
+});
+```
+
+A world's `config.json` takes over from what was registered once it's there, and its `plugins` list stops the plugins it doesn't name. Plugins run on GraalJS, interpreted on a plain JDK, so they start in a second or two.
 
 ### 🔑 The Operator Key
 
@@ -121,6 +151,7 @@ Packages leave out the common root, so `org.koremc.network` lives in `src/main/k
 | [`storage`](src/main/kotlin/storage) | Saving and loading worlds and players as the game does |
 | [`inventory`](src/main/kotlin/inventory) | Players' inventories, item stack requests, crafting and workstations |
 | [`command`](src/main/kotlin/command) | Commands, selectors, operators and the console |
+| [`plugin`](src/main/kotlin/plugin) | Loading plugins, running them on GraalJS, and the API they reach the server by |
 
 [`Session.kt`](src/main/kotlin/Session.kt) takes each player from login into the game, and [`Main.kt`](src/main/kotlin/Main.kt) wires it all together.
 [`src/tools`](src/tools/kotlin) holds the tools for updating Kore to a new release of the game, kept out of the server's jar; [CONTRIBUTING.md](CONTRIBUTING.md#updating-to-a-new-release) says how to use them.

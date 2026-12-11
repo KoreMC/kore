@@ -31,6 +31,7 @@ import org.koremc.network.rtc.verifiedClientKey
 import org.koremc.registry.ItemStacks
 import org.koremc.registry.VanillaData
 import org.koremc.plugin.KoreSystem
+import org.koremc.plugin.Plugins
 import org.koremc.storage.WorldSettings
 import org.koremc.storage.WorldStorage
 import org.slf4j.LoggerFactory
@@ -93,6 +94,7 @@ fun main() {
     val peers = Peers()
     // What plugins reach of the server: they subscribe to its startup event as they load, which fires before any world is opened.
     val system = KoreSystem()
+    val plugins = Plugins.load(config.pluginsDirectory).also { it.subscribeTo(system) }
     val items = ItemStacks(vanilla.items, vanilla.creative, vanilla.blocks)
     // Plugins register their worlds, with the settings each starts with, before any is opened.
     val registered = system.beforeEvents.startup.fire().worldRegistry.registered
@@ -105,6 +107,8 @@ fun main() {
         log.error(e.message)
         exitProcess(1)
     }
+    // A world's config.json can name the plugins that run in it: the rest stop.
+    plugins.keepOnly(world::runsPlugin, config.level)
     registered.keys.filter { it != config.level }.takeIf { it.isNotEmpty() }?.let {
         log.info("Plugins registered {} too: Kore plays only {}, the level-name in {}, so far", it.joinToString(), config.level, SERVER_PROPERTIES)
     }
@@ -149,6 +153,7 @@ fun main() {
         if (!closed.compareAndSet(false, true)) return
         runCatching { loop.submit(sessions::shutDown).get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.onFailure { log.error("Couldn't save the world as the server stopped", it) }
         storage.close()
+        plugins.close()
         log.info("Saved the world")
     }
 

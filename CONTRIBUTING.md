@@ -147,6 +147,18 @@ Mojang publishes what changes with each release, and these Gradle tasks read it:
 
 The first three fetch what they read into `build/mojang/`.
 
+### Updating Sucrase
+
+Plugins' TypeScript has its types stripped by [Sucrase](https://github.com/alangpierce/sucrase), bundled into `src/main/resources/plugins/sucrase.js` from `src/tools/sucrase/entry.js`. To move to a newer Sucrase, in an empty folder outside the repository:
+
+```sh
+npm init -y
+npm install sucrase@3 esbuild
+npx esbuild path/to/kore/src/tools/sucrase/entry.js --bundle --minify --format=iife --platform=neutral --main-fields=main,module --target=es2022 --outfile=path/to/kore/src/main/resources/plugins/sucrase.js
+```
+
+Then update the versions in `src/main/resources/plugins/SUCRASE-LICENSE`, and run the tests: `PluginsTest` runs TypeScript plugins through it.
+
 ## Pull Request Process
 
 1. **Fork** `KoreMC/kore`. KoreMC organization members can push branches to the main repository instead.

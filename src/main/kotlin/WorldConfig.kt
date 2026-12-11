@@ -83,6 +83,67 @@ data class WorldOptions(
         require(maxPlayers == null || maxPlayers > 0) { "maxPlayers must be above 0, not $maxPlayers" }
         require(biome == null || biomeId(biome) != null) { "there's no biome called $biome" }
     }
+
+    companion object {
+        /** The settings a world has, by the names config.json and `registerWorld` give them. */
+        val KEYS = listOf("gameMode", "difficulty", "maxPlayers", "seed", "generator", "flatPreset", "biome", "experiments", "plugins", "features")
+
+        /**
+         * What [json] says of a world, as config.json and `registerWorld`
+         * write it, each setting left out, or null, left unset. The game's
+         * systems it doesn't switch are as [features] has them. A setting
+         * Kore can't read, or doesn't know, is an [IllegalArgumentException]
+         * saying what's wrong.
+         */
+        fun parse(json: JsonObject, features: Features = Features()): WorldOptions {
+            fun wrong(key: String, why: String): Nothing = throw IllegalArgumentException("$key $why")
+            fun text(key: String): String? = when (val value = json[key]) {
+                null, JsonNull -> null
+                is JsonPrimitive -> value.contentOrNull?.takeIf { value.isString } ?: wrong(key, "must be text, not $value")
+                else -> wrong(key, "must be text, not $value")
+            }
+            fun texts(key: String): List<String>? = when (val value = json[key]) {
+                null, JsonNull -> null
+                is JsonArray -> value.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: wrong(key, "must be a list of text, not $value") }
+                else -> wrong(key, "must be a list of text, not $value")
+            }
+            json.keys.firstOrNull { it !in KEYS }?.let { wrong(it, "isn't a setting a world has: they're ${KEYS.joinToString()}") }
+            val gameMode = text("gameMode")?.let { name ->
+                GAME_MODES.entries.find { it.key.equals(name, ignoreCase = true) }?.value ?: wrong("gameMode", "can't be \"$name\": it's one of ${GAME_MODES.keys.joinToString()}")
+            }
+            val difficulty = text("difficulty")?.let { name ->
+                Difficulty.entries.find { it.name.equals(name, ignoreCase = true) } ?: wrong("difficulty", "can't be \"$name\": it's one of ${Difficulty.entries.joinToString { it.title }}")
+            }
+            val maxPlayers = when (val value = json["maxPlayers"]) {
+                null, JsonNull -> null
+                else -> (value as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it > 0 } ?: wrong("maxPlayers", "must be a whole number above 0, not $value")
+            }
+            val seed = when (val value = json["seed"]) {
+                null, JsonNull -> null
+                is JsonPrimitive -> value.takeUnless { it.isString }?.longOrNull ?: value.content.takeIf { value.isString }?.let(::seedOf)
+                    ?: wrong("seed", "must be a whole number, or text, not $value")
+                else -> wrong("seed", "must be a whole number, or text, not $value")
+            }
+            val generator = text("generator")?.let { name ->
+                WorldGenerator.named(name) ?: wrong("generator", "can't be \"$name\": it's one of ${WorldGenerator.entries.joinToString { it.title }}")
+            }
+            val preset = text("flatPreset")?.let { name ->
+                FlatPreset.named(name) ?: wrong("flatPreset", "can't be \"$name\": the game's are ${FlatPreset.entries.joinToString { "\"${it.title}\"" }}")
+            }
+            val biome = text("biome")?.also { if (biomeId(it) == null) wrong("biome", "can't be \"$it\": there's no biome called that") }
+            val switched = json["features"]?.takeUnless { it == JsonNull }?.let {
+                val given = it as? JsonObject ?: wrong("features", "must be an object of the game's systems, each true or false, not $it")
+                try {
+                    settingsJson.decodeFromJsonElement(Features.serializer(), filledIn(given, settingsJson.encodeToJsonElement(Features.serializer(), features).jsonObject))
+                } catch (e: SerializationException) {
+                    wrong("features", "aren't what Kore can read: ${e.message}")
+                } catch (e: IllegalArgumentException) {
+                    wrong("features", "must each be true or false")
+                }
+            }
+            return WorldOptions(gameMode, difficulty, maxPlayers, seed, generator, preset, biome, texts("experiments"), texts("plugins"), switched)
+        }
+    }
 }
 
 /**
@@ -154,61 +215,22 @@ data class WorldConfig(
 
         /**
          * What [json], from [file], says, each setting left out kept as
-         * [base] has it. A setting Kore can't read, or one it doesn't know,
-         * is an error, so that a mistake in the file isn't lost.
+         * [base] has it, and the most players and biome cleared by null. A
+         * setting Kore can't read, or one it doesn't know, is an error, so
+         * that a mistake in the file isn't lost.
          */
         fun read(json: JsonObject, base: WorldConfig, file: Path): WorldConfig {
-            fun wrong(key: String, why: String): Nothing = throw IllegalStateException("$file: $key $why")
-            fun text(key: String): String? = when (val value = json[key]) {
-                null, JsonNull -> null
-                is JsonPrimitive -> value.contentOrNull?.takeIf { value.isString } ?: wrong(key, "must be text, not $value")
-                else -> wrong(key, "must be text, not $value")
+            val options = try {
+                WorldOptions.parse(json, base.features)
+            } catch (e: IllegalArgumentException) {
+                throw IllegalStateException("$file: ${e.message}", e)
             }
-            fun texts(key: String): List<String>? = when (val value = json[key]) {
-                null, JsonNull -> null
-                is JsonArray -> value.map { (it as? JsonPrimitive)?.takeIf { p -> p.isString }?.content ?: wrong(key, "must be a list of text, not $value") }
-                else -> wrong(key, "must be a list of text, not $value")
-            }
-            json.keys.firstOrNull { it !in KEYS }?.let { wrong(it, "isn't a setting a world has: they're ${KEYS.joinToString()}") }
-            val gameMode = text("gameMode")?.let { name ->
-                GAME_MODES.entries.find { it.key.equals(name, ignoreCase = true) }?.value ?: wrong("gameMode", "can't be \"$name\": it's one of ${GAME_MODES.keys.joinToString()}")
-            }
-            val difficulty = text("difficulty")?.let { name ->
-                Difficulty.entries.find { it.name.equals(name, ignoreCase = true) } ?: wrong("difficulty", "can't be \"$name\": it's one of ${Difficulty.entries.joinToString { it.title }}")
-            }
-            val maxPlayers = when (val value = json["maxPlayers"]) {
-                null, JsonNull -> null
-                else -> (value as? JsonPrimitive)?.takeUnless { it.isString }?.intOrNull?.takeIf { it > 0 } ?: wrong("maxPlayers", "must be a whole number above 0, not $value")
-            }
-            val seed = when (val value = json["seed"]) {
-                null, JsonNull -> null
-                is JsonPrimitive -> value.longOrNull ?: value.content.takeIf { value.isString }?.let(::seedOf) ?: wrong("seed", "must be a number, or text, not $value")
-                else -> wrong("seed", "must be a number, or text, not $value")
-            }
-            val generator = text("generator")?.let { name ->
-                WorldGenerator.named(name) ?: wrong("generator", "can't be \"$name\": it's one of ${WorldGenerator.entries.joinToString { it.title }}")
-            }
-            val preset = text("flatPreset")?.let { name ->
-                FlatPreset.named(name) ?: wrong("flatPreset", "can't be \"$name\": the game's are ${FlatPreset.entries.joinToString { "\"${it.title}\"" }}")
-            }
-            val biome = text("biome")?.also { if (biomeId(it) == null) wrong("biome", "can't be \"$it\": there's no biome called that") }
-            val features = json["features"]?.takeUnless { it == JsonNull }?.let {
-                try {
-                    settingsJson.decodeFromJsonElement(Features.serializer(), filledIn(it.jsonObject, settingsJson.encodeToJsonElement(Features.serializer(), base.features).jsonObject))
-                } catch (e: SerializationException) {
-                    wrong("features", "aren't what Kore can read: ${e.message}")
-                } catch (e: IllegalArgumentException) {
-                    wrong("features", "must be an object of the game's systems, each true or false")
-                }
-            }
-            return WorldConfig(
-                gameMode ?: base.gameMode, difficulty ?: base.difficulty, if ("maxPlayers" in json) maxPlayers else base.maxPlayers, seed ?: base.seed,
-                generator ?: base.generator, preset ?: base.flatPreset, if ("biome" in json) biome else base.biome, texts("experiments") ?: base.experiments,
-                texts("plugins") ?: base.plugins, features ?: base.features,
+            val read = base.with(options)
+            return read.copy(
+                maxPlayers = if (json["maxPlayers"] == JsonNull) null else read.maxPlayers,
+                biome = if (json["biome"] == JsonNull) null else read.biome,
             )
         }
-
-        private val KEYS = listOf("gameMode", "difficulty", "maxPlayers", "seed", "generator", "flatPreset", "biome", "experiments", "plugins", "features")
     }
 }
 
