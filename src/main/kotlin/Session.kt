@@ -1348,13 +1348,18 @@ class Session(
 
     override val isFlying get() = flying
 
+    // Each change the client hears of carries whether the player's flying, as the server last heard: sent as they stop, it
+    // would have them take off again for a moment. So what changes nothing, like a plugin setting the same every tick, sends nothing.
     override fun allowFlight(allowed: Boolean?) {
+        val before = mayFly
         flightAllowed = allowed
+        if (mayFly == before) return
         if (!mayFly) flying = false
         if (isInGame) send(abilities())
     }
 
     override fun changeFlySpeed(horizontal: Float, vertical: Float) {
+        if (horizontal == flySpeed && vertical == verticalFlySpeed) return
         flySpeed = horizontal
         verticalFlySpeed = vertical
         if (isInGame) send(abilities())

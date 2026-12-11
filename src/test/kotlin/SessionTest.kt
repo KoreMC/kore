@@ -766,6 +766,10 @@ class SessionTest {
 
         session.changeFlySpeed(0.2f, 0.5f)
         assertContentEquals(UpdateAbilities(7, PermissionLevel.MEMBER, survival + Ability.MAY_FLY, PLAYER_WALK_SPEED, 0.2f, 0.5f).encode(), receivedPackets().single())
+        // The same again changes nothing, so the client hears nothing: told while they land, it would have them fly on for a moment.
+        session.changeFlySpeed(0.2f, 0.5f)
+        session.allowFlight(true)
+        assertTrue(receivedPackets().isEmpty())
 
         // Their game mode decides again once it changes, but the speeds stay.
         session.changeGameMode(GameMode.ADVENTURE)
@@ -784,6 +788,10 @@ class SessionTest {
         assertFalse(session.isFlying, "nor a creative one a plugin stopped")
         session.allowFlight(null)
         assertTrue(session.mayFly)
+        receivedPackets()
+        // Letting a creative player fly, who may anyway, changes nothing.
+        session.allowFlight(true)
+        assertTrue(receivedPackets().isEmpty())
     }
 
     @Test
