@@ -34,9 +34,10 @@ private val NETHER_WOODS = setOf("crimson", "warped")
  * itself. Otherwise, coal, blaze rods, lava and the like burn as the game
  * has them, and so does anything wooden from the Overworld: logs, planks
  * and what's made of them, which [recipes]' item tags help find. Wool
- * burns, and its carpets for a little less. Lava leaves its [bucket].
+ * burns, and its carpets for a little less. Lava leaves its [bucket], and
+ * a wet sponge drying fills an empty one, as a [waterBucket].
  */
-class Fuel(private val recipes: Recipes, private val bucket: ItemStack? = null) {
+class Fuel(private val recipes: Recipes, private val bucket: ItemStack? = null, private val waterBucket: ItemStack? = null) {
     /** The Overworld's woods, by the names their planks start with, longest first, so `dark_oak` comes before `oak`. */
     private val woods = recipes.tagged("minecraft:planks").map { it.substringAfter(':').removeSuffix("_planks") }
         .filter { it !in NETHER_WOODS }.sortedByDescending { it.length }
@@ -49,6 +50,14 @@ class Fuel(private val recipes: Recipes, private val bucket: ItemStack? = null) 
 
     /** What burning [stack] leaves behind: a lava bucket's empty bucket, or nothing. */
     fun leftover(stack: ItemStack): ItemStack? = if (stack.item.name == "minecraft:lava_bucket") bucket else null
+
+    /**
+     * What empty buckets in the fuel slot, [fuel], become as [smelted]
+     * cooks: one water bucket, for a wet sponge, the rest of a stack going
+     * as in the game, or null for no change.
+     */
+    fun soaked(smelted: ItemStack, fuel: ItemStack?): ItemStack? =
+        waterBucket?.takeIf { smelted.item.name == "minecraft:wet_sponge" && fuel?.item?.name == "minecraft:bucket" }
 
     /** How long [stack] burns, in ticks, or null if it isn't fuel. */
     fun burnTicks(stack: ItemStack): Int? = known.getOrPut(stack.item.name) { of(stack.item) ?: 0 }.takeIf { it > 0 }

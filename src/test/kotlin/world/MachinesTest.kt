@@ -31,17 +31,23 @@ class MachinesTest {
     private val gunpowder = item("gunpowder", 9)
     private val splash = item("splash_potion", 10, stack = 1)
     private val blazePowder = item("blaze_powder", 11)
+    private val wetSponge = item("wet_sponge", 12)
+    private val sponge = item("sponge", 13)
+    private val waterBucket = item("water_bucket", 14, stack = 1)
 
     private fun cooking(block: String, id: Int) =
         ShapelessRecipe("smelt_$block", listOf(Ingredient.Item(rawIron.name, null, 1)), listOf(ItemStack(ironIngot)), block, 0, UUID(0, id.toLong()), keepsData = false, id)
 
     private val recipes = Recipes(
-        listOf(cooking("furnace", 1), cooking("blast_furnace", 2)),
+        listOf(
+            cooking("furnace", 1), cooking("blast_furnace", 2),
+            ShapelessRecipe("dry_sponge", listOf(Ingredient.Item(wetSponge.name, null, 1)), listOf(ItemStack(sponge)), "furnace", 0, UUID(0, 3), keepsData = false, 3),
+        ),
         potionMixes = listOf(PotionMix(ItemStack(potion, aux = 0), ItemStack(wart), ItemStack(potion, aux = 4))),
         containerMixes = listOf(ContainerMix(potion, gunpowder, splash)),
         tags = emptyMap(),
     )
-    private val fuel = Fuel(recipes, ItemStack(bucket))
+    private val fuel = Fuel(recipes, ItemStack(bucket), ItemStack(waterBucket))
     private var nextId = 100
     private val newStackId = { nextId++ }
 
@@ -74,6 +80,18 @@ class MachinesTest {
         // With nothing more to cook, the coal burns on, unused.
         assertEquals(1, furnace.slots[FURNACE_FUEL]?.stack?.count)
         assertTrue(furnace.lit)
+    }
+
+    @Test
+    fun `a wet sponge drying fills empty buckets in the fuel slot with one water bucket`() {
+        val furnace = Furnace(FurnaceKind.FURNACE)
+        furnace.put(FURNACE_INPUT, ItemStack(wetSponge, 2))
+        furnace.put(FURNACE_FUEL, ItemStack(coal))
+        furnace.run(1)
+        furnace.put(FURNACE_FUEL, ItemStack(bucket, 3))
+        furnace.run(199)
+        assertEquals(ItemStack(sponge), furnace.slots[FURNACE_OUTPUT]?.stack)
+        assertEquals(ItemStack(waterBucket), furnace.slots[FURNACE_FUEL]?.stack)
     }
 
     @Test

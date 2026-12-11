@@ -126,7 +126,7 @@ class Furnace(val kind: FurnaceKind) : Machine(3) {
             if (lit && cooks) {
                 if (++cookTime >= kind.cookTicks) {
                     cookTime = 0
-                    cook(input!!, result!!, newStackId)
+                    cook(input!!, result!!, fuel, newStackId)
                 }
             } else {
                 cookTime = 0
@@ -153,8 +153,9 @@ class Furnace(val kind: FurnaceKind) : Machine(3) {
         }
     }
 
-    /** Turns one of [input] into [result]. */
-    private fun cook(input: SlotStack, result: ItemStack, newStackId: () -> Int) {
+    /** Turns one of [input] into [result], a wet sponge filling an empty bucket in the fuel slot with its water. */
+    private fun cook(input: SlotStack, result: ItemStack, fuel: Fuel, newStackId: () -> Int) {
+        fuel.soaked(input.stack, slots[FURNACE_FUEL]?.stack)?.let { slots[FURNACE_FUEL] = SlotStack(it, newStackId()) }
         slots[FURNACE_INPUT] = if (input.stack.count > 1) input.copy(stack = input.stack.copy(count = input.stack.count - 1)) else null
         val made = slots[FURNACE_OUTPUT]
         slots[FURNACE_OUTPUT] = made?.copy(stack = made.stack.copy(count = made.stack.count + result.count)) ?: SlotStack(result, newStackId())

@@ -204,6 +204,11 @@ Each release, newest first, with the client version it's for. What's done since 
   powered rail speeds a cart up, or brakes it without power; an activator rail with power throws a cart's rider out,
   stops a hopper cart and lights a TNT cart. A cart on a detector rail presses it, powering it and the block under it, and
   a comparator reads how full the cart on it is.
+- Sponges, ported from Basalt: a dry one put down, or with water coming beside it, takes up to 64 blocks of water
+  around it, seven steps out, emptying blocks holding water too, and turns wet, with drops rising from it and the sound
+  of soaking. In a hot biome a wet one dries in 90 seconds to three minutes, waiting for rain to stop over it. A wet
+  sponge dried in a furnace fills an empty bucket in its fuel slot with water. Kore soaks a tick after a sponge is put
+  down, where BDS does at once.
 - Bells ring, ported from Basalt: a player clicking one on the floor from its front or back, one on a wall from its
   sides, or a hanging one from anywhere rings it, swinging away from them, as does power coming, the way it faces.
   It sounds, flips its toggle, and swings for 25 ticks, its block entity telling everyone which way. As on BDS, an

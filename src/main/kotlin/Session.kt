@@ -7951,7 +7951,10 @@ internal fun Collection<Session>.tickBlocks(game: GameData, dropItems: Boolean) 
     val stood = world.stepOn(mapNotNull { it.standingAt } + world.items.filter { it.onGround }.map { it.position })
     val pressed = world.pressPlates(filter { it.isInGame && it.gameMode != GameMode.SPECTATOR && !it.dead }.map { it.feet })
     val ticked = world.tickBlocks()
-    val changes = Changes(ticked.broken, (stood + pressed.reshaped + ticked.reshaped).distinct(), pressed.sounds + ticked.sounds, ticked.data, events = ticked.events)
+    val changes = Changes(
+        ticked.broken, (stood + pressed.reshaped + ticked.reshaped).distinct(), pressed.sounds + ticked.sounds, ticked.data,
+        events = ticked.events, particles = ticked.particles,
+    )
     val packets = if (changes.isEmpty) emptyList() else world.packetsFor(changes)
     // A block that starts falling shows falling before it goes from where it was, and one that lands shows where it landed before it stops falling.
     forEach { it.showFallingBlocks() }
@@ -8167,12 +8170,12 @@ private fun FlatWorld.nowPlaying(pos: BlockPos): Pair<BlockPos, ServerPacket>? =
  * changing shape, with any data they keep, the sounds blocks made, and
  * the data blocks keep that changed by itself, like a piston's arm moving
  * out, the notes note blocks played, and the songs jukeboxes started or
- * stopped.
+ * stopped, and particles shown at blocks.
  */
 internal fun FlatWorld.packetsFor(changes: Changes): List<Pair<BlockPos, ServerPacket>> =
     changes.broken.flatMap { (pos, broken) ->
         withData(pos) + (pos to LevelEvent(LevelEvent.PARTICLES_DESTROY_BLOCK, pos.centre, broken.state.networkId))
-    } + changes.reshaped.flatMap(::withData) + changes.sounds.map { it.pos to LevelSoundEvent(it.sound, it.pos.centre, it.data) } +
+    } + changes.reshaped.flatMap(::withData) + changes.sounds.map { it.pos to LevelSoundEvent(it.sound, if (it.centred) it.pos.centre else it.pos.corner, it.data) } +
         changes.events.map { it.pos to LevelEvent(it.event, if (it.centred) it.pos.centre else it.pos.corner, it.data) } +
         changes.data.mapNotNull { pos -> blockEntityAt(pos)?.let { pos to BlockActorData(pos, it) } } +
         changes.notes.flatMap { played ->
@@ -8180,7 +8183,8 @@ internal fun FlatWorld.packetsFor(changes: Changes): List<Pair<BlockPos, ServerP
             // The note sounds, and rises out of the block in its colour, but a mob's sound shows no note.
             listOfNotNull(pos to LevelSoundEvent(NOTE_SOUND, pos.centre, instrument shl 8 or note), (pos to BlockEvent(pos, instrument, note)).takeIf { played.tuned })
         } +
-        changes.songs.flatMap(::songPackets)
+        changes.songs.flatMap(::songPackets) +
+        changes.particles.map { it.pos to SpawnParticleEffect(it.name, it.at, it.molang) }
 
 /**
  * What players hear of a jukebox's song starting, [change], played by its

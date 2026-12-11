@@ -44,7 +44,7 @@ class GameData(
     /** Every recipe, for crafting. */
     val recipes: Recipes = Recipes.NONE,
     /** What burns in a furnace, and for how long. */
-    val fuel: Fuel = Fuel(recipes, items.of("minecraft:bucket")),
+    val fuel: Fuel = Fuel(recipes, items.of("minecraft:bucket"), items.of("minecraft:water_bucket")),
     /** Every enchantment, for anvils, grindstones and enchanting tables. */
     val enchantments: Enchantments = Enchantments.NONE,
     /** The colour each block state shows on maps, and the light it stops, which beacons' beams need through. */

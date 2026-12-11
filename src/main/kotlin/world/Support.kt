@@ -13,8 +13,15 @@ import kotlin.random.Random
  */
 data class BrokenBlock(val state: BlockState, val blockEntity: NbtMap? = null, val contents: List<ItemStack?> = emptyList(), val experience: Float = 0f)
 
-/** A sound a block makes as it changes, by the game's name for it, with its data: the network ID of the block making it, or -1. */
-data class BlockSound(val pos: BlockPos, val sound: String, val data: Int)
+/**
+ * A sound a block makes as it changes, by the game's name for it, with its
+ * data: the network ID of the block making it, or -1. At the block's
+ * middle, or its corner, if not [centred].
+ */
+data class BlockSound(val pos: BlockPos, val sound: String, val data: Int, val centred: Boolean = true)
+
+/** A particle shown at [at] for the block at [pos], by its name, with the Molang variables it reads, as JSON. */
+data class BlockParticle(val pos: BlockPos, val name: String, val at: Vec3, val molang: String? = null)
 
 /**
  * Something happening at a block that the client shows, like an anvil
@@ -30,7 +37,8 @@ data class WorldEvent(val pos: BlockPos, val event: Int, val data: Int, val cent
  * keeps changed, like a piston's arm moving out, where blocks a piston
  * moved were, other things that happened at blocks, the falling blocks
  * that couldn't land, where they came down, which drop as items, the
- * notes note blocks played, and the songs jukeboxes started or stopped.
+ * notes note blocks played, the songs jukeboxes started or stopped, and
+ * particles shown at blocks.
  */
 class Changes(
     val broken: Map<BlockPos, BrokenBlock>,
@@ -42,9 +50,11 @@ class Changes(
     val dropped: List<Pair<Vec3, BlockState>> = emptyList(),
     val notes: List<NotePlayed> = emptyList(),
     val songs: List<SongChange> = emptyList(),
+    val particles: List<BlockParticle> = emptyList(),
 ) {
     val isEmpty get() =
-        broken.isEmpty() && reshaped.isEmpty() && sounds.isEmpty() && data.isEmpty() && events.isEmpty() && notes.isEmpty() && songs.isEmpty()
+        broken.isEmpty() && reshaped.isEmpty() && sounds.isEmpty() && data.isEmpty() && events.isEmpty() && notes.isEmpty() && songs.isEmpty() &&
+            particles.isEmpty()
 }
 
 /** Why a block is to be looked at again, some ticks after something changed. */
@@ -111,6 +121,9 @@ enum class BlockUpdate {
 
     /** Whether a target's power from a hit is over. */
     TARGET,
+
+    /** A dry sponge soaking up the water around it, or a wet one in a hot biome drying. */
+    SPONGE,
 }
 
 /**
@@ -141,6 +154,7 @@ internal val BlockState.dueFor: List<BlockUpdate>
             name == COMPOSTER -> BlockUpdate.COMPOST
             rodPowered -> BlockUpdate.ROD
             name == FIRE -> BlockUpdate.FIRE
+            isSponge -> BlockUpdate.SPONGE
             fallsFreely -> BlockUpdate.FALL
             liquid != null -> BlockUpdate.FLOW
             else -> null
@@ -152,6 +166,9 @@ internal val BlockState.dueFor: List<BlockUpdate>
 internal fun FlatWorld.schedule(pos: BlockPos, ticks: Int, update: BlockUpdate) {
     scheduled.getOrPut(blockTicks + ticks) { LinkedHashSet() } += pos to update
 }
+
+/** Whether the block at [pos] is already due to be looked at again for [update]. */
+internal fun FlatWorld.isScheduled(pos: BlockPos, update: BlockUpdate): Boolean = scheduled.values.any { pos to update in it }
 
 /**
  * How many blocks [settle] looks at before it gives up, so that nothing can
@@ -323,6 +340,7 @@ fun FlatWorld.settle(changed: Collection<BlockPos>): Changes {
         val state = stateAt(at)?.takeIf { it.name != AIR } ?: continue
         val faces = remainingFaces(at, state)
         if (state.isLivingCoral) scheduleCoralCheck(at)
+        if (state.isSponge) spongeNeighbourChanged(at, state)
         // Breaking, and scaffolding's distance, wait a tick.
         if (!survives(at, state) || faces?.isEmpty() == true || (state.name == SCAFFOLDING && scaffoldingShaped(at, state) != state)) {
             schedule(at, 1, BlockUpdate.SUPPORT)
@@ -368,10 +386,14 @@ fun FlatWorld.tickBlocks(random: Random = Random.Default): Changes {
     val changed = mutableListOf<BlockPos>()
     // What changed since the last tick may make blocks fall, liquid flow, or lava and concrete powder harden.
     val since = blockChanges.toList().also { blockChanges.clear() }
+    val events = mutableListOf<WorldEvent>()
+    val particles = mutableListOf<BlockParticle>()
+    val sponges = SpongeWork(changed, sounds, events, particles)
+    // A sponge put down soaks up the water around it before that can flow.
+    for (at in since) spongePlaced(at, sponges, random)
     if (features.fallingBlocks) lookForFalls(since)
     if (features.liquids) changed += lookForFlows(since, sounds)
     val moved = mutableListOf<BlockPos>()
-    val events = mutableListOf<WorldEvent>()
     val dropped = mutableListOf<Pair<Vec3, BlockState>>()
     // Those already falling go on before any more start.
     changed += moveFallingBlocks(sounds, events, dropped)
@@ -434,13 +456,14 @@ fun FlatWorld.tickBlocks(random: Random = Random.Default): Changes {
             BlockUpdate.ROD -> if (endRodPower(at, state)) reshaped += at
             BlockUpdate.FIRE -> changed += tickFire(at, state, random)
             BlockUpdate.HATCH -> hatchTick(at, sounds, events, changed, random)
+            BlockUpdate.SPONGE -> spongeTick(at, state, sponges, random)
         }
     }
     if (features.liquids) changed += fillFromAbove(since, events)
     reshaped += changed
     reshaped += settle(changed).reshaped
     reshaped.removeAll(broken.keys)
-    return Changes(broken, reshaped.toList(), sounds, (data - reshaped).toList(), moved, events, dropped)
+    return Changes(broken, reshaped.toList(), sounds, (data - reshaped).toList(), moved, events, dropped, particles = particles)
 }
 
 /**

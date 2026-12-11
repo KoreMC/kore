@@ -132,6 +132,7 @@ Packages leave out the common root, so `org.koremc.network` lives in `src/main/k
 - [x] Paintings
 - [x] Armour stands
 - [x] Fishing
+- [x] Bells and sponges
 - [x] Minecarts: plain, chest, hopper and TNT, with powered, detector and activator rails
 - [x] TNT
 - [ ] Mobs: farm animals, mounts, leads, golems, pets, goats, foxes, pandas, parrots, bees and hives, allays, phantoms, guardians, fish, squid, frogs, turtles, axolotls, dolphins, bats, and the overworld's first monsters so far

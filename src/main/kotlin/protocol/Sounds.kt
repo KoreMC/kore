@@ -79,7 +79,7 @@ data class StopSound(val sound: String?) : ServerPacket {
 }
 
 /** Shows the particle effect the game calls [name], like `minecraft:heart_particle`, at [position], in the overworld. */
-data class SpawnParticleEffect(val name: String, val position: Vec3) : ServerPacket {
+data class SpawnParticleEffect(val name: String, val position: Vec3, val molang: String? = null) : ServerPacket {
     override val id get() = SPAWN_PARTICLE_EFFECT
 
     override fun encodeBody(out: ByteBuf) {
@@ -87,6 +87,8 @@ data class SpawnParticleEffect(val name: String, val position: Vec3) : ServerPac
         out.writeVarLong(-1) // No entity it follows
         out.writeVec3(position)
         out.writeString(name)
-        out.writeBoolean(false) // Molang variables to set for it
+        // Molang variables to set for it, as JSON
+        out.writeBoolean(molang != null)
+        molang?.let(out::writeString)
     }
 }
