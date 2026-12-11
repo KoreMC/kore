@@ -514,6 +514,7 @@ import org.koremc.world.place
 import org.koremc.world.playNote
 import org.koremc.world.potionColour
 import org.koremc.world.potionEffects
+import org.koremc.world.tippedEffects
 import org.koremc.world.powerDamage
 import org.koremc.world.pressPlates
 import org.koremc.world.putCandleOn
@@ -4736,7 +4737,8 @@ class Session(
         if (!hurt(damage, DamageCause.ARROW, by = shooter, killer = killer)) return false
         if (fresh) knockBack(Vec3(feet.x - flew.x, feet.y, feet.z - flew.z), HitPush(KNOCKBACK_FORCE + shot.punch * PUNCH_PER_LEVEL, KNOCKBACK_HEIGHT))
         if (shot.burns) setOnFire(FLAME_TICKS)
-        shot.potion?.let { potion -> potionEffects(potion).forEach { giveEffect(it.level, maxOf(1, it.ticks / TIPPED_SHARE), ambient = false) } }
+        // A tipped one gives its potion's effects, for an eighth as long; a mob's only its first.
+        for (effect in tippedEffects(shot.potion, byMob = killer != null)) if (!tookInstantly(effect.level, by = shooter)) giveEffect(effect.level, effect.ticks, ambient = false)
         if (shooter != null && shooter !== this && !dead) prick(shooter)
         return true
     }
@@ -4783,6 +4785,8 @@ class Session(
             val stack = when {
                 projectile.arrow?.returned == true -> game.items.of(ARROW, aux = projectile.arrow.potion?.plus(1) ?: 0) ?: continue
                 projectile.kind == ProjectileKind.TRIDENT && !projectile.fromCreative -> projectile.item ?: continue
+                // One shot in creative or with Infinity gives nothing back, and only a player in creative clears it, as on BDS.
+                gameMode != GameMode.CREATIVE -> continue
                 else -> null
             }
             if (stack != null) {
@@ -6904,6 +6908,8 @@ private fun Collection<Session>.hitMob(hit: ProjectileHit, mob: Mob, thrower: Se
             if (mob.hurt(damage, news, byPlayer, thrower?.entityId, "projectile")) {
                 if (fresh) mob.knockBack(from, shot.punch * PUNCH_PER_LEVEL)
                 if (shot.burns) mob.setOnFire(FLAME_TICKS)
+                // A tipped one gives its potion's effects, all or none; a mob's only its first.
+                mob.takeTipped(tippedEffects(shot.potion, byMob = game.world.mobs.any { it.id == projectile.thrower }), news)
                 if (projectile.pierced.size < shot.piercing) projectile.pierced += mob.id else game.world.removeProjectile(projectile.id)
             } else {
                 projectile.bounce(mob.id)

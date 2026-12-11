@@ -49,4 +49,13 @@ class PotionsTest {
         assertTrue(potionEffects(47).isEmpty())
         assertTrue(potionEffects(-1).isEmpty())
     }
+
+    @Test
+    fun `a tipped arrow gives an eighth of each effect, but a mob's only its first, and an instant one whole`() {
+        // The turtle master's slowness and resistance, 20 seconds each.
+        assertEquals(listOf(PotionEffect(EffectLevel(Effect.SLOWNESS, 3), 50), PotionEffect(EffectLevel(Effect.RESISTANCE, 2), 50)), tippedEffects(37, byMob = false))
+        assertEquals(listOf(PotionEffect(EffectLevel(Effect.SLOWNESS, 3), 50)), tippedEffects(37, byMob = true))
+        assertEquals(listOf(PotionEffect(EffectLevel(Effect.INSTANT_DAMAGE), 1)), tippedEffects(23, byMob = false))
+        assertTrue(tippedEffects(null, byMob = false).isEmpty())
+    }
 }

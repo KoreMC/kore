@@ -609,6 +609,8 @@ class CommandsTest {
         assertTrue(landed.stuckIn != null, "it stays landed")
         world.tickProjectiles(emptyMap())
         assertTrue(landed.snapped && landed.moved, "it's seen to jump there")
+        // One that gives no arrow back only a player in creative clears.
+        alex.session.changeGameMode(GameMode.CREATIVE)
         alex.session.collectProjectiles()
         assertTrue(landed !in world.projectiles, "Alex picks it up at once")
 

@@ -2246,4 +2246,19 @@ class MobsTest {
         const val DYING = 20
         const val ANIMAL_CAP_FOR_TEST = 10
     }
+
+    @Test
+    fun `a tipped arrow's effects take hold of a mob all or none, the undead taking no poison`() {
+        val cow = world.spawnMob(MobKind.COW, Vec3(0.5f, ground, 0.5f))
+        val zombie = world.spawnMob(MobKind.ZOMBIE, Vec3(4.5f, ground, 0.5f))
+        val news = mutableListOf<MobNews>()
+        cow.takeTipped(tippedEffects(25, byMob = false), news)
+        assertEquals(0, cow.effects[Effect.POISON]?.amplifier)
+        zombie.takeTipped(tippedEffects(25, byMob = false), news)
+        assertEquals(null, zombie.effects[Effect.POISON])
+        // Harming heals the undead.
+        zombie.health = 10f
+        zombie.takeTipped(tippedEffects(23, byMob = false), news)
+        assertEquals(14f, zombie.health)
+    }
 }

@@ -1565,6 +1565,42 @@ class Mob(
     private var drank: Int? = null
 
     /**
+     * Whether [effect] can take hold of it, as BDS's has it: a wither takes
+     * only instant ones, an ender dragon none, a spider or cave spider no
+     * poison, a wither skeleton no wither, and the undead no regeneration
+     * or poison. Nothing takes hold of the dead.
+     */
+    internal fun canTake(effect: Int): Boolean = when {
+        kind.entity == "minecraft:wither" -> effect == Effect.INSTANT_HEALTH || effect == Effect.INSTANT_DAMAGE
+        kind.entity == "minecraft:ender_dragon" -> false
+        (kind == MobKind.SPIDER || kind == MobKind.CAVE_SPIDER) && effect == Effect.POISON -> false
+        kind.entity == "minecraft:wither_skeleton" && effect == Effect.WITHER -> false
+        dead -> false
+        else -> !((effect == Effect.REGENERATION || effect == Effect.POISON) && "undead" in traits.families)
+    }
+
+    /**
+     * A tipped arrow's [effects] taking hold of it, once it's hurt it: all
+     * or none, if it can't take one of them. An instant one works at full
+     * strength.
+     */
+    internal fun takeTipped(effects: List<PotionEffect>, news: MutableList<MobNews>) {
+        if (effects.isEmpty() || !effects.all { canTake(it.level.effect) }) return
+        val undead = "undead" in traits.families
+        for (effect in effects) {
+            val level = effect.level
+            when (level.effect) {
+                Effect.INSTANT_HEALTH, Effect.INSTANT_DAMAGE -> {
+                    val amount = (MOB_INSTANT shl level.amplifier).toFloat()
+                    if ((level.effect == Effect.INSTANT_HEALTH) != undead) health = minOf(maxHealth, health + amount) else hurt(amount * 1.5f, news, cause = "magic")
+                }
+                else -> this.effects.give(level, effect.ticks)
+            }
+        }
+        reshaped = true
+    }
+
+    /**
      * [potion], the number of one, working on it, at [share] of its
      * strength, as one drunk or splashed: healing heals, harming hurts, the
      * other way about for the undead, and the rest last a while.

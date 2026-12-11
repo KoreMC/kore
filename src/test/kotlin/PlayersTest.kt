@@ -1184,7 +1184,7 @@ class PlayersTest {
         setOf(ActorFlag.BREATHING, ActorFlag.HAS_GRAVITY, ActorFlag.HAS_COLLISION, ActorFlag.CAN_CLIMB, ActorFlag.SHOW_NAME, ActorFlag.ALWAYS_SHOW_NAME) + extra
 
     @Test
-    fun `an arrow stuck in a block is picked up, but gives an arrow back only if it was used up shooting it`() {
+    fun `an arrow stuck in a block is picked up, but one shot in creative or with Infinity only by a player in creative, giving nothing`() {
         val steve = Client(1, "Steve", "1111")
         val landed = world.spawnProjectile(ProjectileKind.ARROW, thrower = 9, Vec3(4.5f, -62.5f, 0.5f), Vec3(0f, -1f, 0f), ArrowShot(2f))
         val spared = world.spawnProjectile(ProjectileKind.ARROW, thrower = 9, Vec3(4.5f, -62.5f, 1f), Vec3(0f, -1f, 0f), ArrowShot(2f, returned = false))
@@ -1194,7 +1194,13 @@ class PlayersTest {
         steve.moves(Vec3(4.5f, -61.38f, 0.5f))
         steve.session.collectProjectiles()
         assertEquals(1, steve.session.clearItems(0) { it.item == arrow })
-        assertTrue(landed !in world.projectiles && spared !in world.projectiles)
+        assertTrue(landed !in world.projectiles)
+        assertTrue(spared in world.projectiles, "a player in survival leaves it")
+
+        steve.session.changeGameMode(GameMode.CREATIVE)
+        steve.session.collectProjectiles()
+        assertTrue(spared !in world.projectiles, "one in creative clears it")
+        assertEquals(1, steve.session.clearItems(0) { it.item == arrow }, "and gets no arrow for it")
     }
 
     @Test

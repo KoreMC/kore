@@ -102,3 +102,23 @@ const val OMINOUS_TICKS = 100 * 60 * 20
 
 /** The most an ominous bottle's level goes to, as its data value says: Bad Omen V. */
 const val MAX_OMINOUS_AMPLIFIER = 4
+
+/**
+ * What a tipped arrow of [potion], the number of one, gives whoever it
+ * hurts, as BDS has it: shot by a player or a dispenser, each of its
+ * effects for an eighth as long, those that would last under a second
+ * dropped, an instant one whole; shot by a mob, a stray's or a bogged's,
+ * only its first, for an eighth as long.
+ */
+fun tippedEffects(potion: Int?, byMob: Boolean): List<PotionEffect> {
+    potion ?: return emptyList()
+    val effects = potionEffects(potion)
+    if (byMob) return effects.take(1).map { it.copy(ticks = maxOf(1, it.ticks / TIPPED_SHARE)) }
+    return effects.mapNotNull { effect ->
+        when {
+            effect.ticks == 0 -> effect.copy(ticks = 1)
+            effect.ticks / TIPPED_SHARE >= 20 -> effect.copy(ticks = effect.ticks / TIPPED_SHARE)
+            else -> null
+        }
+    }
+}
