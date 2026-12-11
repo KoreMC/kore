@@ -41,8 +41,8 @@ private const val BOUNCE = -0.5f
 /** How far above its block's floor a dispensed TNT's feet start. */
 private const val DISPENSED_UP = 0.5f
 
-/** Lit TNT: its feet are the middle of the bottom of its box. */
-class PrimedTnt internal constructor(val id: Long, feet: Vec3, fuse: Int, angle: Float) {
+/** Lit TNT: its feet are the middle of the bottom of its box. [owner] is the player who lit it, if anyone, whom its blast's harm is put down to. */
+class PrimedTnt internal constructor(val id: Long, feet: Vec3, fuse: Int, angle: Float, val owner: Long? = null) {
     val position = floatArrayOf(feet.x, feet.y, feet.z)
     val velocity: FloatArray = (angle * 2 * PI.toFloat()).let { a -> floatArrayOf(-sin(a) * SPREAD, HOP, -cos(a) * SPREAD) }
     var fuse = fuse
@@ -79,11 +79,12 @@ fun ignitesTnt(held: ItemStack?): Boolean {
 private fun feetIn(pos: BlockPos) = Vec3(pos.x + 0.5f, pos.y.toFloat(), pos.z + 0.5f)
 
 /** Adds lit TNT with its feet at [feet], burning [fuse], with BDS's hop a random way round. */
-internal fun FlatWorld.spawnTnt(feet: Vec3, fuse: Int, random: Random): PrimedTnt = addTnt(PrimedTnt(newEntityId(), feet, fuse, random.nextFloat()))
+internal fun FlatWorld.spawnTnt(feet: Vec3, fuse: Int, random: Random, owner: Long? = null): PrimedTnt =
+    addTnt(PrimedTnt(newEntityId(), feet, fuse, random.nextFloat(), owner))
 
 /** BDS's TNT lighting: the entity, and the hiss of the fuse where it is. */
-private fun FlatWorld.lightTnt(feet: Vec3, random: Random): PrimedTnt {
-    val lit = spawnTnt(feet, TNT_FUSE, random)
+private fun FlatWorld.lightTnt(feet: Vec3, random: Random, owner: Long? = null): PrimedTnt {
+    val lit = spawnTnt(feet, TNT_FUSE, random, owner)
     fuseHisses += feet
     return lit
 }
@@ -92,10 +93,10 @@ private fun FlatWorld.lightTnt(feet: Vec3, random: Random): PrimedTnt {
  * Takes the TNT block at [pos] away and lights it, unless the
  * `tntexplodes` rule says TNT doesn't go off. The lit TNT, or null.
  */
-internal fun FlatWorld.primeTnt(pos: BlockPos, random: Random): PrimedTnt? {
+internal fun FlatWorld.primeTnt(pos: BlockPos, random: Random, owner: Long? = null): PrimedTnt? {
     if (!rules.tntExplodes || stateAt(pos)?.name != TNT) return null
     set(pos, blocks.stateOf(org.koremc.registry.AIR))
-    return lightTnt(feetIn(pos), random)
+    return lightTnt(feetIn(pos), random, owner)
 }
 
 /** TNT dispensed into the block [front], lit, half a block up. */
@@ -104,11 +105,11 @@ internal fun FlatWorld.dispenseTnt(front: BlockPos, random: Random): PrimedTnt {
     return lightTnt(Vec3(feet.x, feet.y + DISPENSED_UP, feet.z), random)
 }
 
-/** An explosion took the TNT block at [pos]: it lights with a short fuse, which sets off chains. */
-internal fun FlatWorld.tntExploded(pos: BlockPos, random: Random) {
+/** An explosion, set off by [owner] if anyone, took the TNT block at [pos]: it lights with a short fuse, which sets off chains, theirs too. */
+internal fun FlatWorld.tntExploded(pos: BlockPos, random: Random, owner: Long? = null) {
     if (!rules.tntExplodes) return
     val fuse = BLAST_FUSE_MIN + random.nextInt(BLAST_FUSE_MAX - BLAST_FUSE_MIN + 1)
-    spawnTnt(feetIn(pos), fuse, random)
+    spawnTnt(feetIn(pos), fuse, random, owner)
 }
 
 /**
@@ -155,7 +156,7 @@ internal fun FlatWorld.tickTnt(): List<Blast> {
             continue
         }
         removeTnt(lit.id)
-        if (rules.tntExplodes) blasts += Blast(lit.blastCentre, TNT_POWER, fire = false, breaks = true, tnt = true)
+        if (rules.tntExplodes) blasts += Blast(lit.blastCentre, TNT_POWER, fire = false, breaks = true, tnt = true, owner = lit.owner)
     }
     return blasts
 }
@@ -165,7 +166,14 @@ internal fun FlatWorld.tickTnt(): List<Blast> {
  * lights. Flint and steel wears; BDS doesn't use up a fire charge here, nor
  * anything with Fire Aspect. Null if it isn't TNT or TNT doesn't go off.
  */
-fun FlatWorld.lightTntWith(pos: BlockPos, held: ItemStack, random: Random = Random.Default): ItemUsedOn? {
-    if (!ignitesTnt(held) || primeTnt(pos, random) == null) return null
+fun FlatWorld.lightTntWith(pos: BlockPos, held: ItemStack, random: Random = Random.Default, owner: Long? = null): ItemUsedOn? {
+    if (!ignitesTnt(held) || primeTnt(pos, random, owner) == null) return null
     return ItemUsedOn(listOf(pos), held = if (held.item.name == FLINT_AND_STEEL) HeldAfter.WORN else HeldAfter.KEPT)
 }
+
+/**
+ * A burning arrow, shot by [shooter] if a player shot it, sticking in the
+ * block at [pos]: TNT there lights, as BDS's TntBlock does. The lit TNT, or null.
+ */
+internal fun FlatWorld.burningShotIn(pos: BlockPos, random: Random, shooter: Long? = null): PrimedTnt? =
+    if (stateAt(pos)?.name == TNT) primeTnt(pos, random, shooter) else null

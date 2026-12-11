@@ -167,6 +167,10 @@ Each release, newest first, with the client version it's for. What's done since 
   with a blast of power 4 that breaks blocks whatever `mobGriefing` says, dropping all of them unless
   `tntExplosionDropDecay` is on. TNT a blast reaches lights with a half to two second fuse, so chains go off, and a blast
   throws lit TNT near it. Flint and steel wears lighting it; a fire charge isn't used up. Lit TNT is saved as BDS saves it.
+  A burning arrow that sticks in TNT lights it. Whoever lit TNT, by hand or by arrow, is blamed for what its blast, and
+  the chain it sets off, hurts or kills.
+- Dispensers strike flint and steel, as BDS's do: TNT in front lights, a campfire or candle lights, or the air in front
+  catches fire. It wears with each strike, and clicks and fails with nothing to catch.
 - Minecarts, chest minecarts, hopper minecarts and TNT minecarts, ported from Basalt: one used on a rail, or dispensed onto
   the rail in front, rolls along straight, sloped and curved track as BDS's carts do, slowing as it goes. A plain cart seats
   a player, who pushes it off the way they look, or a mob it bumps into; players and mobs walking into a cart push it, and

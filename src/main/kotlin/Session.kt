@@ -319,6 +319,7 @@ import org.koremc.world.MapData
 import org.koremc.world.Mob
 import org.koremc.world.Boat
 import org.koremc.world.TNT
+import org.koremc.world.burningShotIn
 import org.koremc.world.TNT_HALF_SIZE
 import org.koremc.world.ignitesTnt
 import org.koremc.world.lightTntWith
@@ -3226,7 +3227,7 @@ class Session(
             blockFirst && isHive(clicked.name) && held != null -> world.useHive(pos, held.item.name, game.items, game.random)
             boneMeal -> world.fertilize(pos, clicked, game.items) ?: if (face == Face.UP) world.fertilizeSeabed(pos) else null
             held?.item?.name == ENDER_EYE -> world.fillPortalFrame(pos, clicked)
-            clicked.name == TNT && ignitesTnt(held) -> world.lightTntWith(pos, held!!, game.random)
+            clicked.name == TNT && ignitesTnt(held) -> world.lightTntWith(pos, held!!, game.random, entityId)
             held?.item?.name == FLINT_AND_STEEL || held?.item?.name == FIRE_CHARGE -> world.ignite(pos, face, held)
             held?.item?.name == FIREWORK_ROCKET && world.features.projectiles -> launchFirework(use, pos, face, held)
             held != null -> world.useToolOn(pos, face, held, facing(yaw), game.items)
@@ -4855,7 +4856,7 @@ class Session(
      * open to it they are, by the world's difficulty, and thrown away from
      * it.
      */
-    internal fun blownUpBy(blast: Blast, by: Mob?) {
+    internal fun blownUpBy(blast: Blast, by: Mob?, lighter: Session? = null) {
         val seen = world.exposure(blast.at, hitbox)
         val (base, impact) = explosionImpact(blast.power, blast.at.distanceTo(feet), seen) ?: return
         val damage = when (world.difficulty) {
@@ -4864,7 +4865,7 @@ class Session(
             Difficulty.NORMAL -> base
             Difficulty.HARD -> base * 1.5f
         }
-        if (damage > 0f) hurt(damage, DamageCause.EXPLOSION, killer = by?.let { "%entity.${it.kind.entity.removePrefix("minecraft:")}.name" })
+        if (damage > 0f) hurt(damage, DamageCause.EXPLOSION, by = lighter.takeIf { by == null }, killer = by?.let { "%entity.${it.kind.entity.removePrefix("minecraft:")}.name" })
         if (flying && gameMode == GameMode.CREATIVE) return
         val push = awayFrom(eyes(), blast.at, impact)
         send(SetActorMotion(entityId, Vec3(delta.x + push.x, delta.y + push.y, delta.z + push.z)))
@@ -6841,6 +6842,11 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
                     else -> game.world.removeProjectile(projectile.id)
                 }
             }
+            // A burning arrow that sticks in TNT lights it, put down to the player who shot it.
+            if (hit is ProjectileHit.Block && projectile.arrow?.burns == true) {
+                val shooter = projectile.thrower.takeIf { id -> any { it.entityId == id } }
+                if (game.world.burningShotIn(hit.pos, game.random, shooter) != null) showAround(game.world.packetsFor(Changes(emptyMap(), listOf(hit.pos))))
+            }
             val sounds = listOf(LevelSoundEvent(LevelSoundEvent.BOW_HIT, hit.at, -1)) + listOfNotNull(ActorEvent(projectile.id, ActorEvent.ARROW_SHAKE, ARROW_SHAKE_TICKS).takeIf { hit is ProjectileHit.Block })
             showAround(sounds.map { hit.at.toBlockPos() to it })
             continue
@@ -7368,12 +7374,14 @@ internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData)
     val world = game.world
     val here = blast.at.toBlockPos()
     showAround(listOf(here to LevelSoundEvent("explode", blast.at, -1), here to LevelEvent(EXPLOSION_PARTICLES, blast.at, blast.power.toInt())))
-    filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }.forEach { it.blownUpBy(blast, by) }
+    // Lit TNT's blast is put down to the player who lit it, if they're still here.
+    val owner = blast.owner?.let { id -> firstOrNull { it.entityId == id } }
+    filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }.forEach { it.blownUpBy(blast, by, owner.takeIf { o -> o !== it }) }
     val news = mutableListOf<MobNews>()
     for (mob in world.mobs.filter { !it.dead && it !== by }) {
         val seen = world.exposure(blast.at, mob.box)
         val (damage, impact) = explosionImpact(blast.power, blast.at.distanceTo(mob.position), seen) ?: continue
-        mob.hurt(damage, news, attacker = by?.id, cause = "entity_explosion")
+        mob.hurt(damage, news, byPlayer = by == null && owner != null, attacker = by?.id ?: owner?.entityId, cause = "entity_explosion")
         val push = awayFrom(mob.eyes, blast.at, impact)
         mob.knockedTo(Vec3(mob.mover.velocity[0] + push.x, mob.mover.velocity[1] + push.y, mob.mover.velocity[2] + push.z))
     }
@@ -7409,7 +7417,7 @@ internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData)
         val changes = world.breakBlock(pos)
         if (tnt) {
             reshaped += changes.broken.keys
-            world.tntExploded(pos, game.random)
+            world.tntExploded(pos, game.random, blast.owner)
         } else {
             broken += changes.broken
         }

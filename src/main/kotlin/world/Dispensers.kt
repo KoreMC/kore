@@ -6,6 +6,7 @@ import org.koremc.registry.Fuel
 import org.koremc.registry.ItemStack
 import org.koremc.registry.ItemStacks
 import org.koremc.registry.Recipes
+import org.koremc.registry.worn
 import kotlin.random.Random
 
 /**
@@ -57,7 +58,7 @@ data class Fired(val pos: BlockPos, val facing: Face, val dispensed: Boolean, va
  */
 private val HELD = setOf(
     "arrow", "egg", "snowball", "experience_bottle", "splash_potion", "lingering_potion", "firework_rocket", "fire_charge",
-    "wind_charge", "trident", "flint_and_steel", "shears", "brush", "armor_stand", "carved_pumpkin",
+    "wind_charge", "trident", "shears", "brush", "armor_stand", "carved_pumpkin",
     "wither_skeleton_skull",
 )
 private val HELD_ENDINGS = listOf("_spawn_egg", "shulker_box")
@@ -95,6 +96,13 @@ internal fun FlatWorld.fire(pos: BlockPos, dispenser: Dispenser, recipes: Recipe
         dispenser.slots[slot] = there.less(1)
         spawnMob(kind, eggFeet(pos, front, kind.height), spawnEvent = org.koremc.entity.EntityDefinition.SPAWNED)
         return Fired(pos, facing, dispensed = true)
+    }
+    // Flint and steel strikes in front of a dispenser, as BDS's FlintAndSteelItem does: TNT lights, a campfire or candle lights, or fire starts in the air. It wears, and fails with nothing caught.
+    if (dispenser.kind == DispenserKind.DISPENSER && there.stack.item.name == FLINT_AND_STEEL) {
+        val changed = strikeFlint(front, Random.Default) ?: return Fired(pos, facing, dispensed = false)
+        val worn = there.stack.worn(1)
+        dispenser.slots[slot] = worn?.let { there.copy(stack = it) }
+        return Fired(pos, facing, dispensed = true, grew = ItemUsedOn(changed))
     }
     // TNT comes out lit in front of a dispenser, as BDS's does, while TNT goes off; otherwise it drops out as an item.
     if (dispenser.kind == DispenserKind.DISPENSER && there.stack.item.name == TNT && rules.tntExplodes) {

@@ -556,7 +556,7 @@ class MobNews(
 )
 
 /** An explosion a mob set off, as a creeper's: where, how strong, whether it sets fires, and whether it breaks blocks. */
-class Blast(val at: Vec3, val power: Float, val fire: Boolean, val breaks: Boolean, val tnt: Boolean = false)
+class Blast(val at: Vec3, val power: Float, val fire: Boolean, val breaks: Boolean, val tnt: Boolean = false, val owner: Long? = null)
 
 /**
  * What a mob's mind needs of the world this tick, shared by every mob:

@@ -7,11 +7,13 @@ import org.koremc.registry.ItemStacks
 import org.koremc.registry.Recipes
 import org.koremc.registry.VanillaData
 import org.koremc.registry.assumeGameData
+import org.koremc.registry.damage
 import org.koremc.registry.vanillaData
 import kotlin.random.Random
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -106,6 +108,51 @@ class TntTest {
         assertEquals(1.5f, lit.position[0])
         assertEquals(ground + 0.5f, lit.position[1])
         assertTrue(world.items.isEmpty())
+    }
+
+    private fun eastDispenser(holding: String): Pair<BlockPos, Dispenser> {
+        val at = BlockPos(0, ground, 0)
+        world[at] = data.blocks.find("minecraft:dispenser", block("minecraft:dispenser").properties.toBuilder().putInt("facing_direction", 5).build())!!
+        val dispenser = world.dispenserAt(at)!!
+        dispenser.slots[0] = SlotStack(items.of(holding)!!, 1)
+        return at to dispenser
+    }
+
+    private fun Pair<BlockPos, Dispenser>.fire() = world.fire(first, second, Recipes.NONE, Fuel(Recipes.NONE, items.of("minecraft:bucket")))!!
+
+    @Test
+    fun `a dispenser's flint and steel lights TNT in front of it, and wears`() {
+        val dispenser = eastDispenser("minecraft:flint_and_steel")
+        world[BlockPos(1, ground, 0)] = block(TNT)
+        val fired = dispenser.fire()
+        assertTrue(fired.dispensed)
+        assertEquals(listOf(BlockPos(1, ground, 0)), fired.grew!!.changed)
+        assertEquals(1, world.primedTnt.size)
+        assertEquals(1, dispenser.second.slots[0]!!.stack.damage, "it wore")
+    }
+
+    @Test
+    fun `a dispenser's flint and steel sets the air in front alight, and fails against stone`() {
+        val dispenser = eastDispenser("minecraft:flint_and_steel")
+        assertTrue(dispenser.fire().dispensed)
+        assertEquals("minecraft:fire", world.stateAt(BlockPos(1, ground, 0))!!.name)
+        world[BlockPos(1, ground, 0)] = block("minecraft:stone")
+        assertFalse(dispenser.fire().dispensed)
+        assertEquals(1, dispenser.second.slots[0]!!.stack.damage, "a miss doesn't wear it")
+    }
+
+    @Test
+    fun `a burning arrow stuck in TNT lights it, and its blast is put down to the archer`() {
+        world[tntAt] = block(TNT)
+        val lit = assertNotNull(world.burningShotIn(tntAt, Random(1), shooter = 7))
+        assertEquals(7, lit.owner)
+        assertNull(world.burningShotIn(BlockPos(0, MIN_Y, 0), Random(1), shooter = 7), "stone doesn't light")
+        val blast = (0..TNT_FUSE).flatMap { world.tickTnt() }.single()
+        assertEquals(7, blast.owner)
+        // TNT that blast sets off is theirs too.
+        world[tntAt] = block(TNT)
+        world.tntExploded(tntAt, Random(2), blast.owner)
+        assertEquals(7, world.primedTnt.single().owner)
     }
 
     @Test

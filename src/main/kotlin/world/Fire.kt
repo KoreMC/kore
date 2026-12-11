@@ -86,6 +86,29 @@ fun FlatWorld.ignite(pos: BlockPos, face: Face, held: ItemStack, random: Random 
 }
 
 /**
+ * Flint and steel a dispenser strikes into the block at [pos], as BDS's
+ * FlintAndSteelItem dispenses it: TNT there lights, a campfire or candle
+ * that's out lights, unless it's in water, and air catches fire where fire
+ * can burn. Where blocks changed, or null if nothing caught.
+ */
+internal fun FlatWorld.strikeFlint(pos: BlockPos, random: Random): List<BlockPos>? {
+    val there = stateAt(pos) ?: return null
+    if (there.name == TNT) return primeTnt(pos, random)?.let { listOf(pos) }
+    val lit = when {
+        isWet(pos) -> null
+        there.isCampfire && there.properties[CAMPFIRE_OUT] == bit(true) -> blocks.find(there.name, there.properties + (CAMPFIRE_OUT to bit(false)))
+        there.isCandle && there.properties[LIT] == bit(false) -> blocks.find(there.name, there.properties + (LIT to bit(true)))
+        else -> null
+    }
+    if (lit != null) {
+        set(pos, lit)
+        return listOf(pos)
+    }
+    if (there.name != AIR) return null
+    return setFire(pos, 0, random).ifEmpty { null }
+}
+
+/**
  * Puts out the fire on the [face] of the block at [pos], as a player
  * hitting it does, with its sound. Returns what changed, or null if
  * there's no fire there.
