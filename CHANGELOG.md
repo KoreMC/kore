@@ -212,7 +212,8 @@ Each release, newest first, with the client version it's for. What's done since 
   of the Sea weighing them toward treasure, enchanted as at level 30, and throws the catch to the angler with 1 to 5
   experience. A hook flying into a mob or another player hooks it, and reeling in pulls it over. The rod wears by 1
   for a catch, 3 for something hooked and 2 for a hook in the ground. A hook goes in lava, when its angler lets go of
-  the rod, or 32 blocks off. Loot tables now weigh entries by luck, enchant at a level, and wear what they give.
+  the rod, or 32 blocks off. The cast is heard as the bobber's own throw and a bite as its splash, the sounds the game
+  gives the hook. Loot tables now weigh entries by luck, enchant at a level, and wear what they give.
 - Armour stands, ported from Basalt: one used on a block stands on it, or in grass or the like, facing back at the player
   in steps of 45 degrees, where nobody is and there's room for two blocks. A click puts what's held on it, worn things in
   their slot and anything else in its hand, and an empty hand takes off what's at the height clicked; a sneaking click

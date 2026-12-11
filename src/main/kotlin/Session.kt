@@ -4413,10 +4413,8 @@ class Session(
         }
         val rod = heldStack ?: return
         val hook = world.castHook(angler(), delta, rod.levelOf(LURE), rod.levelOf(LUCK_OF_THE_SEA).toFloat())
-        val from = eyes()
-        val facing = Math.toRadians(yaw.toDouble())
-        val hand = Vec3((from.x - sin(facing) * THROW_SOUND_AHEAD).toFloat(), from.y - CAST_SOUND_DROP, (from.z + cos(facing) * THROW_SOUND_AHEAD).toFloat())
-        showAround(hand.toBlockPos(), LevelSoundEvent(LevelSoundEvent.THROW, hand, -1, entityType = PLAYER_ENTITY, entityId = entityId))
+        // The cast is the hook's own throw, the bobber's whoosh, from where it starts. As the player's, the client plays an eye of ender's launch.
+        showAround(hook.at.toBlockPos(), LevelSoundEvent(LevelSoundEvent.THROW, hook.at, -1, entityType = FISHING_HOOK, entityId = hook.id))
         log.debug("{} cast a hook from {}", name, hook.at)
     }
 
@@ -7497,8 +7495,8 @@ private fun Collection<Session>.shotVehicle(hit: ProjectileHit.Entity, thrower: 
     return true
 }
 
-/** How far below the eyes a cast is heard, at the drop point. */
-private const val CAST_SOUND_DROP = 0.3f
+/** The sound event a fishing hook's bobber splashes with, which the client plays as its own. */
+private const val HOOK_SPLASH = "splash"
 
 /** A fishing hook's flags: invisible its first tick, then showing its name, and moving while it is; gravity and collision unless it hangs on something. */
 private fun hookFlags(hook: FishingHook) = LongItem(
@@ -7529,6 +7527,8 @@ internal fun Collection<Session>.tickHooks(game: GameData) {
     if (world.hooks.isEmpty()) return
     world.tickHooks(filter { it.isInGame }.map { it.angler() }, game.random)
     for (hook in world.hooks) for (news in hook.news) {
+        // A bite splashes, the bobber's own splash.
+        if (news == HookNews.Bite) showAround(listOf(hook.at.toBlockPos() to LevelSoundEvent(HOOK_SPLASH, hook.at, -1, entityType = FISHING_HOOK, entityId = hook.id)))
         if (news !is HookNews.Hooked) continue
         if (news.player) {
             find { it.entityId == news.target }?.hookedFrom(news.from)

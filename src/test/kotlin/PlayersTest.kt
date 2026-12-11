@@ -129,6 +129,7 @@ private const val MACE = 6
 
 /** The network IDs of the snowball and ender pearl the tests throw, and the bow and arrows they shoot. */
 private const val SNOWBALL = 7
+private const val FISHING_ROD_ID = 41
 private const val ENDER_PEARL = 8
 private const val BOW = 9
 private const val ARROW = 10
@@ -163,6 +164,7 @@ class PlayersTest {
     private val axe = ItemDefinition("minecraft:iron_axe", AXE, componentBased = false, ItemVersion.NONE, maxStackSize = 1, maxDurability = 250)
     private val mace = ItemDefinition("minecraft:mace", MACE, componentBased = false, ItemVersion.NONE, maxStackSize = 1, maxDurability = 501)
     private val snowball = ItemDefinition("minecraft:snowball", SNOWBALL, componentBased = false, ItemVersion.NONE, maxStackSize = 16)
+    private val rod = ItemDefinition("minecraft:fishing_rod", FISHING_ROD_ID, componentBased = false, ItemVersion.NONE, maxStackSize = 1, maxDurability = 384)
     private val enderPearl = ItemDefinition("minecraft:ender_pearl", ENDER_PEARL, componentBased = false, ItemVersion.NONE, maxStackSize = 16)
     private val bow = ItemDefinition("minecraft:bow", BOW, componentBased = false, ItemVersion.NONE, maxStackSize = 1, maxDurability = 385)
     private val arrow = ItemDefinition("minecraft:arrow", ARROW, componentBased = false, ItemVersion.NONE)
@@ -187,7 +189,7 @@ class PlayersTest {
     private var saved: NbtMap? = null
     private val game = GameData(
         world, emptyList(), org.koremc.protocol.BlockDefinitions(emptyList()), creative, emptyMap(), Drops(emptyList(), creative, palette),
-        items = ItemStacks(listOf(helmet, chestplate, shield, sword, axe, mace, snowball, enderPearl, bow, arrow, crossbow, trident, windCharge, splashPotion, lingeringPotion, firework, bucket, milkBucket, wheat),
+        items = ItemStacks(listOf(helmet, chestplate, shield, sword, axe, mace, snowball, rod, enderPearl, bow, arrow, crossbow, trident, windCharge, splashPotion, lingeringPotion, firework, bucket, milkBucket, wheat),
             creative, palette,
         ),
         players = object : PlayerSaves {
@@ -679,6 +681,25 @@ class PlayersTest {
         val got = alex.received()
         assertTrue(got.any { it.contentEquals(ActorEvent(2, ActorEvent.HURT, DamageCause.PROJECTILE.id).encode()) })
         assertTrue(got.any { it.contentEquals(SetActorMotion(2, Vec3(0.45f, 0.3608f, 0f)).encode()) })
+    }
+
+    @Test
+    fun `a fishing rod casts a hook with the bobber's own throw, not an eye of ender's, and reels it back in`() {
+        val steve = Client(1, "Steve", "1111")
+        val alex = Client(2, "Alex", "2222")
+        tick()
+        steve.session.give(ItemStack(rod))
+        steve.moves(Vec3(0.5f, -61.38f, 0.5f), yaw = -90f)
+        alex.received()
+        steve.throws(FISHING_ROD_ID)
+        val hook = world.hooks.single()
+        val cast = LevelSoundEvent(LevelSoundEvent.THROW, hook.at, -1, entityType = "minecraft:fishing_hook", entityId = hook.id)
+        assertTrue(alex.received().any { it.contentEquals(cast.encode()) }, "Alex hears the bobber's throw")
+        assertTrue(steve.received().any { it.contentEquals(cast.encode()) })
+        // A use in the same tick is the same use; the next tick's reels in.
+        world.gameTime++
+        steve.throws(FISHING_ROD_ID)
+        assertTrue(world.hooks.isEmpty(), "reeled in")
     }
 
     @Test
