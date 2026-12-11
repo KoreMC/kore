@@ -66,7 +66,37 @@ Kore uses port `19132` for signaling (TCP) and gameplay (UDP), so open both in y
 
 ### ⚙️ Configuration
 
-Settings live in `server.properties`, as the dedicated server names them, and Kore's own in `kore.jsonc`. Both are written on first run, each setting explained. Behind NAT, set `advertisedAddresses` in `kore.jsonc` to your public IP.
+Kore writes three kinds of settings file on first run:
+
+- **`server.properties`** holds the server's settings, named as the dedicated server names them, each one explained. Its game mode, difficulty, seed and level type are only defaults for new worlds.
+- **`kore.json`** holds Kore's own server-wide settings:
+
+  | Setting | What it's for |
+  | --- | --- |
+  | `network.advertisedAddresses` | The addresses players reach the server at. Left empty, every address this computer has that others can reach. Behind NAT, set it to your public IP. |
+  | `network.operatorDomain` | Shown to players the first time they accept the server's key. |
+  | `shutdownMessage` | What players still on the server are told as it stops. |
+  | `commandLimits.fill`, `commandLimits.clone` | The most blocks `/fill` and `/clone` change at once: a number, `true` for the game's own limit, or `false` for none. |
+  | `logs.debug`, `logs.chat`, `logs.commands` | Whether the console shows detail, and whether chat and commands are logged at all. |
+
+- **`worlds/<name>/config.json`** holds each world's own settings. Kore writes it the first time it sees a world, from `server.properties` and anything a plugin registered. After that the file has the last word:
+
+  | Setting | What it's for |
+  | --- | --- |
+  | `gameMode` | `Survival`, `Creative`, `Adventure` or `Spectator`, for new players. |
+  | `difficulty` | `Peaceful`, `Easy`, `Normal` or `Hard`. |
+  | `maxPlayers` | The most players in the world at once. Left out, as many as the server takes. |
+  | `seed` | The seed the world was made from. |
+  | `generator` | `Flat`, `Void`, or `Default`, which Kore makes classic flat until it can generate terrain. |
+  | `flatPreset` | The flat preset, by the game's name for it, like `Classic Flat` or `The Void`. |
+  | `biome` | The biome, like `minecraft:cherry_grove`. Left out, the preset's. |
+  | `experiments` | The game's experiments the world has on, by their level.dat names, like `gametest`. |
+  | `plugins` | The plugins that run in the world, by ID. Empty, every plugin does. |
+  | `features` | The game's systems Kore runs in the world, each `true` or `false`: `redstone`, `liquids`, `fallingBlocks`, `growth`, `machines`, `damage`, `hunger`, `food`, `combat`, `projectiles` and `mobs`. |
+
+  The seed, generator, flat preset and biome only matter when the world is first made. Kore plays the world named by `level-name` in `server.properties`.
+
+Plugins register worlds and their settings at startup, typed by [`@kore-bds/core`](https://www.npmjs.com/package/@kore-bds/core), shaped after Script API.
 
 ### 🔑 The Operator Key
 

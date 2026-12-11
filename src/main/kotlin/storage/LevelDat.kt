@@ -161,16 +161,21 @@ class LevelDat(val data: NbtMap) {
          * spawning players at [spawn], for the client [version] speaking
          * [protocol]: the game's defaults, but for what Kore says.
          */
-        fun create(name: String, layers: FlatLayers, spawn: BlockPos, gameMode: GameMode, difficulty: Difficulty, seed: Long, cheats: Boolean, version: String, protocol: Int) =
-            LevelDat(defaults(name, layers, seed, version).build()).updated(spawn, gameMode, difficulty, cheats, version, protocol)
+        fun create(
+            name: String, layers: FlatLayers, spawn: BlockPos, gameMode: GameMode, difficulty: Difficulty, seed: Long, cheats: Boolean, version: String, protocol: Int,
+            experiments: List<String> = emptyList(),
+        ) = LevelDat(defaults(name, layers, seed, version).build()).updated(spawn, gameMode, difficulty, cheats, version, protocol, experiments)
     }
 
     /**
      * These settings, as Kore last ran the world: players spawning at
      * [spawn], in [gameMode] by default, at [difficulty], with [cheats] or
-     * not, last opened by the client [version] speaking [protocol], now.
+     * not, last opened by the client [version] speaking [protocol], now,
+     * with the game's [experiments] on, by their names.
      */
-    fun updated(spawn: BlockPos, gameMode: GameMode, difficulty: Difficulty, cheats: Boolean, version: String, protocol: Int) = with {
+    fun updated(
+        spawn: BlockPos, gameMode: GameMode, difficulty: Difficulty, cheats: Boolean, version: String, protocol: Int, experiments: List<String> = emptyList(),
+    ) = with {
         val versionParts = (version.split('.').mapNotNull(String::toIntOrNull) + listOf(0, 0)).take(5)
         putInt("SpawnX", spawn.x).putInt("SpawnY", spawn.y).putInt("SpawnZ", spawn.z)
         putInt("GameType", gameMode.id)
@@ -182,10 +187,21 @@ class LevelDat(val data: NbtMap) {
         putList("lastOpenedWithVersion", NbtType.INT, versionParts)
         putInt("StorageVersion", STORAGE_VERSION)
         putLong("LastPlayed", System.currentTimeMillis() / 1000)
+        putCompound("experiments", experimentsTag(experiments))
     }
 }
 
 private const val GRASS_BLOCK = "minecraft:grass_block"
+
+/** The game's [experiments] as level.dat keeps them: each on, and, with any, that some were ever used, as the game marks them. */
+private fun experimentsTag(experiments: List<String>): NbtMap {
+    if (experiments.isEmpty()) return NbtMap.EMPTY
+    val tag = NbtMap.builder()
+    experiments.forEach { tag.putBoolean(it, true) }
+    tag.putBoolean("experiments_ever_used", true)
+    tag.putBoolean("saved_with_toggled_experiments", true)
+    return tag.build()
+}
 
 /** The layers of a flat world as level.dat keeps them: JSON naming each run of the same block, from the bottom up. */
 internal fun flatLayersJson(layers: FlatLayers): String {

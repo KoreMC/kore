@@ -68,6 +68,8 @@ data class WorldSettings(
     val protocol: Int,
     val forceGameMode: Boolean = false,
     val levelType: LevelType = LevelType.FLAT,
+    /** The game's experiments the world has on, by the names level.dat gives them. */
+    val experiments: List<String> = emptyList(),
 )
 
 /** Where players' own data is kept between sessions: where they were, what they had, and so on, by their identity. */
@@ -201,7 +203,7 @@ class WorldStorage private constructor(
             }
         }
         world.unsaved.clear()
-        levelDat = levelDat.updated(world.spawn, settings.gameMode, world.difficulty, settings.cheats, settings.version, settings.protocol)
+        levelDat = levelDat.updated(world.spawn, settings.gameMode, world.difficulty, settings.cheats, settings.version, settings.protocol, settings.experiments)
             .keeping(world.time, world.gameTime, world.weather, world.rules)
         levelDat.write(directory.resolve("level.dat"))
         directory.resolve("levelname.txt").writeText(levelDat.name)
@@ -341,7 +343,7 @@ class WorldStorage private constructor(
             } else {
                 if (settings.levelType != LevelType.FLAT) log.warn("Kore makes only flat worlds so far, so the new world \"{}\" is flat, not {}", name, settings.levelType)
                 val spawn = BlockPos(0, MIN_Y + defaultLayers.layers.size, 0)
-                LevelDat.create(name, defaultLayers, spawn, settings.gameMode, settings.difficulty, settings.seed, settings.cheats, settings.version, settings.protocol)
+                LevelDat.create(name, defaultLayers, spawn, settings.gameMode, settings.difficulty, settings.seed, settings.cheats, settings.version, settings.protocol, settings.experiments)
             }
             val layers = levelDat.flatLayers(blocks).takeIf { levelDat.generator == FLAT_GENERATOR } ?: defaultLayers.also {
                 if (existing) log.warn("Kore makes only flat terrain, so the chunks of {} the game hasn't made yet will be flat", directory)

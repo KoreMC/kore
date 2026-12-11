@@ -204,6 +204,18 @@ Each release, newest first, with the client version it's for. What's done since 
   powered rail speeds a cart up, or brakes it without power; an activator rail with power throws a cart's rider out,
   stops a hopper cart and lights a TNT cart. A cart on a detector rail presses it, powering it and the block under it, and
   a comparator reads how full the cart on it is.
+- Each world has its own settings in `config.json` in its folder: its game mode, difficulty, most players, seed,
+  generator (`Flat`, `Void` or `Default`), flat preset, biome, experiments, the plugins that run in it, and the game's
+  systems switched off in it. Kore writes it the first time it sees a world, from `server.properties` and what a plugin
+  registered, and the file has the last word after that. A world made before keeps its game mode and seed. Experiments
+  go into level.dat and to players as they join
+- Kore's server-wide settings are plain JSON in `kore.json`, grouped and without the comments, which the README
+  explains instead. A `kore.jsonc` moves over by itself, kept as `kore.jsonc.old`: its network settings go under
+  `network`, and its flat world preset and features become a world's `config.json`
+- Plugins can register worlds as the server starts, shaped after Script API: `system.beforeEvents.startup` gives
+  `worldRegistry.registerWorld(name, options)`, as custom dimensions are registered. `@kore-bds/core` types it for
+  TypeScript plugins; Kore runs them once it has a plugin loader
+- Every vanilla biome is known by its number, from BDS 1.26.70's biome table, for a world's `biome`
 - Sponges, ported from Basalt: a dry one put down, or with water coming beside it, takes up to 64 blocks of water
   around it, seven steps out, emptying blocks holding water too, and turns wet, with drops rising from it and the sound
   of soaking. In a hot biome a wet one dries in 90 seconds to three minutes, waiting for rain to stop over it. A wet

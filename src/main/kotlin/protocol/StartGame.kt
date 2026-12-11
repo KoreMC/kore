@@ -85,6 +85,8 @@ data class StartGame(
     val multiplayerCorrelationId: String = UUID.randomUUID().toString(),
     /** The blocks defined in data, which the client can't show or use without their definitions. */
     val blockDefinitions: BlockDefinitions = BlockDefinitions(emptyList()),
+    /** The game's experiments the world has on, by the names level.dat gives them. */
+    val experiments: List<String> = emptyList(),
 ) : ServerPacket {
     override val id get() = START_GAME
 
@@ -157,8 +159,10 @@ data class StartGame(
         out.writeBoolean(false) // Texture packs required
         out.writeVarUInt(gameRules.size)
         for ((name, value) in gameRules) out.writeGameRule(name, value)
-        out.writeIntLE(0) // Experiments, counted as a plain uint32
-        out.writeBoolean(false) // Experiments ever toggled
+        // Experiments, counted as a plain uint32, each on
+        out.writeIntLE(experiments.size)
+        experiments.forEach { out.writeString(it); out.writeBoolean(true) }
+        out.writeBoolean(experiments.isNotEmpty()) // Experiments ever toggled
         out.writeBoolean(false) // Bonus chest
         out.writeBoolean(false) // Start with map
         out.writeByte(playerPermissions.ordinal) // A single byte, though the schema says varint

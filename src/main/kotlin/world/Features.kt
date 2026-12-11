@@ -4,8 +4,8 @@ import kotlinx.serialization.Serializable
 
 /**
  * The game's systems Kore runs, each of which a server can switch off in
- * kore.jsonc to go without it: all on, the game as it is, and all off,
- * blocks that are only blocks. A system switched off doesn't run at all,
+ * a world's config.json, for that world to go without it: all on, the game
+ * as it is, and all off, blocks that are only blocks. A system switched off doesn't run at all,
  * and the blocks that are part of it do nothing. What the game's own rules
  * already switch off, like the weather or blocks' drops, the game rules do.
  */
@@ -66,7 +66,7 @@ data class Features(
      */
     val mobs: Boolean = true,
 ) {
-    /** The names of the systems switched off, as kore.jsonc names them. */
+    /** The names of the systems switched off, as a world's config.json names them. */
     val off: List<String>
         get() = listOfNotNull(
             "redstone".takeUnless { redstone }, "liquids".takeUnless { liquids }, "fallingBlocks".takeUnless { fallingBlocks },

@@ -30,8 +30,7 @@ import org.koremc.network.rtc.maxSendableMessageSize
 import org.koremc.network.rtc.verifiedClientKey
 import org.koremc.registry.ItemStacks
 import org.koremc.registry.VanillaData
-import org.koremc.storage.FlatPreset
-import org.koremc.storage.LevelType
+import org.koremc.plugin.KoreSystem
 import org.koremc.storage.WorldSettings
 import org.koremc.storage.WorldStorage
 import org.slf4j.LoggerFactory
@@ -59,8 +58,7 @@ fun main() {
     val kore = listOfNotNull("Kore", Sessions::class.java.`package`?.implementationVersion).joinToString(" ")
     log.info("Starting {} for Minecraft {}", kore, ServerConfig().version)
     val config = try {
-        renameOldKoreSettings(OLD_KORE_SETTINGS, KORE_SETTINGS)
-        loadServerConfig(SERVER_PROPERTIES).withKoreSettings(KORE_SETTINGS)
+        loadServerConfig(SERVER_PROPERTIES).withKoreSettings(KORE_SETTINGS, older = COMMENTED_KORE_SETTINGS)
     } catch (e: IllegalStateException) {
         log.error(e.message)
         exitProcess(1)
@@ -93,30 +91,51 @@ fun main() {
     if (config.onlineMode) auth.start() else log.warn("Offline mode: players aren't authenticated, so anyone can join as anyone")
 
     val peers = Peers()
+    // What plugins reach of the server: they subscribe to its startup event as they load, which fires before any world is opened.
+    val system = KoreSystem()
     val items = ItemStacks(vanilla.items, vanilla.creative, vanilla.blocks)
-    val settings = WorldSettings(
-        config.gameMode, config.difficulty, config.allowCheats, config.seed ?: Random.nextLong(), config.version, config.protocol, config.forceGameMode, config.levelType,
-    )
-    // A flat world is made from its preset; any other kind, which Kore can't make yet, is made a classic flat one.
-    val preset = if (config.levelType == LevelType.FLAT) config.flatWorldPreset else FlatPreset.CLASSIC_FLAT
-    val storage = try {
-        WorldStorage.open(config.worldsDirectory.resolve(config.level), config.level, preset.layers(vanilla.blocks), vanilla.blocks, items, settings, vanilla.traits, vanilla.biomes, vanilla.entities, vanilla.loot, vanilla.itemTags)
-    } catch (e: Exception) {
-        log.error("Couldn't open the world in {}", config.worldsDirectory.resolve(config.level).toAbsolutePath(), e)
+    // Plugins register their worlds, with the settings each starts with, before any is opened.
+    val registered = system.beforeEvents.startup.fire().worldRegistry.registered
+    val worldDirectory = config.worldsDirectory.resolve(config.level)
+    val world = try {
+        // A world registered besides the one played gets its config.json now, ready for when Kore plays it.
+        for ((name, options) in registered) if (name != config.level) worldConfigIn(config.worldsDirectory.resolve(name), WorldConfig.defaultsOf(config), options)
+        worldConfigIn(worldDirectory, WorldConfig.defaultsOf(config), registered[config.level], config.forceGameMode)
+    } catch (e: IllegalStateException) {
+        log.error(e.message)
         exitProcess(1)
     }
-    // A world made before keeps its own game mode, unless force-gamemode says otherwise, and its own seed.
-    val running = config.copy(gameMode = storage.settings.gameMode, seed = storage.settings.seed)
-    storage.world.features = config.features
-    storage.world.difficulty = config.difficulty
+    registered.keys.filter { it != config.level }.takeIf { it.isNotEmpty() }?.let {
+        log.info("Plugins registered {} too: Kore plays only {}, the level-name in {}, so far", it.joinToString(), config.level, SERVER_PROPERTIES)
+    }
+    val settings = WorldSettings(
+        world.gameMode, world.difficulty, config.allowCheats, world.seed ?: Random.nextLong(), config.version, config.protocol,
+        // The world's config.json has the last word on its game mode.
+        forceGameMode = true, levelType = world.generator.levelType, experiments = world.experiments,
+    )
+    val storage = try {
+        WorldStorage.open(worldDirectory, config.level, world.layers(vanilla.blocks), vanilla.blocks, items, settings, vanilla.traits, vanilla.biomes, vanilla.entities, vanilla.loot, vanilla.itemTags)
+    } catch (e: Exception) {
+        log.error("Couldn't open the world in {}", worldDirectory.toAbsolutePath(), e)
+        exitProcess(1)
+    }
+    // A world made before keeps its own seed, which its config.json says from then on.
+    if (world.seed != storage.settings.seed) saveWorldConfig(worldDirectory, world.copy(seed = storage.settings.seed))
+    val running = config.copy(
+        gameMode = world.gameMode, difficulty = world.difficulty, seed = storage.settings.seed, levelType = world.generator.levelType,
+        features = world.features, experiments = world.experiments,
+    )
+    storage.world.features = world.features
+    storage.world.difficulty = world.difficulty
     storage.world.enchantments = vanilla.enchantments
-    config.features.off.takeIf { it.isNotEmpty() }?.let { log.info("Running without {}, as {} switches them off", it.joinToString(), KORE_SETTINGS) }
+    world.features.off.takeIf { it.isNotEmpty() }?.let { log.info("Running without {}, as {} switches them off", it.joinToString(), worldDirectory.resolve(WORLD_CONFIG)) }
     // One thread carries every client's UDP traffic and runs every session, so the world needs no locks.
     val loop = NioEventLoopGroup(1)
     // Completes when the server should stop: when `/stop` runs, or the signaling server closes.
     val stopping = CompletableFuture<Unit>()
     // Built once, on start, so no player's login pays to encode the definitions.
-    val game = GameData.of(vanilla, storage.world, items, players = storage, maxPlayers = config.maxPlayers)
+    // The world takes as many players as the server does, or fewer, if its config.json says so.
+    val game = GameData.of(vanilla, storage.world, items, players = storage, maxPlayers = minOf(config.maxPlayers, world.maxPlayers ?: config.maxPlayers))
     val sessions = Sessions(
         running, game, LoginAuthenticator(auth.verifier, config.onlineMode), loop.next(),
         stop = { stopping.complete(Unit) }, saveWorld = storage::save,

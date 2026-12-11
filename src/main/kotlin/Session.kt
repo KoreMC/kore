@@ -1623,12 +1623,12 @@ class Session(
 
     private fun onResourcePackResponse(packet: ResourcePackClientResponse) {
         when (packet.response) {
-            ResourcePackClientResponse.Response.DOWNLOADING_FINISHED -> send(ResourcePackStack(baseGameVersion = gameVersion.baseGameVersion))
+            ResourcePackClientResponse.Response.DOWNLOADING_FINISHED -> send(ResourcePackStack(baseGameVersion = gameVersion.baseGameVersion, experiments = config.experiments.associateWith { true }))
 
             // Kore offered nothing, so there's nothing to download. Carry on as though the client had everything.
             ResourcePackClientResponse.Response.DOWNLOADING -> {
                 log.debug("Network {} asked for packs Kore never offered: {}", networkId, packet.packs)
-                send(ResourcePackStack(baseGameVersion = gameVersion.baseGameVersion))
+                send(ResourcePackStack(baseGameVersion = gameVersion.baseGameVersion, experiments = config.experiments.associateWith { true }))
             }
 
             ResourcePackClientResponse.Response.RESOURCE_PACK_STACK_FINISHED -> startGame()
@@ -1663,6 +1663,7 @@ class Session(
                 rainLevel = if (world.weather.raining) 1f else 0f,
                 lightningLevel = if (world.weather.thundering) 1f else 0f,
                 gameRules = world.rules.all,
+                experiments = config.experiments,
             ),
             // The client can't show an egg without hearing of its climate variant first.
             SyncActorProperty(EGG_ENTITY, listOf(EnumProperty(CLIMATE_VARIANT, CLIMATE_VARIANTS))),

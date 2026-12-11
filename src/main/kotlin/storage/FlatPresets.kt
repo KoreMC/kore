@@ -12,15 +12,6 @@ const val WINDSWEPT_HILLS_BIOME_ID = 3
 const val SNOWY_PLAINS_BIOME_ID = 12
 const val DEEP_OCEAN_BIOME_ID = 24
 
-/** The names of the biomes Kore knows the numbers of, by number. */
-val BIOME_NAMES = mapOf(
-    PLAINS_BIOME_ID to "minecraft:plains",
-    DESERT_BIOME_ID to "minecraft:desert",
-    WINDSWEPT_HILLS_BIOME_ID to "minecraft:extreme_hills",
-    SNOWY_PLAINS_BIOME_ID to "minecraft:ice_plains",
-    DEEP_OCEAN_BIOME_ID to "minecraft:deep_ocean",
-)
-
 private const val GRASS = "minecraft:grass_block"
 private const val DIRT = "minecraft:dirt"
 private const val STONE = "minecraft:stone"

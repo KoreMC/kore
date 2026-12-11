@@ -10,9 +10,10 @@ import org.koremc.world.Features
 import java.nio.file.Path
 
 /**
- * The server's settings, as server.properties and kore.jsonc give them (see
- * [loadServerConfig] and [withKoreSettings]). The defaults are what new files
- * start with.
+ * The server's settings, as server.properties and kore.json give them (see
+ * [loadServerConfig] and [withKoreSettings]), and the world's own, as its
+ * config.json gives them, once it's open (see [WorldConfig]). The defaults
+ * are what new files start with.
  */
 data class ServerConfig(
     /** TCP port for signaling and UDP port for gameplay. */
@@ -39,7 +40,7 @@ data class ServerConfig(
     val level: String = "Bedrock level",
     /** What a new world is like. A world made before keeps its own. */
     val levelType: LevelType = LevelType.FLAT,
-    /** The preset a new world is made from, if [levelType] makes it flat. A world made before keeps its own layers. */
+    /** The preset a new world's config.json starts with, from an older kore.jsonc. A world made before keeps its own layers. */
     val flatWorldPreset: FlatPreset = FlatPreset.CLASSIC_FLAT,
     /** Where worlds are saved, each in a folder of its own, as the game's dedicated server keeps them. */
     val worldsDirectory: Path = Path.of("worlds"),
@@ -64,12 +65,14 @@ data class ServerConfig(
     val seed: Long? = null,
     /** The most chunks around each player Kore will send, whatever the client asks for. */
     val viewDistance: Int = 8,
-    /** The game's systems Kore runs, all of them unless kore.jsonc switches some off. */
+    /** The game's systems Kore runs: all of them, but for what an older kore.jsonc switched off, and then as the world's config.json says. */
     val features: Features = Features(),
-    /** The most blocks a command changes at once: the game's own limits, unless kore.jsonc changes them. */
+    /** The most blocks a command changes at once: the game's own limits, unless kore.json changes them. */
     val commandLimits: CommandLimits = CommandLimits(),
-    /** What the logs keep: what players say and the commands they run, and detail in the console, as kore.jsonc says. */
+    /** What the logs keep: what players say and the commands they run, and detail in the console, as kore.json says. */
     val logs: LogSettings = LogSettings(),
+    /** The game's experiments the world has on, by the names level.dat gives them, as its config.json says. */
+    val experiments: List<String> = emptyList(),
     // The version the server list shows and new worlds are saved as. Clients on any of the versions Kore
     // speaks can join, whichever this is: see GameVersion.
     val protocol: Int = 2259,

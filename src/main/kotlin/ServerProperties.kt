@@ -21,7 +21,7 @@ private const val MIN_VIEW_DISTANCE = 5
 private val GAME_MODES = listOf(GameMode.SURVIVAL, GameMode.CREATIVE, GameMode.ADVENTURE)
 
 /** Characters a world's name can't have, as its folder's. */
-private const val NOT_IN_FOLDER_NAMES = "\\/:*?\"<>|"
+internal const val NOT_IN_FOLDER_NAMES = "\\/:*?\"<>|"
 
 /**
  * A setting in server.properties: its [key], what it's for and the values
@@ -42,9 +42,9 @@ private fun <T : Enum<T>> named(values: List<T>, value: String): T? =
     values.find { it.name.equals(value, ignoreCase = true) } ?: value.toIntOrNull()?.let(values::getOrNull)
 
 /** A world's seed from what's written: a number as it is, words as Java Edition makes a number of them, and nothing for a random one. */
-private fun seedOf(value: String): Long? = if (value.isEmpty()) null else value.toLongOrNull() ?: value.hashCode().toLong()
+internal fun seedOf(value: String): Long? = if (value.isEmpty()) null else value.toLongOrNull() ?: value.hashCode().toLong()
 
-/** The settings Kore has, in the order a new server.properties lists them. Kore's own are in kore.jsonc instead. */
+/** The settings Kore has, in the order a new server.properties lists them. Kore's own are in kore.json, and each world's own in its config.json. */
 private val SETTINGS = listOf(
     Setting("server-name", "The server's name, as players see it.\nAllowed values: any text without a semicolon", { it.name }) { value ->
         copy(name = value).takeIf { ';' !in value }
