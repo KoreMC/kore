@@ -559,7 +559,13 @@ class CommandsTest {
         steve.runs("/enchant @s 10")
         assertEquals(listOf(CommandMessage("commands.enchant.cantCombine", false, listOf("smite", "sharpness"))), steve.output())
         steve.runs("/enchant @s sharpness 6")
-        assertEquals(listOf(CommandMessage("commands.enchant.invalidLevel", false, listOf("sharpness", "6"))), steve.output())
+        assertEquals(
+            listOf(
+                CommandMessage("commands.generic.num.tooBig", false, listOf("6", "5")),
+                CommandMessage("commands.enchant.invalidLevel", false, listOf("%enchantment.damage.all", "6")),
+            ),
+            steve.output(),
+        )
         steve.runs("/enchant @s 99")
         assertEquals(listOf(CommandMessage("commands.enchant.notFound", false, listOf("99"))), steve.output())
         steve.runs("/enchant Alex sharpness")

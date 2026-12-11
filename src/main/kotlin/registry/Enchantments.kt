@@ -107,6 +107,19 @@ const val BREACH = 40
 const val LUCK_OF_THE_SEA = 23
 const val LURE = 24
 
+/** The key the game's texts name each enchantment by, by its number, as `%enchantment.lootBonusFishing`. */
+private val TRANSLATION_KEYS = listOf(
+    "protect.all", "protect.fire", "protect.fall", "protect.explosion", "protect.projectile", "thorns", "oxygen", "waterWalker",
+    "waterWorker", "damage.all", "damage.undead", "damage.arthropods", "knockback", "fire", "lootBonus", "digging", "untouching",
+    "durability", "lootBonusDigger", "arrowDamage", "arrowKnockback", "arrowFire", "arrowInfinite", "lootBonusFishing", "fishingSpeed",
+    "frostwalker", "mending", "curse.binding", "curse.vanishing", "tridentImpaling", "tridentRiptide", "tridentLoyalty",
+    "tridentChanneling", "crossbowMultishot", "crossbowPiercing", "crossbowQuickCharge", "soul_speed", "swift_sneak",
+    "heavy_weapon.windburst", "heavy_weapon.density", "heavy_weapon.breach", "lunge",
+)
+
+/** How the game's texts name [enchantment], for a message to translate: `%enchantment.` and its key, or its own name for one the texts don't know. */
+fun translatedName(enchantment: Enchantment): String = TRANSLATION_KEYS.getOrNull(enchantment.id)?.let { "%enchantment.$it" } ?: enchantment.name
+
 internal const val BOOK = "minecraft:book"
 internal const val ENCHANTED_BOOK = "minecraft:enchanted_book"
 private val BOOKS = setOf(BOOK, ENCHANTED_BOOK)

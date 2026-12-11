@@ -30,6 +30,7 @@ import org.koremc.registry.BlockState
 import org.koremc.registry.Enchantment
 import org.koremc.registry.EnchantmentLevel
 import org.koremc.registry.enchantments
+import org.koremc.registry.translatedName
 import org.koremc.registry.withEnchantments
 import org.koremc.showAround
 import org.koremc.world.ARMOR_STAND
@@ -669,7 +670,11 @@ class Commands(
     private fun CommandCall.enchant(enchantment: Enchantment) {
         val level = intOr("level", 1)
         val name = enchantment.name.removeSuffix("_curse")
-        if (level !in 1..enchantment.maxLevel) fail("commands.enchant.invalidLevel", name, level)
+        // As BDS: the number out of range first, then the enchantment, by the key the game's texts name it by, not going to it.
+        if (level !in 1..enchantment.maxLevel) {
+            if (level < 1) error("commands.generic.num.tooSmall", level, 1) else error("commands.generic.num.tooBig", level, enchantment.maxLevel)
+            fail("commands.enchant.invalidLevel", translatedName(enchantment), level)
+        }
         for (target in players("player")) {
             val held = target.heldStack
             if (held == null) {

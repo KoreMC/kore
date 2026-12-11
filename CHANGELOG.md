@@ -204,6 +204,8 @@ Each release, newest first, with the client version it's for. What's done since 
   powered rail speeds a cart up, or brakes it without power; an activator rail with power throws a cart's rider out,
   stops a hopper cart and lights a TNT cart. A cart on a detector rail presses it, powering it and the block under it, and
   a comparator reads how full the cart on it is.
+- `/enchant` at a level an enchantment doesn't go to says so as BDS does: that the number is too big or too small, then
+  that the enchantment doesn't support it, named by the key the game's texts use, as `%enchantment.lootBonusFishing`.
 - Fishing, ported from Basalt: a fishing rod casts a hook from the angler's hand at 1.3 a tick where they look, which
   flies, lands and floats, bobbing, as a BDS probe traced it tick by tick. In water, fish come: a lure time of 5 to 30
   seconds, less 5 a level of Lure, cut to a quarter with fish or squid near, faster by chance in rain or an ocean and
