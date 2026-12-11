@@ -128,17 +128,24 @@ class DispensersTest {
         assertEquals(listOf(Fired(at, Face.UP, dispensed = false)), tick(5))
 
         world[at] = dispenser(Face.EAST)
-        world[BlockPos(1, -63, 0)] = rail
-        world.dispenserAt(at)!!.holding(ItemStack(arrow), ItemStack(minecart))
+        world.dispenserAt(at)!!.holding(ItemStack(arrow))
         world[BlockPos(-1, -63, 0)] = buttons[1]
-        repeat(2) {
-            assertTrue(tick(5).isEmpty())
-            world[BlockPos(-1, -63, 0)] = buttons[0]
-            tick()
-            world[BlockPos(-1, -63, 0)] = buttons[1]
-        }
+        assertTrue(tick(5).isEmpty())
         assertTrue(world.items.isEmpty())
-        assertEquals(2, world.dispenserAt(at)!!.slots.contents().count { it != null })
+        assertEquals(1, world.dispenserAt(at)!!.slots.contents().count { it != null })
+    }
+
+    @Test
+    fun `a dispenser puts a minecart on the rail in front of it, as BDS's does`() {
+        world[at] = dispenser(Face.EAST)
+        world[BlockPos(1, -63, 0)] = rail
+        world.dispenserAt(at)!!.holding(ItemStack(minecart))
+        world[BlockPos(-1, -63, 0)] = buttons[1]
+        assertEquals(listOf(Fired(at, Face.EAST, dispensed = true)), tick(5))
+        val cart = world.carts.single()
+        assertEquals(1.5f + 0.125f, cart.position[0], 1e-4f)
+        assertTrue(world.items.isEmpty(), "nothing dropped")
+        assertTrue(world.dispenserAt(at)!!.slots.contents().all { it == null })
     }
 
     @Test

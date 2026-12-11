@@ -179,6 +179,7 @@ private const val COW_EGG_ITEM = 450
 private const val OAK_BOAT_ITEM = 451
 private const val OAK_CHEST_BOAT_ITEM = 452
 private const val PAINTING_ITEM = 453
+private const val MINECART_ITEM = 454
 private const val NAME_TAG_ITEM = 451
 
 /** The PlayerAction for breaking a block in creative. */
@@ -251,7 +252,9 @@ class SessionTest {
     private val fire = state("minecraft:fire", "age" to 0)
     private val zombieHead = state("minecraft:zombie_head", "facing_direction" to 1)
     private val furnace = state("minecraft:furnace", "minecraft:cardinal_direction" to "north")
-    private val palette = BlockPalette(listOf(air, stone, planks, torch, sand, sign, grass, farmland, dirt, wheat, frame, poppy, jukebox, noteBlock, fire, zombieHead, furnace) + pots + cauldrons + levers + buttons + doors + fences + water + cakes + candleCakes)
+    /** A rail running north and south. */
+    private val railNorthSouth = state("minecraft:rail", "rail_direction" to 0)
+    private val palette = BlockPalette(listOf(air, stone, planks, torch, sand, sign, grass, farmland, dirt, wheat, frame, poppy, jukebox, noteBlock, fire, zombieHead, furnace, railNorthSouth) + pots + cauldrons + levers + buttons + doors + fences + water + cakes + candleCakes)
     private val world = FlatWorld(palette, listOf(stone))
     private val creative = CreativeInventory(
         listOf(CreativeGroup(CreativeCategory.CONSTRUCTION, "", icon = null)),
@@ -293,6 +296,7 @@ class SessionTest {
     private val cowEgg = ItemDefinition("minecraft:cow_spawn_egg", COW_EGG_ITEM, componentBased = false, ItemVersion.NONE)
     private val nameTag = ItemDefinition("minecraft:name_tag", NAME_TAG_ITEM, componentBased = false, ItemVersion.NONE)
     private val oakBoat = ItemDefinition("minecraft:oak_boat", OAK_BOAT_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
+    private val minecartItem = ItemDefinition("minecraft:minecart", MINECART_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
     private val paintingItem = ItemDefinition("minecraft:painting", PAINTING_ITEM, componentBased = false, ItemVersion.NONE)
     private val oakChestBoat = ItemDefinition("minecraft:oak_chest_boat", OAK_CHEST_BOAT_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
 
@@ -305,7 +309,7 @@ class SessionTest {
     private val mining = mapOf(stone.name to Mining(1.5, ToolKind.PICKAXE, harvestTier = 0))
     private val game = GameData(
         world, listOf(itemRegistry, biomes), blockDefinitions, creative, mining, Drops(creative.items.map { it.stack.item }, creative, palette),
-        ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg + nameTag + oakBoat + oakChestBoat + paintingItem, creative, palette),
+        ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg + nameTag + oakBoat + oakChestBoat + paintingItem + minecartItem, creative, palette),
     )
     private val session: Session by lazy {
         // The only player, so the only one to see what they change.
@@ -1029,6 +1033,32 @@ class SessionTest {
         session.changeGameMode(GameMode.CREATIVE)
         clientSends(hitOn(boat.id))
         assertTrue(world.boats.isEmpty(), "it broke")
+        assertNull(session.riding)
+        assertTrue(world.items.isEmpty(), "a creative player's break leaves nothing")
+    }
+
+    @Test
+    fun `a minecart used on a rail goes on it, the player gets in, and a creative player's hit breaks it, landing them, with nothing left`() {
+        spawn()
+        world[BlockPos(1, -63, 0)] = railNorthSouth
+        session.give(ItemStack(minecartItem, 1))
+        clientSends(placeBlock(against = BlockPos(1, -64, 0), face = 1, slot = 0, held = MINECART_ITEM))
+        assertTrue(world.carts.isEmpty(), "not off a rail")
+        clientSends(placeBlock(against = BlockPos(1, -63, 0), face = 1, slot = 0, held = MINECART_ITEM))
+        val cart = world.carts.single()
+        assertEquals(Vec3(1.5f, -62.5f, 0.5f), cart.at)
+        assertNull(session.heldStack, "the minecart's used up")
+        session.syncCarts()
+        assertTrue(receivedPackets().isNotEmpty(), "the client sees it")
+
+        clientSends(useOn(cart.id, 0))
+        assertEquals(cart.id, session.riding)
+        session.syncLinks()
+        assertTrue(receivedPackets().any { it.contentEquals(actorLink(cart.id, 7, on = true).encode()) }, "the client's told it's in")
+
+        session.changeGameMode(GameMode.CREATIVE)
+        clientSends(hitOn(cart.id))
+        assertTrue(world.carts.isEmpty(), "it broke")
         assertNull(session.riding)
         assertTrue(world.items.isEmpty(), "a creative player's break leaves nothing")
     }

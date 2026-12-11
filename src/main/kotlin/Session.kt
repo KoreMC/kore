@@ -318,6 +318,18 @@ import org.koremc.world.Machine
 import org.koremc.world.MapData
 import org.koremc.world.Mob
 import org.koremc.world.Boat
+import org.koremc.world.CART_HALF_WIDTH
+import org.koremc.world.CART_HEIGHT
+import org.koremc.world.CartKind
+import org.koremc.world.CartNews
+import org.koremc.world.Minecart
+import org.koremc.world.TNT_CART_FUSE
+import org.koremc.world.blastCart
+import org.koremc.world.breakCart
+import org.koremc.world.leaveCart
+import org.koremc.world.placeCart
+import org.koremc.world.primeCart
+import org.koremc.world.tickCarts
 import org.koremc.world.PAINTING
 import org.koremc.world.Painting
 import org.koremc.world.blastPaintings
@@ -805,6 +817,9 @@ private const val SURVIVAL_REACH = 8f
 
 /** How far a player may be from a boat to use, hit or look into it, as BDS lets them. */
 private const val BOAT_REACH = 12f
+
+/** How far a player may be from a minecart to use, hit or look into it, as BDS lets them. */
+private const val CART_REACH = 12f
 private const val CREATIVE_REACH = 14f
 
 /** How far cracks have to spread for a block to break, in the units `LevelEvent` counts their pace in. */
@@ -1202,6 +1217,8 @@ class Session(
         val mob: Mob? = null,
         /** The chest boat whose chest it shows. */
         val boat: Boat? = null,
+        /** The chest or hopper cart whose slots it shows. */
+        val cart: Minecart? = null,
     ) {
         /** What the client was last shown of the container: each slot, and each number a machine's screen shows. */
         var shownSlots: List<SlotStack?>? = null
@@ -2080,6 +2097,10 @@ class Session(
         // A chest boat's shuts once it's broken, or too far off.
         open.boat?.let { boat ->
             if (world.boatWith(boat.id) == null || eyes().distanceTo(boat.at) > BOAT_REACH) return closeWindow(reply = true, byServer = true)
+        }
+        // A cart's shuts once it's broken, or too far off.
+        open.cart?.let { cart ->
+            if (world.cartWith(cart.id) == null || eyes().distanceTo(cart.at) > CART_REACH) return closeWindow(reply = true, byServer = true)
         }
         val view = open.view ?: return
         val slots = view.contents()
@@ -3141,6 +3162,7 @@ class Session(
             // A spawn egg is the server's to use, whatever the client foresaw.
             heldSpawnEgg(use)?.let { kind -> Face.of(use.face)?.let { return useSpawnEgg(use, it, kind) } }
             heldBoat(use)?.let { (wood, chest) -> Face.of(use.face)?.let { return useBoatItem(use, it, wood, chest) } }
+            heldCart(use)?.let { return useCartItem(use, it) }
             if (heldStack?.item?.takeIf { it.runtimeId == use.heldItem }?.name == PAINTING) Face.of(use.face)?.let { return usePainting(use, it) }
             // Not each time the client tries again, which would scrape copper bare as the button's held.
             if (!use.repeated && clicked != null) useItemOn(use, clicked, blockFirst)
@@ -3436,6 +3458,7 @@ class Session(
         if (stack?.item?.name in BUCKETS) return useBucket(use, face, stack!!)
         heldSpawnEgg(use)?.let { return useSpawnEgg(use, face, it) }
         heldBoat(use)?.let { (wood, chest) -> return useBoatItem(use, face, wood, chest) }
+        heldCart(use)?.let { return useCartItem(use, it) }
         if (stack?.item?.name == PAINTING) return usePainting(use, face)
         val block = stack?.let { it.block ?: world.blocks.blockPlacedBy(it.item) }
         val placer = Placer(facing(yaw), yaw, position, sneaking)
@@ -3999,6 +4022,7 @@ class Session(
     internal fun leaveVehicle(land: Boolean) {
         val id = riding ?: return
         world.boatWith(id)?.let { return leaveBoat(it, land) }
+        world.cartWith(id)?.let { return leaveCart(it, land) }
         riding = null
         val mob = world.mobWith(id) ?: return
         val seats = mob.seats ?: return
@@ -4023,6 +4047,25 @@ class Session(
      */
     fun followVehicle() {
         val id = riding ?: return
+        world.cartWith(id)?.let { cart ->
+            // An activator rail threw them out: they land where it put them.
+            cart.thrownOff.remove(entityId)?.let { at ->
+                riding = null
+                position = Vec3(at[0], at[1], at[2])
+                landing = position
+                fallDistance = 0f
+                return
+            }
+            val seats = cart.seats
+            if (seats == null || !seats.has(entityId)) {
+                riding = null
+                return
+            }
+            val at = ridePosition(cart.position, cart.yaw, seats.seatOffset(entityId))
+            position = Vec3(at[0], at[1], at[2])
+            fallDistance = 0f
+            return
+        }
         world.boatWith(id)?.let { boat ->
             if (!boat.seats.has(entityId)) {
                 riding = null
@@ -4063,6 +4106,10 @@ class Session(
         if (boat != null && packet.predictedVehicle == boat.id && boat.seats.controller?.id == entityId) {
             boat.drive(packet.position, packet.vehicleRotation?.second ?: packet.yaw)
             followVehicle()
+        }
+        // A cart's rider walking forward pushes it, the way they look.
+        riding?.let(world::cartWith)?.takeIf { it.seats?.controller?.id == entityId }?.let { cart ->
+            cart.steer = floatArrayOf(packet.moveVector.second, packet.yaw)
         }
         // A client predicting its vehicle, a tame saddled horse, sends the vehicle's own place, which it takes.
         val mob = riding?.let(world::mobWith)
@@ -4223,6 +4270,137 @@ class Session(
         log.debug("{} broke a {}", name, boat.itemName)
     }
 
+    /** The minecarts the client has been shown, by their entity IDs. */
+    private val shownCarts = HashSet<Long>()
+
+    /**
+     * Shows the client the carts in the chunks it has: those it hasn't seen
+     * appear, the rest move, shake from hits and burn their fuses, and those
+     * gone go. Run once a tick.
+     */
+    fun syncCarts() {
+        if (state != State.IN_GAME) return
+        val inView = world.carts.filter { it.at.toBlockPos().chunk in sentChunks }
+        val ids = inView.mapTo(HashSet()) { it.id }
+        val packets = shownCarts.filter { it !in ids }.map(::RemoveActor).toMutableList<ServerPacket>()
+        for (cart in inView) {
+            if (cart.id !in shownCarts) {
+                packets += AddBoat(cart.id, cart.kind.identifier, cart.at, Vec3(cart.velocity[0], cart.velocity[1], cart.velocity[2]), cart.yaw, cartData(cart, world))
+                continue
+            }
+            if (cart.shifted) packets += MoveActorAbsolute(cart.id, cart.at, cart.onGround, yaw = cart.yaw, headYaw = cart.yaw)
+            // A TNT cart lit shows its prime, and its flags and fuse with it.
+            if (cart.primed) packets += ActorEvent(cart.id, CART_PRIMED, 0)
+            if (cart.shaken) packets += SetActorData(cart.id, cartHurtData(cart))
+        }
+        shownCarts.retainAll(ids)
+        shownCarts += ids
+        if (packets.isNotEmpty()) send(*packets.toTypedArray())
+    }
+
+    /** The kind of minecart the player uses on a block, by the item the client names. */
+    private fun heldCart(use: ItemUse): CartKind? {
+        val held = heldStack?.item?.takeIf { it.runtimeId == use.heldItem } ?: return null
+        return CartKind.of(held.name)
+    }
+
+    /**
+     * The player putting a minecart on the rail [use] clicks, as BDS's
+     * MinecartItem does: in the middle of its block, with no cart in the
+     * way. Outside creative, the item is used up.
+     */
+    private fun useCartItem(use: ItemUse, kind: CartKind) {
+        if (use.repeated || !inReach(use.position) || gameMode == GameMode.SPECTATOR || gameMode == GameMode.ADVENTURE) return
+        val cart = world.placeCart(kind, use.position) ?: return
+        useUpHeld()
+        log.debug("{} put a {} at {}", name, kind.identifier, cart.at)
+    }
+
+    /**
+     * The player using [cart]: getting in a plain one, unless crouching,
+     * opening a chest or hopper cart, or lighting a TNT cart with flint and
+     * steel, which wears by one.
+     */
+    private fun useCart(cart: Minecart) {
+        if (eyes().distanceTo(cart.at) > CART_REACH) return
+        when (cart.kind) {
+            CartKind.PLAIN -> {
+                val seats = cart.seats ?: return
+                if (sneaking || riding == cart.id) return
+                val rider = Rider(entityId, PLAYER_RIDER, player = true)
+                if (!seats.canAdd(rider)) return
+                if (riding != null) leaveVehicle(land = false)
+                seats.add(rider)
+                riding = cart.id
+                fallDistance = 0f
+                followVehicle()
+                showAround(listOf(cart.at.toBlockPos() to LevelSoundEvent("mount", cart.at, -1, cart.kind.identifier, false, cart.id)))
+                log.debug("{} got in a minecart", name)
+            }
+            CartKind.CHEST, CartKind.HOPPER -> openCart(cart)
+            CartKind.TNT -> {
+                if (heldStack?.item?.name != FLINT_AND_STEEL) return
+                val news = mutableListOf<CartNews>()
+                world.primeCart(cart, TNT_CART_FUSE, news)
+                if (news.isEmpty()) return
+                viewers().showCartNews(news, game)
+                if (!creative) wearHeld(1)
+            }
+        }
+    }
+
+    /** The player put off what they rode at [at], by its breaking, and told where they are. */
+    internal fun landOff(at: FloatArray) {
+        riding = null
+        position = Vec3(at[0], at[1], at[2])
+        landing = position
+        fallDistance = 0f
+    }
+
+    /** The player getting out of [cart]: beside it, [land], as the game finds them a place, or only let go, going somewhere else. */
+    private fun leaveCart(cart: Minecart, land: Boolean) {
+        riding = null
+        if (!land) {
+            cart.seats?.remove(entityId)
+            return
+        }
+        val exit = world.leaveCart(cart, entityId) ?: return
+        cart.thrownOff.remove(entityId)
+        position = Vec3(exit[0], exit[1], exit[2])
+        landing = position
+        fallDistance = 0f
+        log.debug("{} got out of a minecart", name)
+    }
+
+    /**
+     * The player's hit on [cart]: it shakes, and breaks once it's taken
+     * enough, or at once for a player in creative, who gets nothing from
+     * it. Its rider lands where it was, and what's inside spills.
+     */
+    private fun hitCart(cart: Minecart) {
+        val damage = withStrength(attackDamage(heldStack), effects.level(Effect.STRENGTH), effects.level(Effect.WEAKNESS))
+        val broke = cart.hurt(damage)
+        if (!broke && !creative) return
+        viewers().landRiders(world.breakCart(cart, drops = !creative, game.items))
+        log.debug("{} broke a {}", name, cart.kind.identifier)
+    }
+
+    /** Opens [cart]'s slots for the player, a chest cart's as a chest's window and a hopper cart's as a hopper's, naming the cart. Whether it opened. */
+    private fun openCart(cart: Minecart): Boolean {
+        val slots = cart.slots ?: return false
+        if (gameMode == GameMode.SPECTATOR || dead) return false
+        closeWindow(reply = true)
+        val pos = cart.at.toBlockPos()
+        val type = if (cart.kind == CartKind.HOPPER) ContainerType.HOPPER else ContainerType.CONTAINER
+        val opened = Window(nextWindowId(), type, pos, storage = null, blocks = emptyList(), view = slots, cart = cart)
+        opened.shownSlots = slots.contents()
+        window = opened
+        inventory.opened = OpenContainer.named(ContainerName.LEVEL_ENTITY, slots)
+        send(ContainerOpen(opened.id, type, pos, entityId = cart.id), contentsOf(opened))
+        log.debug("{} opened a {}", name, cart.kind.identifier)
+        return true
+    }
+
     /** Opens [boat]'s chest for the player, as a plain chest's window naming the boat. Whether it opened. */
     private fun openBoat(boat: Boat): Boolean {
         val slots = boat.slots ?: return false
@@ -4299,6 +4477,16 @@ class Session(
                 wanted[rider.id] = ShownLink(boat.id, boat.seats.passenger(rider.id), Vec3(o[0], o[1], o[2]))
             }
         }
+        // Who rides the carts it sees.
+        for (cart in world.carts) {
+            if (cart.id !in shownCarts) continue
+            val seats = cart.seats ?: continue
+            for (rider in seats.riders) {
+                if (rider.id != entityId && rider.id !in shownPlayers && rider.id !in shownMobs) continue
+                val o = seats.seatOffset(rider.id)
+                wanted[rider.id] = ShownLink(cart.id, seats.passenger(rider.id), Vec3(o[0], o[1], o[2]))
+            }
+        }
         // The parrots on the shoulders of players it sees, or this one's.
         for ((player, seats) in world.shoulders) {
             if (player != entityId && player !in shownPlayers) continue
@@ -4312,12 +4500,12 @@ class Session(
         for ((rider, was) in shownLinks) {
             val now = wanted[rider]
             val seen = rider == entityId || rider in shownPlayers || rider in shownMobs
-            val vehicleSeen = was.vehicle in shownMobs || was.vehicle in shownBoats || was.vehicle == entityId || was.vehicle in shownPlayers
+            val vehicleSeen = was.vehicle in shownMobs || was.vehicle in shownBoats || was.vehicle in shownCarts || was.vehicle == entityId || was.vehicle in shownPlayers
             if (now?.vehicle != was.vehicle && vehicleSeen && seen) packets += actorLink(was.vehicle, rider, on = false)
         }
         for ((rider, now) in wanted) {
             if (shownLinks[rider] == now) continue
-            val seat = (world.mobWith(now.vehicle)?.seats ?: world.boatWith(now.vehicle)?.seats ?: world.shoulders[now.vehicle])?.seat(rider)
+            val seat = (world.mobWith(now.vehicle)?.seats ?: world.boatWith(now.vehicle)?.seats ?: world.cartWith(now.vehicle)?.seats ?: world.shoulders[now.vehicle])?.seat(rider)
             packets += SetActorData(
                 rider,
                 listOf(
@@ -5268,6 +5456,10 @@ class Session(
             if (use.target in shownBoats && eyes().distanceTo(boat.at) <= BOAT_REACH) hitBoat(boat)
             return
         }
+        world.cartWith(use.target)?.let { cart ->
+            if (use.target in shownCarts && eyes().distanceTo(cart.at) <= CART_REACH) hitCart(cart)
+            return
+        }
         // Any hit takes a painting down.
         world.paintingWith(use.target)?.let { painting ->
             if (use.target in shownPaintings && eyes().distanceTo(painting.at) <= reach) {
@@ -5379,6 +5571,10 @@ class Session(
         if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
         world.boatWith(use.target)?.let { boat ->
             if (use.target in shownBoats) useBoat(boat)
+            return
+        }
+        world.cartWith(use.target)?.let { cart ->
+            if (use.target in shownCarts) useCart(cart)
             return
         }
         if (!world.features.mobs) return
@@ -6979,6 +7175,82 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
     }
 }
 
+/** A TNT cart's prime, as an actor event, and the hiss of its fuse, as a level event. */
+private const val CART_PRIMED = 31
+private const val FUSE_HISS = 1005
+
+/**
+ * Runs the world's carts a tick: they move on and off their rails, take on
+ * the mobs they touch, press detector rails and are set off by activator
+ * rails, and a lit TNT cart burns down and goes off.
+ */
+internal fun Collection<Session>.tickCarts(game: GameData) {
+    val changed = mutableListOf<BlockPos>()
+    val news = game.world.tickCarts(filter { it.isInGame && !it.dead }.map { it.seenByMobs() }, game.recipes, game.fuel, changed)
+    if (changed.isNotEmpty()) showAround(game.world.packetsFor(Changes(emptyMap(), changed)))
+    showCartNews(news, game)
+}
+
+/** What happened to the carts, for everyone around: mobs getting in, TNT carts lit, and those going off. */
+internal fun Collection<Session>.showCartNews(news: List<CartNews>, game: GameData) {
+    for (item in news) {
+        val at = item.cart.at
+        when (item.sound) {
+            "mount" -> showAround(listOf(at.toBlockPos() to LevelSoundEvent("mount", at, -1, item.cart.kind.identifier, false, item.cart.id)))
+            "fuse" -> showAround(listOf(at.toBlockPos() to LevelEvent(FUSE_HISS, at, 0)))
+        }
+        item.blast?.let { explode(it, null, game) }
+    }
+}
+
+/** Puts the players a broken cart let off where they land. */
+internal fun Collection<Session>.landRiders(off: Map<Long, FloatArray>) {
+    for ((id, at) in off) find { it.entityId == id }?.landOff(at)
+}
+
+/** A cart's container type, as its actor data names it: a chest cart's and a hopper cart's. */
+private const val CHEST_CART_CONTAINER = 10
+private const val HOPPER_CART_CONTAINER = 11
+
+/** Where in a cart its shown block sits, with none in it. */
+private const val CART_DISPLAY_OFFSET = 6
+
+/**
+ * The actor data a cart is shown with, as a probe client got BDS's: its
+ * flags, size, hurt, the display block air at offset 6, its container's
+ * kind and size, and a lit TNT cart's fuse.
+ */
+private fun cartData(cart: Minecart, world: FlatWorld): List<DataItem> = listOfNotNull(
+    cartFlags(cart),
+    FloatItem(ActorDataId.WIDTH, 2 * CART_HALF_WIDTH),
+    FloatItem(ActorDataId.HEIGHT, CART_HEIGHT),
+    FloatItem(ActorDataId.SCALE, 1f),
+    IntItem(ActorDataId.STRUCTURAL_INTEGRITY, cart.integrity),
+    IntItem(ActorDataId.HURT_TIME, cart.hurtTime),
+    IntItem(ActorDataId.HURT_DIRECTION, cart.hurtSide),
+    IntItem(ActorDataId.DISPLAY_BLOCK, world.blocks.defaultOf("minecraft:air")?.networkId ?: 0),
+    IntItem(ActorDataId.DISPLAY_OFFSET, CART_DISPLAY_OFFSET),
+    ByteItem(ActorDataId.CUSTOM_DISPLAY, 0),
+    ByteItem(ActorDataId.CONTAINER_TYPE, (when (cart.kind) { CartKind.CHEST -> CHEST_CART_CONTAINER; CartKind.HOPPER -> HOPPER_CART_CONTAINER; else -> 0 }).toByte()),
+    IntItem(ActorDataId.CONTAINER_SIZE, cart.kind.slots),
+    if (cart.lit) IntItem(ActorDataId.FUSE_TIME, cart.fuse) else null,
+    cart.nameTag?.let { StringItem(ActorDataId.NAME, it) },
+)
+
+private fun cartFlags(cart: Minecart) = LongItem(
+    ActorDataId.FLAGS,
+    flagsItem(setOfNotNull(ActorFlag.HAS_GRAVITY, ActorFlag.HAS_COLLISION, ActorFlag.IGNITED.takeIf { cart.lit })).value or (1L shl STACKABLE_FLAG),
+)
+
+/** How a hit cart shakes and how much more it takes, and a lit one's flags and fuse. */
+private fun cartHurtData(cart: Minecart): List<DataItem> = listOfNotNull(
+    IntItem(ActorDataId.HURT_TIME, cart.hurtTime),
+    IntItem(ActorDataId.HURT_DIRECTION, cart.hurtSide),
+    IntItem(ActorDataId.STRUCTURAL_INTEGRITY, cart.integrity),
+    if (cart.lit) cartFlags(cart) else null,
+    if (cart.lit) IntItem(ActorDataId.FUSE_TIME, cart.fuse) else null,
+)
+
 /** Runs the world's boats a tick: those no one steers float and take on the mobs they touch, which everyone around hears get in. */
 internal fun Collection<Session>.tickBoats(game: GameData) {
     val news = game.world.tickBoats(filter { it.isInGame && !it.dead }.map { it.seenByMobs() }, game.random)
@@ -7059,9 +7331,18 @@ internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData)
         mob.knockedTo(Vec3(mob.mover.velocity[0] + push.x, mob.mover.velocity[1] + push.y, mob.mover.velocity[2] + push.z))
     }
     showMobNews(news)
+    // It pushes and hurts the carts near it, lighting a TNT cart with a short fuse.
+    val cartNews = mutableListOf<CartNews>()
+    for (cart in world.carts.toList()) {
+        val seen = world.exposure(blast.at, Box(doubleArrayOf((cart.position[0] - CART_HALF_WIDTH).toDouble(), (cart.position[1] - 0.35).toDouble(), (cart.position[2] - CART_HALF_WIDTH).toDouble()), doubleArrayOf((cart.position[0] + CART_HALF_WIDTH).toDouble(), (cart.position[1] - 0.35 + CART_HEIGHT).toDouble(), (cart.position[2] + CART_HALF_WIDTH).toDouble())))
+        val (damage, impact) = explosionImpact(blast.power, blast.at.distanceTo(cart.at), seen) ?: continue
+        val off = world.blastCart(cart, damage, awayFrom(cart.at, blast.at, impact), game.items, game.random, cartNews)
+        landRiders(off)
+    }
+    showCartNews(cartNews, game)
     // It takes down the paintings near it.
     showAround(world.blastPaintings(blast.at, blast.power, game.items).flatMap { paintingDown(it, world) })
-    if (!blast.breaks || !world.rules.mobGriefing) return
+    if (!blast.breaks || (!blast.tnt && !world.rules.mobGriefing)) return
     val broken = linkedMapOf<BlockPos, BrokenBlock>()
     val reshaped = mutableListOf<BlockPos>()
     for (pos in world.explosionBlocks(blast.at, blast.power, { game.mining[it]?.resistance ?: 0.0 }, game.random)) {
@@ -7521,6 +7802,7 @@ class Sessions(
         sessions.values.tickClouds(game)
         sessions.values.tickMobs(game)
         sessions.values.tickBoats(game)
+        sessions.values.tickCarts(game)
         // A painting that no longer fits on its wall comes down.
         sessions.values.showAround(game.world.tickPaintings(game.items, game.random).flatMap { paintingDown(it, game.world) })
         sessions.values.forEach { it.followVehicle() }
@@ -7535,8 +7817,10 @@ class Sessions(
         sessions.values.forEach { it.syncMobs() }
         game.world.mobs.forEach { it.shown() }
         sessions.values.forEach { it.syncBoats() }
+        sessions.values.forEach { it.syncCarts() }
         sessions.values.forEach { it.syncPaintings() }
         game.world.boats.forEach { it.shown() }
+        game.world.carts.forEach { it.shown() }
         sessions.values.forEach { it.syncWindow() }
         sessions.values.forEach { it.syncPlayers() }
         sessions.values.forEach { it.syncLinks() }

@@ -106,7 +106,9 @@ internal fun FlatWorld.hopperReach(pos: BlockPos, face: Face, recipes: Recipes, 
         Storage.ENDER_CHEST -> return null
         null -> {}
     }
-    val machine: Machine = furnaceAt(pos) ?: brewingStandAt(pos) ?: hopperAt(pos) ?: dispenserAt(pos) ?: crafterAt(pos) ?: return null
+    // With no container block there, a chest or hopper cart in its space, as BDS's hoppers see one.
+    val machine: Machine = furnaceAt(pos) ?: brewingStandAt(pos) ?: hopperAt(pos) ?: dispenserAt(pos) ?: crafterAt(pos)
+        ?: return cartWithSlotsAt(pos)?.slots?.let { HopperReach(it, (0 until it.size).toList()) }
     val limit = { slot: Int, stack: ItemStack -> machine.limit(slot, stack, recipes, fuel) }
     return when (machine) {
         is Furnace -> HopperReach(

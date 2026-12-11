@@ -162,6 +162,17 @@ Each release, newest first, with the client version it's for. What's done since 
   and now and then swoop down and bite, pulling up when hurt or bumped. They burn by day and keep away from cats. They come
   at night over players who haven't rested in three days, 20 to 34 blocks up, as the game counts it with `doInsomnia`.
   Each player's time since they rested is saved with them, and sleeping, or the game rule off, resets it
+- Minecarts, chest minecarts, hopper minecarts and TNT minecarts, ported from Basalt: one used on a rail, or dispensed onto
+  the rail in front, rolls along straight, sloped and curved track as BDS's carts do, slowing as it goes. A plain cart seats
+  a player, who pushes it off the way they look, or a mob it bumps into; players and mobs walking into a cart push it, and
+  carts push each other along the rail. A chest cart opens as a chest and a hopper cart as a hopper; hoppers fill and empty
+  a cart over or under them, and a hopper cart takes items from the container above it or lying at it. Breaking one drops
+  a minecart and its chest, hopper or TNT, with what was inside, except for a creative player. A TNT cart lit by flint and
+  steel, an activator rail, a long fall or an explosion goes off after its fuse. Carts are saved as BDS saves them.
+- Powered and activator rails take power from what powers them, and pass it along a line of up to eight more rails. A
+  powered rail speeds a cart up, or brakes it without power; an activator rail with power throws a cart's rider out,
+  stops a hopper cart and lights a TNT cart. A cart on a detector rail presses it, powering it and the block under it, and
+  a comparator reads how full the cart on it is.
 - Paintings, ported from Basalt: one used on the side of a block hangs the biggest picture that fits there, at random
   among the biggest, as BDS picks one. It comes down when it no longer fits (its wall gone, a block or torch in front
   of it, checked every 80 to 119 ticks), when hit, or near an explosion, and drops its item, as a BDS probe showed,

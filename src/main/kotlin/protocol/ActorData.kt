@@ -56,6 +56,11 @@ enum class ActorDataId(val id: Int) {
     HORSE_FLAGS(16),
     /** What potion a tipped arrow shows it's tipped with, past the plain potions, as its number and 1, as a byte. */
     CUSTOM_DISPLAY(18),
+
+    /** A minecart's block shown in it, how far up, and a lit TNT cart's fuse. */
+    DISPLAY_BLOCK(16),
+    DISPLAY_OFFSET(17),
+    FUSE_TIME(55),
     /** What potion a tipped arrow's tipped with, or a thrown potion is, by its number, as a short. */
     AUX_VALUE_DATA(36),
     AIR_SUPPLY(7),
@@ -123,6 +128,9 @@ enum class ActorFlag(val bit: Int) {
     ELDER(33),
     /** A guardian on its way somewhere, which keeps its spikes in. */
     MOVING(34),
+
+    /** A lit TNT cart's. */
+    IGNITED(10),
     /** Without this, the client counts the player's air down as though they were underwater. */
     BREATHING(35),
     /** A thrown potion that's lingering, which the client draws as one. */

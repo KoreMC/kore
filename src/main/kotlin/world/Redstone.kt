@@ -125,6 +125,7 @@ internal fun FlatWorld.signal(from: BlockPos, towards: Face, withWire: Boolean =
     return when {
         state.givesPower || state.name == REDSTONE_BLOCK || state.lecternPowered || state.rodPowered -> MAX_POWER
         state.isDaylightDetector -> state.properties[REDSTONE_SIGNAL] as? Int ?: 0
+        state.name == DETECTOR_RAIL -> if (state.railOn) MAX_POWER else 0
         state.isPressurePlate -> state.platePower
         state.name == REDSTONE_TORCH -> if (towards == state.torchHeldFrom) 0 else MAX_POWER
         state.isDiode && towards == state.diodeBack.opposite -> diodeGives(from, state)
@@ -151,6 +152,8 @@ private fun FlatWorld.strongestInto(pos: BlockPos, withWire: Boolean): Int = Fac
         state.givesPower -> if (state.heldFrom == towards) MAX_POWER else 0
         state.isPressurePlate -> if (towards == Face.DOWN) state.platePower else 0
         state.lecternPowered -> if (towards == Face.DOWN) MAX_POWER else 0
+        // A pressed detector rail powers the block it's on.
+        state.name == DETECTOR_RAIL -> if (towards == Face.DOWN && state.railOn) MAX_POWER else 0
         // A struck lightning rod powers what it's on, out of which it points.
         state.rodPowered -> if ((state.properties[FACING_DIRECTION] as? Int)?.let(Face::of)?.opposite == towards) MAX_POWER else 0
         state.name == REDSTONE_TORCH -> if (towards == Face.UP) MAX_POWER else 0
@@ -421,6 +424,11 @@ private fun FlatWorld.answerPower(pos: BlockPos, changed: MutableSet<BlockPos>, 
             if (settled || !redstoneDue.add(pos)) return
             schedule(pos, COMPARATOR_DELAY, BlockUpdate.COMPARATOR)
         }
+        state.name == GOLDEN_RAIL || state.name == ACTIVATOR_RAIL -> {
+            val powered = railPowered(pos, state)
+            if (powered == state.railOn) return
+            blocks.find(state.name, state.properties + (RAIL_DATA to bit(powered)))?.let { set(pos, it); changed += pos }
+        }
         state.isLamp -> {
             // A lamp lights as soon as power reaches it, but goes out a moment after the power goes.
             val powered = isPowered(pos)
@@ -592,6 +600,7 @@ internal fun FlatWorld.fullness(pos: BlockPos): Int? {
         "minecraft:end_portal_frame" -> return if (properties["end_portal_eye_bit"] == 1.toByte()) MAX_POWER else 0
         "minecraft:frame", "minecraft:glow_frame" -> return frameTurns(pos)?.plus(1) ?: 0
         LECTERN -> return lecternPower(pos)
+        DETECTOR_RAIL -> return detectorSignal(pos)
         CRAFTER -> return crafterAt(pos)?.taken ?: 0
     }
     val slots = when (state.storage) {
@@ -632,4 +641,44 @@ private fun BlockPos.around(reach: Int): List<BlockPos> {
         if (Math.abs(dx) + Math.abs(dy) + Math.abs(dz) <= reach) around += BlockPos(x + dx, y + dy, z + dz)
     }
     return around
+}
+
+/** How many rails along from the one powered a powered or activator rail still takes its power. */
+private const val RAIL_POWER_REACH = 8
+
+/**
+ * Whether the powered or activator rail at [pos] is on, as the game's
+ * PoweredRailBlock finds: something beside it powers it, or a rail of its
+ * kind it runs on into, on and powered itself, is within eight rails of one.
+ */
+private fun FlatWorld.railPowered(pos: BlockPos, state: BlockState): Boolean =
+    isPowered(pos) || railSignal(pos, state, forward = true, depth = 0) || railSignal(pos, state, forward = false, depth = 0)
+
+/** Whether power reaches the rail at [pos] from along the line it runs, [forward] or back, from [depth] rails away. */
+private fun FlatWorld.railSignal(pos: BlockPos, state: BlockState, forward: Boolean, depth: Int): Boolean {
+    if (depth >= RAIL_POWER_REACH) return false
+    var (x, y, z) = Triple(pos.x, pos.y, pos.z)
+    var below = true
+    var shape = state.properties[RAIL_DIRECTION] as? Int ?: return false
+    when (shape) {
+        RAIL_NORTH_SOUTH -> if (forward) z++ else z--
+        RAIL_EAST_WEST -> if (forward) x-- else x++
+        2 -> { if (forward) x-- else { x++; y++; below = false }; shape = RAIL_EAST_WEST }
+        3 -> { if (forward) { x--; y++; below = false } else x++; shape = RAIL_EAST_WEST }
+        4 -> { if (forward) z++ else { z--; y++; below = false }; shape = RAIL_NORTH_SOUTH }
+        5 -> { if (forward) { z++; y++; below = false } else z--; shape = RAIL_NORTH_SOUTH }
+        else -> return false
+    }
+    return sameRailPowered(BlockPos(x, y, z), state.name, forward, depth, shape) ||
+        (below && sameRailPowered(BlockPos(x, y - 1, z), state.name, forward, depth, shape))
+}
+
+/** Whether the rail at [pos] is one of [name]'s, lined up with a [shape] rail, on, and powered itself or from further along. */
+private fun FlatWorld.sameRailPowered(pos: BlockPos, name: String, forward: Boolean, depth: Int, shape: Int): Boolean {
+    val other = stateAt(pos)?.takeIf { it.name == name } ?: return false
+    val otherShape = other.properties[RAIL_DIRECTION] as? Int ?: return false
+    if (shape == RAIL_EAST_WEST && otherShape in listOf(RAIL_NORTH_SOUTH, 4, 5)) return false
+    if (shape == RAIL_NORTH_SOUTH && otherShape in listOf(RAIL_EAST_WEST, 2, 3)) return false
+    if (!other.railOn) return false
+    return isPowered(pos) || railSignal(pos, other, forward, depth + 1)
 }

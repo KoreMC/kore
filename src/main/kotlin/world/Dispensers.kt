@@ -72,7 +72,7 @@ private val HELD_ENDINGS = listOf("_spawn_egg", "shulker_box")
  * seabed under the water there, as a player does, or clicks and keeps it
  * if nothing grows, and what dropped out of what grew is made with
  * [items]. It drops what Kore doesn't do more with yet, and keeps the
- * rest, as well as a minecart with a rail in front of it. With nothing in
+ * rest. A minecart goes onto a rail in front. With nothing in
  * it, it clicks. Returns what players see and hear, if anything: passing
  * an item into a container is quiet.
  */
@@ -100,6 +100,11 @@ internal fun FlatWorld.fire(pos: BlockPos, dispenser: Dispenser, recipes: Recipe
     if (dispenser.kind == DispenserKind.DISPENSER) {
         val from = Vec3(pos.x + 0.5f + facing.dx * EJECT_REACH, pos.y + 0.5f + facing.dy * EJECT_REACH, pos.z + 0.5f + facing.dz * EJECT_REACH)
         if (dispenseBoat(there.stack.item.name, front, from, facing) != null) {
+            dispenser.slots[slot] = there.less(1)
+            return Fired(pos, facing, dispensed = true)
+        }
+        // A minecart goes onto a rail in front, or one under the empty block in front, as BDS's MinecartItem dispenses; else it drops out.
+        if (dispenseCart(there.stack.item.name, front, facing) != null) {
             dispenser.slots[slot] = there.less(1)
             return Fired(pos, facing, dispensed = true)
         }
@@ -147,7 +152,6 @@ private fun FlatWorld.dropsAsIs(stack: ItemStack, front: BlockPos): Boolean {
     return when {
         name in HELD || HELD_ENDINGS.any(name::endsWith) -> false
         name.endsWith("_bucket") -> name == "milk_bucket"
-        name.endsWith("minecart") -> stateAt(front)?.name?.endsWith("rail") != true
         else -> true
     }
 }

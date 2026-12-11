@@ -91,6 +91,7 @@ class GameRules(saved: Map<String, Any> = emptyMap()) {
     /** Whether mobs drop what they drop when they die, and whether they appear by themselves. */
     val doMobLoot get() = values["domobloot"] == true
     val doEntityDrops get() = values["doentitydrops"] == true
+    val tntExplodes get() = values["tntexplodes"] == true
     val doMobSpawning get() = values["domobspawning"] == true
     val doInsomnia get() = values["doinsomnia"] == true
 

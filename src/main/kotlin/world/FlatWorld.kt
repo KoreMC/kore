@@ -326,6 +326,20 @@ class FlatWorld(
     /** Puts a new boat of [wood], with a chest or not, [chest], in the world at [position], OFFSET above its bottom, facing [yaw]. */
     fun spawnBoat(wood: Int, chest: Boolean, position: Vec3, yaw: Float): Boat = Boat(newEntityId(), wood, chest, position, yaw).also { boatEntities[it.id] = it }
 
+    private val cartEntities = LinkedHashMap<Long, Minecart>()
+
+    /** The minecarts. */
+    val carts: Collection<Minecart> get() = cartEntities.values
+
+    /** A new cart of [kind] at [position]. */
+    fun spawnCart(kind: CartKind, position: Vec3): Minecart = Minecart(newEntityId(), kind, position).also { cartEntities[it.id] = it }
+
+    fun cartWith(id: Long): Minecart? = cartEntities[id]
+
+    fun removeCart(id: Long) {
+        cartEntities.remove(id)
+    }
+
     private val paintingEntities = LinkedHashMap<Long, Painting>()
 
     /** The paintings on walls. */

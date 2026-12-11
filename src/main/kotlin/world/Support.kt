@@ -79,6 +79,9 @@ enum class BlockUpdate {
     /** A pressed pressure plate looking again at what's on it. */
     PLATE,
 
+    /** A pressed detector rail looking again whether a cart is still on it. */
+    DETECTOR,
+
     /** A lectern's pulse ending, two ticks after a page turned. */
     LECTERN,
 
@@ -126,6 +129,7 @@ internal val BlockState.dueFor: List<BlockUpdate>
             isObserver -> BlockUpdate.OBSERVER
             isLamp -> BlockUpdate.LAMP
             isPressurePlate -> BlockUpdate.PLATE
+            name == DETECTOR_RAIL -> BlockUpdate.DETECTOR
             isLectern -> BlockUpdate.LECTERN
             isLivingCoral -> BlockUpdate.CORAL
             name == BIG_DRIPLEAF -> BlockUpdate.TILT
@@ -413,6 +417,7 @@ fun FlatWorld.tickBlocks(random: Random = Random.Default): Changes {
             BlockUpdate.OBSERVER -> if (features.redstone && tickObserver(at, state)) reshaped += at
             BlockUpdate.LAMP -> if (features.redstone && tickLamp(at, state)) reshaped += at
             BlockUpdate.PLATE -> if (checkPlate(at, state, sounds)) reshaped += at
+            BlockUpdate.DETECTOR -> if (checkDetector(at, state)) reshaped += at
             BlockUpdate.LECTERN -> if (endPagePulse(at, state)) reshaped += at
             BlockUpdate.BUTTON -> if (releaseButton(at, sounds)) reshaped += at
             BlockUpdate.FLOW -> if (features.liquids) changed += flow(at, broken, sounds)

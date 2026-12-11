@@ -277,7 +277,8 @@ internal fun FlatWorld.savedActors(uniqueId: (Long) -> Long = { it }): Map<Chunk
     val mobs = mobs.filter { !it.dead }.map { mob ->
         mob.position.toBlockPos().chunk to savedMob(mob, uniqueId(mob.id))
     }
-    val boats = boats.map { boat -> boat.at.toBlockPos().chunk to savedBoat(boat, uniqueId(boat.id)) }
+    val boats = boats.map { boat -> boat.at.toBlockPos().chunk to savedBoat(boat, uniqueId(boat.id)) } +
+        carts.map { cart -> cart.at.toBlockPos().chunk to savedCart(cart, uniqueId(cart.id)) }
     val paintings = paintings.map { painting -> painting.at.toBlockPos().chunk to savedPainting(painting, uniqueId(painting.id)) }
     return (items + orbs + falling + mobs + boats + paintings).groupBy({ it.first }, { it.second })
 }
@@ -304,6 +305,23 @@ internal fun savedBoat(boat: Boat, id: Long): NbtMap = NbtMap.builder()
     .putInt("Variant", boat.wood)
     .apply { boat.nameTag?.let { putString("CustomName", it) } }
     .apply { boat.slots?.let(::putItems) }
+    .build()
+
+/** [cart] as BDS saves one: a chest or hopper cart's items, and a TNT cart's fuse. */
+internal fun savedCart(cart: Minecart, id: Long): NbtMap = NbtMap.builder()
+    .putString("identifier", cart.kind.identifier)
+    .putLong("UniqueID", id)
+    .putList("Pos", NbtType.FLOAT, cart.position.toList())
+    .putList("Motion", NbtType.FLOAT, cart.velocity.toList())
+    .putList("Rotation", NbtType.FLOAT, listOf(cart.yaw, cart.pitch))
+    .apply { cart.nameTag?.let { putString("CustomName", it) } }
+    .apply { cart.slots?.let(::putItems) }
+    .apply {
+        if (cart.kind == CartKind.TNT) {
+            putByte("Fuse", cart.fuse.coerceIn(0, 255).toByte())
+            putBoolean("IsFuseLit", cart.lit)
+        }
+    }
     .build()
 
 /**
@@ -482,6 +500,19 @@ internal fun FlatWorld.restoreActor(data: NbtMap, items: ItemStacks): Boolean {
             val direction = if (data.containsKey("Direction")) data.getByte("Direction").toInt() else null
             val old = if (data.containsKey("Dir")) data.getByte("Dir").toInt() else null
             hangPainting(floatArrayOf(position.x, position.y, position.z), savedDirection(direction, old), motiveNamed(name))
+        }
+        in CartKind.entries.map { it.identifier } -> {
+            val cart = spawnCart(CartKind.of(data.getString("identifier"))!!, position)
+            val rotation = data.getList("Rotation", NbtType.FLOAT, emptyList())
+            val fuse = data.getByte("Fuse", 0).toInt() and 0xFF
+            cart.restore(listOf(velocity.x, velocity.y, velocity.z), rotation.getOrNull(0) ?: 0f, rotation.getOrNull(1) ?: 0f, fuse, data.getBoolean("IsFuseLit"))
+            cart.nameTag = data.getString("CustomName", "").takeIf { it.isNotEmpty() }
+            cart.slots?.let { slots ->
+                for (saved in data.getList("Items", NbtType.COMPOUND, emptyList())) {
+                    val (slot, stack) = items.fromNbt(saved) ?: continue
+                    if (slot in 0 until slots.size) slots[slot] = SlotStack(stack, newStackId())
+                }
+            }
         }
         boatIdentifier(false), boatIdentifier(true) -> {
             val rotation = data.getList("Rotation", NbtType.FLOAT, emptyList())
