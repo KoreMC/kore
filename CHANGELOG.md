@@ -204,6 +204,15 @@ Each release, newest first, with the client version it's for. What's done since 
   powered rail speeds a cart up, or brakes it without power; an activator rail with power throws a cart's rider out,
   stops a hopper cart and lights a TNT cart. A cart on a detector rail presses it, powering it and the block under it, and
   a comparator reads how full the cart on it is.
+- Fishing, ported from Basalt: a fishing rod casts a hook from the angler's hand at 1.3 a tick where they look, which
+  flies, lands and floats, bobbing, as a BDS probe traced it tick by tick. In water, fish come: a lure time of 5 to 30
+  seconds, less 5 a level of Lure, cut to a quarter with fish or squid near, faster by chance in rain or an ocean and
+  slower out of sight of the sky, with teasing bubbles, then the fish's trail coming in, and a bite of half a second
+  to a second and a half. Reeling in on a bite catches from the game's fishing tables, the jungle's in a jungle, Luck
+  of the Sea weighing them toward treasure, enchanted as at level 30, and throws the catch to the angler with 1 to 5
+  experience. A hook flying into a mob or another player hooks it, and reeling in pulls it over. The rod wears by 1
+  for a catch, 3 for something hooked and 2 for a hook in the ground. A hook goes in lava, when its angler lets go of
+  the rod, or 32 blocks off. Loot tables now weigh entries by luck, enchant at a level, and wear what they give.
 - Armour stands, ported from Basalt: one used on a block stands on it, or in grass or the like, facing back at the player
   in steps of 45 degrees, where nobody is and there's room for two blocks. A click puts what's held on it, worn things in
   their slot and anything else in its hand, and an empty hand takes off what's at the height clicked; a sneaking click

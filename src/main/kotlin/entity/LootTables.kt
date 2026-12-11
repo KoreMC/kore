@@ -7,6 +7,7 @@ import kotlinx.serialization.json.JsonObject
 import java.nio.file.Path
 import kotlin.io.path.exists
 import kotlin.io.path.readText
+import kotlin.math.floor
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -35,10 +36,24 @@ data class Death(
     val time: Long = 0,
     /** What the roller killed, by identifier, as a frog rolls its table for what it ate. */
     val killed: String? = null,
+    /** The roller's luck, which each entry's `quality` weighs by: a fishing rod's Luck of the Sea and the angler's luck. */
+    val luck: Float = 0f,
 )
 
-/** One stack a roll gives: an item by today's name, how many, and its data, a suspicious stew's kind, if a function set it. */
-data class Drop(val name: String, val count: Int, val data: Int = 0, val durability: Float? = null)
+/**
+ * One stack a roll gives: an item by today's name, how many, and its data,
+ * a suspicious stew's kind, if a function set it; the share of its
+ * durability left, and the level it's enchanted at, with treasure
+ * enchantments or not, if functions set them.
+ */
+data class Drop(
+    val name: String,
+    val count: Int,
+    val data: Int = 0,
+    val durability: Float? = null,
+    val enchantLevel: Int? = null,
+    val treasure: Boolean = false,
+)
 
 internal sealed interface Condition {
     data object KilledByPlayer : Condition
@@ -65,6 +80,7 @@ internal sealed interface Function {
     data class Data(val value: Int) : Function
     data object ColourData : Function
     data class Durability(val low: Float, val high: Float) : Function
+    data class EnchantLevels(val low: Int, val high: Int, val treasure: Boolean) : Function
 }
 
 internal sealed interface Gives {
@@ -76,7 +92,10 @@ internal sealed interface Gives {
 /** One roll's tables, what it's for, its chance, and what a burning mob's item cooks into. */
 internal class Roll(val tables: LootTables, val death: Death, val random: Random, val smelt: (String) -> String?)
 
-internal class Entry(val gives: Gives, val weight: Int, val conditions: List<Condition>, val functions: List<Function>, val pools: List<Pool>)
+internal class Entry(val gives: Gives, val weight: Int, val conditions: List<Condition>, val functions: List<Function>, val pools: List<Pool>, val quality: Int = 0) {
+    /** Its weight for [luck]: each point adds its quality, as fishing's tables weigh, never below none. */
+    fun weightFor(luck: Float) = if (quality == 0) weight else floor(weight + quality * luck).toInt().coerceAtLeast(0)
+}
 
 /** `tiers`: an entry picked by a tier that starts in `initial_range` and climbs. */
 internal class Tiers(val initial: Int, val bonusRolls: Int, val bonusChance: Float)
@@ -197,6 +216,7 @@ private fun function(value: JsonElement): Function? {
         "set_data" -> Function.Data(o["data"].intRange(0).first)
         "set_data_from_color_index" -> Function.ColourData
         "set_damage" -> o["damage"].range(1f to 1f).let { Function.Durability(it.first, it.second) }
+        "enchant_with_levels" -> o["levels"].intRange(1).let { Function.EnchantLevels(it.first, it.second, o["treasure"].boolean(false)) }
         else -> null
     }
 }
@@ -223,6 +243,7 @@ private fun entry(o: JsonObject): Entry {
         conditions(o["conditions"]),
         (o["functions"] as? JsonArray)?.mapNotNull(::function).orEmpty(),
         (o["pools"] as? JsonArray)?.let(::pools).orEmpty(),
+        o["quality"].int(0),
     )
 }
 
@@ -238,10 +259,10 @@ private fun rollPools(pools: List<Pool>, roll: Roll, depth: Int, out: MutableLis
             continue
         }
         repeat(between(pool.rolls, random)) {
-            val total = pool.entries.sumOf { it.weight }
+            val total = pool.entries.sumOf { it.weightFor(death.luck) }
             if (total <= 0) return@repeat
             var pick = random.nextInt(total)
-            val entry = pool.entries.firstOrNull { pick -= it.weight; pick < 0 } ?: return@repeat
+            val entry = pool.entries.firstOrNull { pick -= it.weightFor(death.luck); pick < 0 } ?: return@repeat
             give(entry, roll, depth, out)
         }
     }
@@ -256,6 +277,8 @@ private fun give(entry: Entry, roll: Roll, depth: Int, out: MutableList<Drop>) {
             var data: Int? = null
             var smelt = false
             var durability: Float? = null
+            var enchant: Int? = null
+            var treasure = false
             for (function in entry.functions) {
                 when (function) {
                     is Function.Count -> count = between(function.low to function.high, random)
@@ -269,6 +292,10 @@ private fun give(entry: Entry, roll: Roll, depth: Int, out: MutableList<Drop>) {
                     is Function.Data -> data = function.value
                     Function.ColourData -> data = death.colour
                     is Function.Durability -> durability = function.low + random.nextFloat() * (function.high - function.low)
+                    is Function.EnchantLevels -> {
+                        enchant = between(function.low to function.high, random)
+                        treasure = function.treasure
+                    }
                 }
             }
             val raw = gives.name.removePrefix("minecraft:")
@@ -276,7 +303,7 @@ private fun give(entry: Entry, roll: Roll, depth: Int, out: MutableList<Drop>) {
             // An item that kept its name keeps the data as its own: a suspicious stew's kind.
             val kept = if (name.removePrefix("minecraft:") == raw) data?.takeIf { it > 0 } ?: 0 else 0
             if (smelt) roll.smelt(name)?.let { name = it }
-            if (count > 0) out += Drop(name, count, kept, durability)
+            if (count > 0) out += Drop(name, count, kept, durability, enchant, treasure)
         }
         is Gives.Table -> if (depth < MAX_DEPTH) roll.tables[gives.path]?.rollInto(roll, depth + 1, out)
         Gives.Nothing -> {}

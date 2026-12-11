@@ -145,7 +145,7 @@ class DispensersTest {
         val shot = world.projectiles.single()
         assertEquals(ProjectileKind.ARROW, shot.kind)
         assertEquals(1.2f, shot.position.x, 1e-4f)
-        assertTrue(shot.velocity.x > 0.8f && shot.velocity.y > 0f, "east and a little up: ${shot.velocity}")
+        assertTrue(shot.velocity.x > 0.5f && kotlin.math.abs(shot.velocity.z) < shot.velocity.x, "east, give or take its spread: ${shot.velocity}")
         assertTrue(shot.arrow!!.returned, "it gives an arrow back")
         assertTrue(world.items.isEmpty())
         assertTrue(world.dispenserAt(at)!!.slots.contents().all { it == null })

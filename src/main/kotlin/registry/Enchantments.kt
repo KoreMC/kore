@@ -104,6 +104,8 @@ const val VANISHING = 28
 const val WIND_BURST = 38
 const val DENSITY = 39
 const val BREACH = 40
+const val LUCK_OF_THE_SEA = 23
+const val LURE = 24
 
 internal const val BOOK = "minecraft:book"
 internal const val ENCHANTED_BOOK = "minecraft:enchanted_book"

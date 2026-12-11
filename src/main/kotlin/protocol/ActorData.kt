@@ -85,6 +85,10 @@ enum class ActorDataId(val id: Int) {
     FLAGS_2(92),
     /** An armour stand's pose, 0 to 12, as an int. */
     ARMOR_STAND_POSE(79),
+    /** Where a fishing hook's coming fish is, from the hook, and its angle, as floats. */
+    FISH_X(33),
+    FISH_Z(34),
+    FISH_ANGLE(35),
     /** A player's flags, as a byte: their sleeping bit. */
     PLAYER_FLAGS(26),
     /** The bed a player sleeps in, as a block position. */

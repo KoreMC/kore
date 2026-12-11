@@ -335,6 +335,20 @@ class FlatWorld(
 
     fun tntWith(id: Long): PrimedTnt? = tntEntities[id]
 
+    private val hookEntities = LinkedHashMap<Long, FishingHook>()
+
+    /** The fishing hooks cast. */
+    val hooks: Collection<FishingHook> get() = hookEntities.values
+
+    internal fun addHook(owner: Long, start: Vec3, velocity: Vec3, lure: Int, luck: Float, table: String): FishingHook =
+        FishingHook(newEntityId(), owner, start, velocity, lure, luck, table).also { hookEntities[it.id] = it }
+
+    fun hookWith(id: Long): FishingHook? = hookEntities[id]
+
+    fun removeHook(id: Long) {
+        hookEntities.remove(id)
+    }
+
     private val standEntities = LinkedHashMap<Long, ArmorStand>()
 
     /** The armour stands. */

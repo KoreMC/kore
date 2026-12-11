@@ -5,6 +5,7 @@ import org.koremc.registry.EnchantmentLevel
 import org.koremc.registry.Enchantments
 import org.koremc.registry.ItemStack
 import org.koremc.registry.enchantments
+import org.koremc.registry.withEnchantments
 import kotlin.math.roundToInt
 import kotlin.random.Random
 
@@ -35,6 +36,26 @@ fun Enchantments.offersFor(stack: ItemStack, bookshelves: Int, seed: Int): List<
     val costs = listOf(maxOf(base / 3, 1), base * 2 / 3 + 1, maxOf(base, shelves * 2))
     return costs.map { cost -> EnchantingOffer(cost, pick(offered, enchantability, cost, random)) }
 }
+
+/**
+ * [stack] enchanted as at an enchanting table offer costing [level], as
+ * the loot function `enchant_with_levels` does, with treasure enchantments
+ * let in or not. A book becomes [enchantedBook]. As it was, if nothing
+ * fits it.
+ */
+fun Enchantments.enchantAt(stack: ItemStack, level: Int, treasure: Boolean, random: Random, enchantedBook: ItemStack? = null): ItemStack {
+    val book = stack.item.name == BOOK_ITEM
+    val enchantability = if (book) 1 else stack.item.enchantability
+    if (enchantability <= 0) return stack
+    val offered = all.filter { (treasure || !it.treasure) && if (book) true else it.offeredFor(stack.item) || (treasure && it.treasure && it.goesOn(stack.item)) }
+    if (offered.isEmpty()) return stack
+    val picked = pick(offered, enchantability, level, random)
+    if (picked.isEmpty()) return stack
+    val enchanted = if (book) enchantedBook ?: return stack else stack
+    return enchanted.withEnchantments(picked)
+}
+
+private const val BOOK_ITEM = "minecraft:book"
 
 /** The enchantments an offer costing [level] gives an item of [enchantability], from those [offered] for it. */
 private fun pick(offered: List<Enchantment>, enchantability: Int, level: Int, random: Random): List<EnchantmentLevel> {

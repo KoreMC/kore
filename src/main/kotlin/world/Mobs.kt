@@ -2607,6 +2607,15 @@ class Mob(
     /** Whether a player hit it lately enough for its death to be theirs. */
     internal val killedByPlayer get() = age - hitByPlayerAt <= PLAYER_KILL_TICKS
 
+    /** Sets it moving at [velocity], nothing of its fall kept, as a fishing rod reeling it in does. */
+    fun pull(velocity: Vec3) {
+        val v = mover.velocity
+        v[0] = velocity.x
+        v[1] = velocity.y
+        v[2] = velocity.z
+        mover.onGround = false
+    }
+
     /** Knocks it back away from [from], the further by [extra], as a hit does. */
     fun knockBack(from: Vec3, extra: Float = 0f) {
         var dx = (position.x - from.x).toDouble()

@@ -332,6 +332,17 @@ import org.koremc.world.TNT_HALF_SIZE
 import org.koremc.world.ignitesTnt
 import org.koremc.world.lightTntWith
 import org.koremc.world.tickTnt
+import org.koremc.world.Angler
+import org.koremc.world.FISHING_HOOK
+import org.koremc.world.FISHING_ROD
+import org.koremc.world.FishingHook
+import org.koremc.world.HookNews
+import org.koremc.world.castHook
+import org.koremc.world.hookOf
+import org.koremc.world.retrieve
+import org.koremc.world.tickHooks
+import org.koremc.registry.LURE
+import org.koremc.registry.LUCK_OF_THE_SEA
 import org.koremc.world.ARMOR_STAND
 import org.koremc.world.ArmorStand
 import org.koremc.world.STAND_HEIGHT
@@ -2538,6 +2549,7 @@ class Session(
         armourSlotFor(held.stack.item.name)?.let { return putOn(it, held, legacyRequestId) }
         held.stack.item.food?.let { return eatFrom(held, it, tick ?: aliveTicks.toLong()) }
         ProjectileKind.thrownFrom(held.stack.item.name)?.let { return throwHeld(it) }
+        if (held.stack.item.name == FISHING_ROD) return useRod()
         if (held.stack.item.name == BOW || held.stack.item.name == TRIDENT) return draw(held)
         if (held.stack.item.name == CROSSBOW) return useCrossbow(held)
         if (held.stack.item.name != EMPTY_MAP) return
@@ -3491,6 +3503,7 @@ class Session(
         heldCart(use)?.let { return useCartItem(use, it) }
         if (stack?.item?.name == PAINTING) return usePainting(use, face)
         if (stack?.item?.name == ARMOR_STAND) return useStandItem(use, face)
+        if (stack?.item?.name == FISHING_ROD) return useRod()
         val block = stack?.let { it.block ?: world.blocks.blockPlacedBy(it.item) }
         val placer = Placer(facing(yaw), yaw, position, sneaking)
         // An item whose block placer names the blocks it goes on goes only on those.
@@ -4370,6 +4383,86 @@ class Session(
         }
         val at = Vec3(stand.position[0], stand.position[1] + 0.5f, stand.position[2])
         showAround(stand.at.toBlockPos(), PlaySound(STAND_DRESSED, at, 1f, 1f))
+    }
+
+    /** The world tick the player last used a fishing rod in: a click on a block and one in the air may both come for one use. */
+    private var rodUsedAt = -1L
+
+    /** The player as a fishing hook sees them. */
+    internal fun angler() = Angler(
+        entityId, feet, eyes(), yaw, pitch, holdsRod = heldStack?.item?.name == FISHING_ROD,
+        visible = isInGame && !dead && gameMode != GameMode.SPECTATOR, vehicle = riding,
+    )
+
+    /**
+     * The player using the fishing rod they hold, as BDS's FishingRodItem
+     * does: with a hook out it reels in, a hooked player or mob pulled their
+     * way and a biting fish caught, and the rod wears by what that did;
+     * without one it casts, with the rod's Lure and Luck of the Sea.
+     */
+    private fun useRod() {
+        if (!world.features.projectiles || rodUsedAt == world.gameTime) return
+        rodUsedAt = world.gameTime
+        world.hookOf(entityId)?.let { hook ->
+            val anglers = viewers().filter { it.isInGame }.map { it.angler() }
+            val reeled = world.retrieve(hook, angler(), game.items, game.enchantments, anglers, game.random)
+            reeled.pulledPlayer?.let { id -> viewers().find { it.entityId == id }?.pulledBy(reeled.pull!!) }
+            if (reeled.wear > 0 && !creative) wearHeld(reeled.wear, unforeseen = true)
+            log.debug("{} reeled in", name)
+            return
+        }
+        val rod = heldStack ?: return
+        val hook = world.castHook(angler(), delta, rod.levelOf(LURE), rod.levelOf(LUCK_OF_THE_SEA).toFloat())
+        val from = eyes()
+        val facing = Math.toRadians(yaw.toDouble())
+        val hand = Vec3((from.x - sin(facing) * THROW_SOUND_AHEAD).toFloat(), from.y - CAST_SOUND_DROP, (from.z + cos(facing) * THROW_SOUND_AHEAD).toFloat())
+        showAround(hand.toBlockPos(), LevelSoundEvent(LevelSoundEvent.THROW, hand, -1, entityType = PLAYER_ENTITY, entityId = entityId))
+        log.debug("{} cast a hook from {}", name, hook.at)
+    }
+
+    /** The player pulled at [velocity] by a fishing rod reeling them in, which their client moves them by. */
+    internal fun pulledBy(velocity: Vec3) = send(SetActorMotion(entityId, velocity))
+
+    /** The player hooked by a fishing hook at [from]: they flinch, as from a projectile, and are pushed away from it. */
+    internal fun hookedFrom(from: Vec3) {
+        viewers().forEach { it.showHurt(entityId, DamageCause.PROJECTILE) }
+        knockBack(from)
+    }
+
+    /** The fishing hooks the client has been shown, by entity ID. */
+    private val shownHooks = HashSet<Long>()
+
+    /**
+     * Shows the client the fishing hooks in the chunks it has: new ones
+     * appear with their line to their angler, the rest move, hook what
+     * they hit, and show their fish coming and biting, and those gone go.
+     * Run once a tick.
+     */
+    fun syncHooks() {
+        if (state != State.IN_GAME) return
+        val inView = world.hooks.filter { it.at.toBlockPos().chunk in sentChunks }
+        val ids = inView.mapTo(HashSet()) { it.id }
+        val packets = shownHooks.filter { it !in ids }.map(::RemoveActor).toMutableList<ServerPacket>()
+        for (hook in inView) {
+            if (hook.id !in shownHooks) {
+                packets += AddBoat(hook.id, FISHING_HOOK, hook.at, Vec3(hook.velocity[0], hook.velocity[1], hook.velocity[2]), hook.yaw, hookData(hook))
+                continue
+            }
+            if (hook.flagsChanged) packets += SetActorData(hook.id, listOfNotNull(hookFlags(hook), hook.target?.let { LongItem(ActorDataId.TARGET, it) }))
+            for (news in hook.news) when (news) {
+                is HookNews.Fish -> {
+                    packets += SetActorData(hook.id, listOfNotNull(FloatItem(ActorDataId.FISH_X, news.x), FloatItem(ActorDataId.FISH_Z, news.z), news.angle?.let { FloatItem(ActorDataId.FISH_ANGLE, it) }))
+                    news.event?.let { packets += ActorEvent(hook.id, it, 0) }
+                }
+                HookNews.Bite -> packets += ActorEvent(hook.id, org.koremc.world.FISHHOOK_HOOKTIME, 0)
+                is HookNews.Hooked -> {}
+            }
+            // BDS sends no moves of a hook hanging on something, which players place themselves.
+            if (hook.moved && hook.target == null) packets += MoveActorAbsolute(hook.id, hook.at, hook.onGround, pitch = hook.pitch, yaw = hook.yaw, headYaw = hook.yaw)
+        }
+        shownHooks.retainAll(ids)
+        shownHooks += ids
+        if (packets.isNotEmpty()) send(*packets.toTypedArray())
     }
 
     /** The lit TNT the client has been shown, by entity ID. */
@@ -7404,6 +7497,49 @@ private fun Collection<Session>.shotVehicle(hit: ProjectileHit.Entity, thrower: 
     return true
 }
 
+/** How far below the eyes a cast is heard, at the drop point. */
+private const val CAST_SOUND_DROP = 0.3f
+
+/** A fishing hook's flags: invisible its first tick, then showing its name, and moving while it is; gravity and collision unless it hangs on something. */
+private fun hookFlags(hook: FishingHook) = LongItem(
+    ActorDataId.FLAGS,
+    flagsItem(
+        setOfNotNull(
+            ActorFlag.INVISIBLE.takeIf { !hook.shown },
+            ActorFlag.SHOW_NAME.takeIf { hook.shown },
+            ActorFlag.HAS_GRAVITY.takeIf { hook.gravity },
+            ActorFlag.HAS_COLLISION.takeIf { hook.gravity },
+        ),
+    ).value,
+)
+
+/** A fishing hook's actor data, as BDS adds one: its flags, its angler, so the line is drawn, what it hooked, and its box. */
+private fun hookData(hook: FishingHook): List<DataItem> = listOf(
+    hookFlags(hook),
+    LongItem(ActorDataId.OWNER, hook.owner),
+    LongItem(ActorDataId.TARGET, hook.target ?: 0L),
+    FloatItem(ActorDataId.WIDTH, 0.5f),
+    FloatItem(ActorDataId.HEIGHT, 0.5f),
+    FloatItem(ActorDataId.SCALE, 1f),
+)
+
+/** Runs the world's fishing hooks a tick, and what they hook flinches and is pushed away. */
+internal fun Collection<Session>.tickHooks(game: GameData) {
+    val world = game.world
+    if (world.hooks.isEmpty()) return
+    world.tickHooks(filter { it.isInGame }.map { it.angler() }, game.random)
+    for (hook in world.hooks) for (news in hook.news) {
+        if (news !is HookNews.Hooked) continue
+        if (news.player) {
+            find { it.entityId == news.target }?.hookedFrom(news.from)
+            continue
+        }
+        val mob = world.mobWith(news.target) ?: continue
+        mob.knockBack(news.from)
+        showAround(listOf(mob.position.toBlockPos() to ActorEvent(mob.id, ActorEvent.HURT, 0)))
+    }
+}
+
 /** The level events of an armour stand broken, hit, landing hard and put down, its break particles, and the sound of dressing one. */
 private const val STAND_BROKEN = 1060
 private const val STAND_HIT = 1061
@@ -8121,6 +8257,7 @@ class Sessions(
         sessions.values.tickBeacons(game)
         game.world.tickOrbs(sessions.values.mapNotNull { it.orbTarget })
         sessions.values.flyProjectiles(game)
+        sessions.values.tickHooks(game)
         sessions.values.tickClouds(game)
         sessions.values.tickMobs(game)
         sessions.values.tickBoats(game)
@@ -8136,6 +8273,8 @@ class Sessions(
         sessions.values.forEach { it.syncItems() }
         sessions.values.forEach { it.syncOrbs() }
         sessions.values.forEach { it.syncProjectiles() }
+        sessions.values.forEach { it.syncHooks() }
+        game.world.hooks.forEach { it.shownAll() }
         sessions.values.forEach { it.syncClouds() }
         sessions.values.forEach { it.syncKnots() }
         sessions.values.forEach { it.syncMobs() }

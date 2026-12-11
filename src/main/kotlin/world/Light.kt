@@ -57,7 +57,7 @@ private fun FlatWorld.skyTop(x: Int, z: Int): Int {
 }
 
 /** Whether the sky's light falls on [pos] whole: nothing above it, or at it, stops any. */
-private fun FlatWorld.underOpenSky(pos: BlockPos) = pos.y > skyTop(pos.x, pos.z)
+internal fun FlatWorld.underOpenSky(pos: BlockPos) = pos.y > skyTop(pos.x, pos.z)
 
 /**
  * Looks outward from [pos] for the light that reaches it, nearest first in
