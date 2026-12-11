@@ -86,9 +86,10 @@ fun FlatWorld.pressPlates(players: Collection<Vec3>): Changes {
             }
         }
     }
-    // Players and mobs press stone plates too; the rest only wooden and weighted ones, as on BDS.
+    // Players, mobs and armour stands press stone plates too; the rest only wooden and weighted ones, as a BDS probe showed.
     players.forEach { weigh(Box.player(it), player = true) }
     mobs.filter { !it.dead }.forEach { weigh(it.box, player = true) }
+    stands.forEach { weigh(it.box, player = true) }
     items.forEach { weigh(Box.around(it.position), player = false) }
     orbs.forEach { weigh(Box.around(it.position), player = false) }
     projectiles.forEach { weigh(Box.around(it.position), player = false) }

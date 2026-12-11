@@ -210,7 +210,9 @@ Each release, newest first, with the client version it's for. What's done since 
   turns it through its thirteen poses, as does a redstone signal at its feet, a pose for each strength. A hit wobbles it,
   and a second within a quarter second breaks it into its item and what it had on; a creative player's hit breaks it
   leaving nothing, and anything shot breaks it at once. Fire and lava burn it up, and a blast takes it apart, throwing
-  out what it had on but not itself. It falls, a dispenser puts armour on it, and it's saved as BDS saves one.
+  out what it had on but not itself. It falls, a dispenser puts armour on it, and it's saved as BDS saves one. It presses
+  pressure plates, stone ones too, and commands pick it out as `armor_stand`: `/kill` takes it away leaving nothing. A
+  dispenser throws a stand's item out rather than keeping it, as a BDS probe showed.
 - Paintings, ported from Basalt: one used on the side of a block hangs the biggest picture that fits there, at random
   among the biggest, as BDS picks one. It comes down when it no longer fits (its wall gone, a block or torch in front
   of it, checked every 80 to 119 ticks), when hit, or near an explosion, and drops its item, as a BDS probe showed,

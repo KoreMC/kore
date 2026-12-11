@@ -58,7 +58,7 @@ data class Fired(val pos: BlockPos, val facing: Face, val dispensed: Boolean, va
  */
 private val HELD = setOf(
     "experience_bottle", "splash_potion", "lingering_potion", "firework_rocket", "fire_charge",
-    "wind_charge", "trident", "shears", "brush", "armor_stand", "carved_pumpkin",
+    "wind_charge", "trident", "shears", "brush", "carved_pumpkin",
     "wither_skeleton_skull",
 )
 private val HELD_ENDINGS = listOf("_spawn_egg", "shulker_box")

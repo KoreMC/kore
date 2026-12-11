@@ -32,6 +32,10 @@ import org.koremc.registry.EnchantmentLevel
 import org.koremc.registry.enchantments
 import org.koremc.registry.withEnchantments
 import org.koremc.showAround
+import org.koremc.world.ARMOR_STAND
+import org.koremc.world.STAND_HALF_WIDTH
+import org.koremc.world.STAND_HEIGHT
+import org.koremc.world.STAND_NAME
 import org.koremc.world.BlockBox
 import org.koremc.world.DAY_LENGTH
 import org.koremc.world.EFFECT_KINDS
@@ -1180,7 +1184,8 @@ class Commands(
 
     /**
      * Everything commands can pick out: the players in the game, and the
-     * items, experience orbs, falling blocks, projectiles and mobs in the world.
+     * items, experience orbs, falling blocks, projectiles, mobs and armour
+     * stands in the world.
      */
     private val entities: List<Selectable>
         get() = players +
@@ -1191,7 +1196,9 @@ class Commands(
             } +
             world.projectiles.map { WorldEntity(it.kind.entity, it.kind.title, it.position, it.kind.width, it.kind.height, it::teleport) { world.removeProjectile(it.id) } } +
             // A mob killed dies, dropping what it drops.
-            world.mobs.filter { !it.dead }.map { WorldEntity(it.kind.entity, it.kind.title, it.position, it.width, it.height, it::teleport, it::kill) }
+            world.mobs.filter { !it.dead }.map { WorldEntity(it.kind.entity, it.kind.title, it.position, it.width, it.height, it::teleport, it::kill) } +
+            // An armour stand killed goes, dropping nothing, as BDS's does.
+            world.stands.map { WorldEntity(ARMOR_STAND, STAND_NAME, it.at, 2 * STAND_HALF_WIDTH, STAND_HEIGHT, it::teleport) { world.removeStand(it.id) } }
 
     /** [message] with each selector in it, like `@a`, written out as the names of what it means. */
     private fun CommandCall.expand(message: String): String = message.split(' ').joinToString(" ") { word ->

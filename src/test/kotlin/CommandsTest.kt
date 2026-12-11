@@ -594,6 +594,21 @@ class CommandsTest {
     }
 
     @Test
+    fun `selectors pick out armour stands, which teleport and are killed leaving nothing`() {
+        val (steve, _) = steveAndAlex()
+        val stand = world.addStand(floatArrayOf(20.5f, -63f, 20.5f), 0f)
+        stand.mainhand = ItemStack(diamond)
+
+        steve.runs("/tp @e[type=armor_stand] @s")
+        assertEquals(listOf(CommandMessage("commands.tp.success", true, listOf("Armor Stand", "Steve"))), steve.output())
+        assertEquals(steve.session.feet, stand.at)
+        steve.runs("/kill @e[type=armor_stand]")
+        assertEquals(listOf(CommandMessage("commands.kill.successful", true, listOf("Armor Stand"))), steve.output())
+        assertTrue(world.stands.isEmpty())
+        assertTrue(world.items.isEmpty(), "it drops nothing, not even what it held")
+    }
+
+    @Test
     fun `selectors pick out projectiles by their kind, which all teleport at once, a landed arrow picked up there, and can be killed`() {
         val (steve, alex) = steveAndAlex()
         val spared = ArrowShot(2f, returned = false)

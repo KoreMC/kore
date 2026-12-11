@@ -16,6 +16,9 @@ import kotlin.random.Random
 
 const val ARMOR_STAND = "minecraft:armor_stand"
 
+/** What commands call one. */
+const val STAND_NAME = "Armor Stand"
+
 /** Poses go round 0 to 12. */
 const val STAND_POSES = 13
 
@@ -152,6 +155,16 @@ class ArmorStand internal constructor(val id: Long, val position: FloatArray, va
     internal fun restorePose(saved: Int, signal: Int) {
         pose = saved.mod(STAND_POSES)
         lastSignal = signal
+    }
+
+    /** Moves it, feet first, to [to], as a command does. */
+    fun teleport(to: Vec3) {
+        position[0] = to.x
+        position[1] = to.y
+        position[2] = to.z
+        velocity.fill(0f)
+        fallDistance = 0f
+        shifted = true
     }
 
     internal fun setOnFire(ticks: Int) {

@@ -150,4 +150,13 @@ class ArmorStandsTest {
         assertTrue(!world.dressStandFrom(dispenserAt, Face.EAST, stack("minecraft:stick")), "a stick isn't worn")
         assertTrue(!world.dressStandFrom(dispenserAt, Face.WEST, stack("minecraft:iron_helmet")), "nobody that way")
     }
+
+    @Test
+    fun `a stand presses a stone pressure plate, as a mob does on BDS`() {
+        val plate = BlockPos(8, ground, 8)
+        world[plate] = block("minecraft:stone_pressure_plate")
+        world.addStand(floatArrayOf(8.5f, ground.toFloat(), 8.5f), 0f)
+        world.pressPlates(emptyList())
+        assertEquals(1, world.stateAt(plate)!!.properties["redstone_signal"], "pressed, as BDS shows a stone plate under a stand")
+    }
 }
