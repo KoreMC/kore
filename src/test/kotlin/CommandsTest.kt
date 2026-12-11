@@ -557,7 +557,7 @@ class CommandsTest {
         assertEquals(listOf(CommandMessage("commands.enchant.success", true, listOf("Steve"))), steve.output())
         assertEquals(listOf(EnchantmentLevel(9, 3)), steve.session.heldStack?.enchantments)
         steve.runs("/enchant @s 10")
-        assertEquals(listOf(CommandMessage("commands.enchant.cantCombine", false, listOf("smite", "sharpness"))), steve.output())
+        assertEquals(listOf(CommandMessage("commands.enchant.cantCombine", false, listOf("Smite", "Sharpness"))), steve.output())
         steve.runs("/enchant @s sharpness 6")
         assertEquals(
             listOf(

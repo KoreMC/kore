@@ -117,6 +117,18 @@ private val TRANSLATION_KEYS = listOf(
     "heavy_weapon.windburst", "heavy_weapon.density", "heavy_weapon.breach", "lunge",
 )
 
+/** Each enchantment's English name, by its number, as the game's texts give it. */
+private val ENGLISH_NAMES = listOf(
+    "Protection", "Fire Protection", "Feather Falling", "Blast Protection", "Projectile Protection", "Thorns", "Respiration",
+    "Depth Strider", "Aqua Affinity", "Sharpness", "Smite", "Bane of Arthropods", "Knockback", "Fire Aspect", "Looting", "Efficiency",
+    "Silk Touch", "Unbreaking", "Fortune", "Power", "Punch", "Flame", "Infinity", "Luck of the Sea", "Lure", "Frost Walker", "Mending",
+    "Curse of Binding", "Curse of Vanishing", "Impaling", "Riptide", "Loyalty", "Channeling", "Multishot", "Piercing", "Quick Charge",
+    "Soul Speed", "Swift Sneak", "Wind Burst", "Density", "Breach", "Lunge",
+)
+
+/** [enchantment]'s English name, for a message whose words the client doesn't translate, or its own name for one the texts don't know. */
+fun englishName(enchantment: Enchantment): String = ENGLISH_NAMES.getOrNull(enchantment.id) ?: enchantment.name
+
 /** How the game's texts name [enchantment], for a message to translate: `%enchantment.` and its key, or its own name for one the texts don't know. */
 fun translatedName(enchantment: Enchantment): String = TRANSLATION_KEYS.getOrNull(enchantment.id)?.let { "%enchantment.$it" } ?: enchantment.name
 

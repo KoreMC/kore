@@ -30,6 +30,7 @@ import org.koremc.registry.BlockState
 import org.koremc.registry.Enchantment
 import org.koremc.registry.EnchantmentLevel
 import org.koremc.registry.enchantments
+import org.koremc.registry.englishName
 import org.koremc.registry.translatedName
 import org.koremc.registry.withEnchantments
 import org.koremc.showAround
@@ -669,7 +670,6 @@ class Commands(
 
     private fun CommandCall.enchant(enchantment: Enchantment) {
         val level = intOr("level", 1)
-        val name = enchantment.name.removeSuffix("_curse")
         // As BDS: the number out of range first, then the enchantment, by the key the game's texts name it by, not going to it.
         if (level !in 1..enchantment.maxLevel) {
             if (level < 1) error("commands.generic.num.tooSmall", level, 1) else error("commands.generic.num.tooBig", level, enchantment.maxLevel)
@@ -688,7 +688,8 @@ class Commands(
             val existing = held.enchantments
             val clash = existing.mapNotNull { game.enchantments[it.id] }.find { !enchantment.compatibleWith(it) }
             if (clash != null) {
-                error("commands.enchant.cantCombine", name, clash.name.removeSuffix("_curse"))
+                // BDS says only that it can't be added, naming the player; the game's own message for a clash reads better, by the English names.
+                error("commands.enchant.cantCombine", englishName(enchantment), englishName(clash))
                 continue
             }
             target.replaceHeld(held.withEnchantments(existing.filter { it.id != enchantment.id } + EnchantmentLevel(enchantment.id, level)))

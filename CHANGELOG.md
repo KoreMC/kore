@@ -206,6 +206,8 @@ Each release, newest first, with the client version it's for. What's done since 
   a comparator reads how full the cart on it is.
 - `/enchant` at a level an enchantment doesn't go to says so as BDS does: that the number is too big or too small, then
   that the enchantment doesn't support it, named by the key the game's texts use, as `%enchantment.lootBonusFishing`.
+  Enchantments that can't go together say so by their English names, "Smite can't be combined with Sharpness", where
+  BDS says only that the enchantment can't be added, naming the player as the item.
 - Fishing, ported from Basalt: a fishing rod casts a hook from the angler's hand at 1.3 a tick where they look, which
   flies, lands and floats, bobbing, as a BDS probe traced it tick by tick. In water, fish come: a lure time of 5 to 30
   seconds, less 5 a level of Lure, cut to a quarter with fish or squid near, faster by chance in rain or an ocean and
