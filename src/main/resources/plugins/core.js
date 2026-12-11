@@ -44,6 +44,12 @@
     });
     const CommandStatus = Object.freeze({ Success: "Success", Failure: "Failure" });
     const EntityComponentTypes = Object.freeze({ Flight: "kore:flight" });
+    const HudElement = Object.freeze({
+        PaperDoll: 0, Armor: 1, ToolTips: 2, TouchControls: 3, Crosshair: 4, Hotbar: 5, Health: 6,
+        ProgressBar: 7, Hunger: 8, AirBubbles: 9, HorseHealth: 10, StatusEffects: 11, ItemText: 12,
+    });
+    const HudVisibility = Object.freeze({ Hide: 0, Reset: 1 });
+    const ALL_HUD = Object.values(HudElement);
     const CommandSource = Object.freeze({ Entity: "Entity", Server: "Server" });
     const CommandErrorReason = Object.freeze({
         AlreadyRegistered: "AlreadyRegistered",
@@ -73,7 +79,8 @@
     const WorldOptionsError = error("WorldOptionsError");
     const InvalidEntityError = error("InvalidEntityError");
     const LocationOutOfWorldBoundariesError = error("LocationOutOfWorldBoundariesError");
-    const errors = { WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError, InvalidEntityError, LocationOutOfWorldBoundariesError };
+    const ArgumentOutOfBoundsError = error("ArgumentOutOfBoundsError");
+    const errors = { WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError, InvalidEntityError, LocationOutOfWorldBoundariesError, ArgumentOutOfBoundsError };
 
     /** A command, or an enum, that can't be registered, and why, by one of CommandErrorReason. */
     class CommandError extends Error {
@@ -500,10 +507,79 @@
     ]);
 
     /** A player in the game, by their ID: what they are and where reads the server as it's asked. */
+    /** What a player sees on their screen, over the world: titles, the action bar and the HUD. */
+    class ScreenDisplay {
+        #id;
+
+        constructor(key, id) {
+            made(key);
+            this.#id = id;
+        }
+
+        get isValid() {
+            return call("player.valid", this.#id);
+        }
+
+        setTitle(title, options) {
+            const args = [...message(title)];
+            if (options !== undefined) {
+                const { fadeInDuration, stayDuration, fadeOutDuration, subtitle } = options ?? {};
+                if (![fadeInDuration, stayDuration, fadeOutDuration].every((value) => typeof value === "number")) {
+                    throw new TypeError("A title's options need fadeInDuration, stayDuration and fadeOutDuration, in ticks");
+                }
+                args.push(...(subtitle === undefined ? [null, null] : message(subtitle)), fadeInDuration, stayDuration, fadeOutDuration);
+            }
+            call("player.setTitle", this.#id, ...args);
+        }
+
+        updateSubtitle(subtitle) {
+            call("player.updateSubtitle", this.#id, ...message(subtitle));
+        }
+
+        setActionBar(text) {
+            call("player.setActionBar", this.#id, ...message(text));
+        }
+
+        /** Kore's own: takes the title off their screen. */
+        clearTitle() {
+            call("player.clearTitle", this.#id);
+        }
+
+        /** Kore's own: takes the title off their screen, and puts its times and subtitle back as the client has them. */
+        resetTitle() {
+            call("player.resetTitle", this.#id);
+        }
+
+        setHudVisibility(visible, hudElements) {
+            if (visible !== HudVisibility.Hide && visible !== HudVisibility.Reset) throw new TypeError("visible is a HudVisibility");
+            call("player.setHud", this.#id, visible === HudVisibility.Hide, hudElements === undefined ? ALL_HUD : [...hudElements]);
+        }
+
+        hideAllExcept(hudElements = []) {
+            const kept = new Set(hudElements);
+            this.resetHudElementsVisibility();
+            const hidden = ALL_HUD.filter((element) => !kept.has(element));
+            if (hidden.length > 0) this.setHudVisibility(HudVisibility.Hide, hidden);
+        }
+
+        resetHudElementsVisibility() {
+            this.setHudVisibility(HudVisibility.Reset);
+        }
+
+        getHiddenHudElements() {
+            return call("player.hiddenHud", this.#id);
+        }
+
+        isForcedHidden(hudElement) {
+            return this.getHiddenHudElements().includes(hudElement);
+        }
+    }
+
     class Player {
         #id;
         #name;
         #xuid;
+        #screen;
 
         constructor(key, ref) {
             made(key);
@@ -572,6 +648,12 @@
 
         sendMessage(text) {
             call("player.sendMessage", this.#id, ...message(text));
+        }
+
+        /** What they see on their screen, over the world: titles, the action bar and the HUD. */
+        get onScreenDisplay() {
+            this.#screen ??= new ScreenDisplay(making, this.#id);
+            return this.#screen;
         }
 
         /** Their component of type [componentId], or undefined if they haven't one. */
@@ -906,11 +988,12 @@
     const core = Object.freeze({
         Difficulty, Experiment, FlatPreset, GameMode, Generator,
         CommandErrorReason, CommandParamType, CommandPermissionLevel, CommandSource, CommandStatus, EntityComponentTypes,
-        EntityComponent, EntityFlightComponent,
+        HudElement, HudVisibility,
+        EntityComponent, EntityFlightComponent, ScreenDisplay,
         Block, BlockPermutation, BlockType, Dimension, EntityType, ItemType, Player, World, WorldEventSignal,
         CommandError, CommandRegistry,
         StartupBeforeEventSignal, StartupEvent, System, SystemBeforeEvents, WorldRegistry,
-        InvalidEntityError, LocationOutOfWorldBoundariesError,
+        ArgumentOutOfBoundsError, InvalidEntityError, LocationOutOfWorldBoundariesError,
         WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError,
         system, world,
     });

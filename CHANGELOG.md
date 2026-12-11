@@ -222,6 +222,9 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- `player.onScreenDisplay` for plugins, as Script API's: titles with subtitles and their times, the subtitle updated,
+  the action bar, and parts of the HUD hidden and put back, with which a plugin has hidden. Kore's own `clearTitle()` and
+  `resetTitle()` take the title off, as `/title` does
 - `@kore-bds/admin`, what administers the server, as Script API's `@minecraft/server-admin`, under one `server`
   object, starting with `server.beforeEvents.asyncPlayerJoin`: a signed-in player waits at the door, before the resource
   packs, until every plugin's promise settles, and a plugin can turn them away with a reason. A subscriber that throws,

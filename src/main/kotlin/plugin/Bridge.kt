@@ -10,6 +10,7 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.graalvm.polyglot.Value
 import org.koremc.gameModeTitled
+import org.koremc.protocol.SetHud
 import org.koremc.protocol.Text
 import org.koremc.title
 import org.koremc.world.BlockPos
@@ -74,6 +75,8 @@ internal class PluginOps(private val server: () -> PluginServer?) {
         fun player(): PluginPlayer = text(0).toLongOrNull()?.let(server::player) ?: throw CallFailure("InvalidEntityError", "The player is no longer in the game")
         fun block() = BlockPos(number(0).toInt(), number(1).toInt(), number(2).toInt())
         fun message(kind: Int, at: Int) = Text(if (text(kind) == "json") Text.OBJECT else Text.RAW, text(at))
+        fun screen(kind: Int, at: Int) = ScreenText(text(at), raw = text(kind) == "json")
+        fun ticks(at: Int) = number(at).let { if (it.isFinite() && it >= 0 && it <= Int.MAX_VALUE) it.toInt() else throw CallFailure("ArgumentOutOfBoundsError", "A title's times are ticks, none or more") }
         return when (op) {
             "world.players" -> JsonArray(server.players.map(::playerRef))
             "world.sendMessage" -> server.tellEveryone(message(0, 1)).let { JsonNull }
@@ -88,6 +91,30 @@ internal class PluginOps(private val server: () -> PluginServer?) {
                 JsonNull
             }
             "player.isOperator" -> JsonPrimitive(player().isOperator)
+            // A title's texts come as their kind, "raw" or "json", and the text, as messages do.
+            "player.setTitle" -> {
+                val player = player()
+                val subtitle = if (args.getOrNull(3)?.isString == true) screen(3, 4) else null
+                val times = if (args.getOrNull(5)?.isNumber == true) TitleTimes(ticks(5), ticks(6), ticks(7)) else null
+                player.setTitle(screen(1, 2), subtitle, times)
+                JsonNull
+            }
+            "player.updateSubtitle" -> player().updateSubtitle(screen(1, 2)).let { JsonNull }
+            "player.setActionBar" -> player().setActionBar(screen(1, 2)).let { JsonNull }
+            "player.clearTitle" -> player().clearTitle(reset = false).let { JsonNull }
+            "player.resetTitle" -> player().clearTitle(reset = true).let { JsonNull }
+            "player.setHud" -> {
+                val player = player()
+                val hide = args.getOrNull(1)?.takeIf { it.isBoolean }?.asBoolean() ?: throw IllegalArgumentException("setHud takes whether to hide")
+                val list = args.getOrNull(2)?.takeIf { it.hasArrayElements() } ?: throw IllegalArgumentException("setHud takes a list of HUD elements")
+                val elements = (0 until list.arraySize).map { at ->
+                    list.getArrayElement(at).takeIf { it.fitsInInt() }?.asInt()?.takeIf { it in 0..SetHud.LAST_ELEMENT }
+                        ?: throw IllegalArgumentException("${list.getArrayElement(at)} isn't a HudElement")
+                }
+                player.setHudVisibility(hide, elements)
+                JsonNull
+            }
+            "player.hiddenHud" -> JsonArray(player().hiddenHud.map(::JsonPrimitive))
             "player.setOperator" -> {
                 val operator = args.getOrNull(1)?.takeIf { it.isBoolean }?.asBoolean() ?: throw IllegalArgumentException("setOperator takes true or false")
                 JsonPrimitive(player().setOperator(operator))

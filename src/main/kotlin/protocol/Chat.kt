@@ -4,6 +4,7 @@ import io.netty.buffer.ByteBuf
 
 internal const val TEXT = 9
 private const val SET_TITLE = 88
+private const val SET_HUD = 308
 
 /**
  * A message in the chat, or above the hotbar. The client sends one when
@@ -89,6 +90,22 @@ internal fun decodeText(buffer: ByteBuf): Text {
  * rawtext, and for [TIMES], how many ticks it fades in, stays and fades
  * out for.
  */
+/** Hides parts of the player's HUD, or puts them back as the client has them: each by its `HudElement` number, 0 to [LAST_ELEMENT]. */
+data class SetHud(val elements: List<Int>, val hide: Boolean) : ServerPacket {
+    override val id get() = SET_HUD
+
+    override fun encodeBody(out: ByteBuf) {
+        out.writeVarUInt(elements.size)
+        elements.forEach { out.writeIntLE(it) }
+        out.writeVarInt(if (hide) 0 else 1) // HudVisibility: Hide, or Reset
+    }
+
+    companion object {
+        /** The last of the HUD's elements, item text: the paper doll, armour, tooltips, touch controls, crosshair, hotbar, health, progress bar, hunger, air bubbles, horse health, status effects and item text, 0 to 12. */
+        const val LAST_ELEMENT = 12
+    }
+}
+
 data class SetTitle(val action: Int, val text: String = "", val fadeIn: Int = 0, val stay: Int = 0, val fadeOut: Int = 0) : ServerPacket {
     override val id get() = SET_TITLE
 

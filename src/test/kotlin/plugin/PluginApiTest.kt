@@ -17,6 +17,8 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertTrue
+import org.koremc.plugin.ScreenText
+import org.koremc.plugin.TitleTimes
 
 /** A player as a plugin test has them: what's shown them, and what's done to them, kept. */
 private class FakePlayer(override val entityId: Long, override val name: String) : PluginPlayer {
@@ -71,6 +73,25 @@ private class FakePlayer(override val entityId: Long, override val name: String)
     }
 
     override fun setOperator(operator: Boolean) = (isOperator != operator).also { isOperator = operator }
+
+    /** What the plugin put on their screen, as it would show. */
+    val screen = mutableListOf<String>()
+    override val hiddenHud = sortedSetOf<Int>()
+
+    private fun ScreenText.shown() = if (raw) "json $text" else text
+
+    override fun setTitle(title: ScreenText, subtitle: ScreenText?, times: TitleTimes?) {
+        screen += "title ${title.shown()} / ${subtitle?.shown()} / $times"
+    }
+
+    override fun updateSubtitle(subtitle: ScreenText) { screen += "subtitle ${subtitle.shown()}" }
+    override fun setActionBar(text: ScreenText) { screen += "action bar ${text.shown()}" }
+    override fun clearTitle(reset: Boolean) { screen += if (reset) "reset" else "clear" }
+
+    override fun setHudVisibility(hide: Boolean, elements: List<Int>) {
+        if (hide) hiddenHud += elements else hiddenHud -= elements.toSet()
+        screen += "${if (hide) "hide" else "show"} $elements"
+    }
 }
 
 /** A server as a plugin test has it: a few players, and a little world of blocks. */
@@ -616,6 +637,59 @@ class PluginApiTest {
         assertEquals(setOf("waits"), gate.waiting)
         plugins.reload("waits")
         assertEquals(listOf("in"), decided)
+    }
+
+    @Test
+    fun `a player's screen display shows titles, subtitles and the action bar, and hides and shows the HUD`() {
+        val plugins = load(
+            "screen" to """
+                import { world, HudElement, HudVisibility } from '@kore-bds/core';
+                const caught = (attempt) => { try { attempt(); return 'none'; } catch (e) { return e.constructor.name; } };
+                world.afterEvents.playerSpawn.subscribe(({ player }) => {
+                    const screen = player.onScreenDisplay;
+                    screen.setTitle('Welcome');
+                    screen.setTitle({ translate: 'chapter.one' }, { fadeInDuration: 2, stayDuration: 100, fadeOutDuration: 4, subtitle: ['Trouble in ', { text: 'Block Town' }] });
+                    screen.setTitle('Get ready!', { fadeInDuration: 0, stayDuration: 20, fadeOutDuration: 0 });
+                    screen.updateSubtitle('10');
+                    screen.setActionBar('§aReady');
+                    screen.clearTitle();
+                    screen.resetTitle();
+                    screen.setHudVisibility(HudVisibility.Hide, [HudElement.Hunger, HudElement.Health]);
+                    const hidden = [JSON.stringify(screen.getHiddenHudElements()), screen.isForcedHidden(HudElement.Health), screen.isForcedHidden(HudElement.Hotbar)];
+                    screen.hideAllExcept([HudElement.Hotbar, HudElement.Crosshair]);
+                    hidden.push(screen.getHiddenHudElements().length);
+                    screen.resetHudElementsVisibility();
+                    hidden.push(screen.getHiddenHudElements().length, player.onScreenDisplay === screen, screen.isValid);
+                    hidden.push(
+                        caught(() => screen.setTitle('x', { stayDuration: 5 })),
+                        caught(() => screen.setTitle('x', { fadeInDuration: -1, stayDuration: 5, fadeOutDuration: 1 })),
+                        caught(() => screen.setHudVisibility(HudVisibility.Hide, [13])),
+                        caught(() => screen.setHudVisibility(true)),
+                    );
+                    world.sendMessage(hidden.join(' '));
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+
+        assertEquals(
+            listOf(
+                "title Welcome / null / null",
+                "title json {\"rawtext\":[{\"translate\":\"chapter.one\"}]} / json {\"rawtext\":[{\"text\":\"Trouble in \"},{\"text\":\"Block Town\"}]} / TitleTimes(fadeIn=2, stay=100, fadeOut=4)",
+                "title Get ready! / null / TitleTimes(fadeIn=0, stay=20, fadeOut=0)",
+                "subtitle 10",
+                "action bar §aReady",
+                "clear",
+                "reset",
+                "hide [8, 6]",
+                "show [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]",
+                "hide [0, 1, 2, 3, 6, 7, 8, 9, 10, 11, 12]",
+                "show [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12]",
+            ),
+            steve.screen,
+        )
+        assertEquals(listOf("[6,8] true false 11 0 true true TypeError ArgumentOutOfBoundsError Error TypeError"), told())
     }
 
     @Test

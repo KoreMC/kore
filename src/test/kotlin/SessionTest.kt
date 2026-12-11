@@ -146,9 +146,13 @@ import org.koremc.plugin.JOIN_TIMED_OUT
 import org.koremc.plugin.JOIN_TIMEOUT_TICKS
 import org.koremc.plugin.JoinGate
 import org.koremc.plugin.NOT_ALLOWED_TO_JOIN
+import org.koremc.plugin.ScreenText
+import org.koremc.plugin.TitleTimes
 import org.koremc.protocol.Ability
 import org.koremc.protocol.Disconnect
 import org.koremc.protocol.PermissionLevel
+import org.koremc.protocol.SetHud
+import org.koremc.protocol.SetTitle
 import org.koremc.protocol.UpdateAbilities
 import org.koremc.protocol.abilitiesFor
 import org.koremc.world.PLAYER_WALK_SPEED
@@ -2409,6 +2413,46 @@ class SessionTest {
         negotiateSettings()
         clientSends(login(authority.multiplayerToken(clientKey)))
         assertContentEquals(Disconnect(Disconnect.Reason.NOT_ALLOWED, NOT_ALLOWED_TO_JOIN).encode(), receivedPacket())
+    }
+
+    @Test
+    fun `a plugin's titles go to the player as the title command sends them, with their times first and an empty one clearing it`() {
+        spawn()
+        sent.clear()
+
+        session.setTitle(ScreenText("Chapter 1"), ScreenText("{\"rawtext\":[{\"text\":\"Trouble\"}]}", raw = true), TitleTimes(2, 100, 4))
+        assertEquals(
+            listOf(
+                SetTitle(SetTitle.TIMES, fadeIn = 2, stay = 100, fadeOut = 4),
+                SetTitle(SetTitle.SUBTITLE + SetTitle.RAW, "{\"rawtext\":[{\"text\":\"Trouble\"}]}"),
+                SetTitle(SetTitle.TITLE, "Chapter 1"),
+            ).map { it.encode().toList() },
+            batches.decode(sent.single()).map { it.toList() },
+        )
+
+        sent.clear()
+        session.setTitle(ScreenText(""), null, null)
+        session.setActionBar(ScreenText("hi"))
+        session.clearTitle(reset = true)
+        assertEquals(
+            listOf(SetTitle(SetTitle.CLEAR), SetTitle(SetTitle.ACTION_BAR, "hi"), SetTitle(SetTitle.RESET)).map { it.encode().toList() },
+            receivedPackets().map { it.toList() },
+        )
+    }
+
+    @Test
+    fun `a plugin hides parts of the player's HUD and puts them back, and Kore keeps track of which are hidden`() {
+        spawn()
+        sent.clear()
+
+        session.setHudVisibility(hide = true, listOf(8, 6, 8))
+        assertEquals(sortedSetOf(6, 8), session.hiddenHud)
+        // SetHud (308): two elements, each an int, then Hide (0).
+        assertContentEquals(bytes(0xB4, 0x02, 0x02, 8, 0, 0, 0, 6, 0, 0, 0, 0x00), receivedPacket())
+
+        session.setHudVisibility(hide = false, listOf(6))
+        assertEquals(sortedSetOf(8), session.hiddenHud)
+        assertContentEquals(SetHud(listOf(6), hide = false).encode(), receivedPacket())
     }
 
     @Test

@@ -55,7 +55,35 @@ interface PluginPlayer {
 
     /** Makes them an operator, or stops them being one, as `/op` and `/deop` do. Returns whether that changed anything. */
     fun setOperator(operator: Boolean): Boolean
+
+    /**
+     * Shows them [title], with [subtitle] under it if there is one, faded in,
+     * kept and faded out over [times] if given, or as the client last had it.
+     * An empty title takes the title off their screen.
+     */
+    fun setTitle(title: ScreenText, subtitle: ScreenText?, times: TitleTimes?)
+
+    /** Changes the subtitle under the title they're shown, if they're shown one. */
+    fun updateSubtitle(subtitle: ScreenText)
+
+    /** Shows them [text] above the hotbar. */
+    fun setActionBar(text: ScreenText)
+
+    /** Takes the title off their screen, or with [reset], puts its times and subtitle back as the client has them too. */
+    fun clearTitle(reset: Boolean)
+
+    /** Hides [elements] of their HUD, or puts them back, each by its `HudElement` number. */
+    fun setHudVisibility(hide: Boolean, elements: List<Int>)
+
+    /** The elements of their HUD a plugin has hidden, by their `HudElement` numbers. */
+    val hiddenHud: Set<Int>
 }
+
+/** Text for a player's screen: plain, or rawtext, as JSON, when [raw]. */
+data class ScreenText(val text: String, val raw: Boolean = false)
+
+/** How long a title takes to fade in, stays, and takes to fade out, in ticks. */
+data class TitleTimes(val fadeIn: Int, val stay: Int, val fadeOut: Int)
 
 /**
  * What plugins reach of the running server, once its world is open: the

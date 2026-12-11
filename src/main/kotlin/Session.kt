@@ -663,6 +663,10 @@ import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
+import org.koremc.plugin.ScreenText
+import org.koremc.plugin.TitleTimes
+import org.koremc.protocol.SetHud
+import org.koremc.protocol.SetTitle
 import org.koremc.world.stackOf
 import org.koremc.world.ArmourTaker
 import org.koremc.world.tickBells
@@ -5743,6 +5747,33 @@ class Session(
      * operator, or stopped being one: their abilities, and the commands
      * they may run.
      */
+    /** The elements of the player's HUD plugins have hidden, by their `HudElement` numbers. */
+    override val hiddenHud = sortedSetOf<Int>()
+
+    override fun setTitle(title: ScreenText, subtitle: ScreenText?, times: TitleTimes?) {
+        if (title.text.isEmpty()) return tell(SetTitle(SetTitle.CLEAR))
+        val packets = mutableListOf<ServerPacket>()
+        times?.let { packets += SetTitle(SetTitle.TIMES, fadeIn = it.fadeIn, stay = it.stay, fadeOut = it.fadeOut) }
+        subtitle?.takeIf { it.text.isNotEmpty() }?.let { packets += titlePacket(SetTitle.SUBTITLE, it) }
+        packets += titlePacket(SetTitle.TITLE, title)
+        tell(*packets.toTypedArray())
+    }
+
+    override fun updateSubtitle(subtitle: ScreenText) = tell(titlePacket(SetTitle.SUBTITLE, subtitle))
+
+    override fun setActionBar(text: ScreenText) = tell(titlePacket(SetTitle.ACTION_BAR, text))
+
+    override fun clearTitle(reset: Boolean) = tell(SetTitle(if (reset) SetTitle.RESET else SetTitle.CLEAR))
+
+    /** [text] as a title of [action]'s: plain, or its rawtext form. */
+    private fun titlePacket(action: Int, text: ScreenText) = SetTitle(if (text.raw) action + SetTitle.RAW else action, text.text)
+
+    override fun setHudVisibility(hide: Boolean, elements: List<Int>) {
+        if (elements.isEmpty()) return
+        if (hide) hiddenHud += elements else hiddenHud -= elements.toSet()
+        tell(SetHud(elements.distinct(), hide))
+    }
+
     override fun setOperator(operator: Boolean): Boolean {
         val identity = player ?: return false
         val changed = if (operator) commands.operators.add(identity.displayName, identity.xuid) else commands.operators.remove(identity.displayName, identity.xuid)
