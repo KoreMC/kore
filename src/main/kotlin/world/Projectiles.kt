@@ -428,7 +428,12 @@ fun lookVector(yaw: Float, pitch: Float): Vec3 {
  * high enough above the world, and goes after a minute, and a firework
  * rocket flies as [flyRocket] has it. Returns what each that hit, hit.
  */
-internal fun FlatWorld.tickProjectiles(targets: Map<Long, Box>, eyes: Map<Long, Vec3> = emptyMap(), arrowTargets: Map<Long, Box> = emptyMap()): List<ProjectileHit> {
+internal fun FlatWorld.tickProjectiles(
+    targets: Map<Long, Box>,
+    eyes: Map<Long, Vec3> = emptyMap(),
+    arrowTargets: Map<Long, Box> = emptyMap(),
+    carriers: Map<Long, Long> = emptyMap(),
+): List<ProjectileHit> {
     val hits = mutableListOf<ProjectileHit>()
     for (projectile in projectiles.toList()) {
         projectile.startTick()
@@ -478,6 +483,8 @@ internal fun FlatWorld.tickProjectiles(targets: Map<Long, Box>, eyes: Map<Long, 
         val struck = (if (kind == ProjectileKind.ARROW) targets + arrowTargets else targets).asSequence()
             .filter { (id, _) -> (id != projectile.thrower || projectile.age - projectile.thrownAt >= THROWER_MISSED_FOR) && id !in projectile.pierced && !projectile.spent }
             .filter { (id, box) -> id != projectile.bouncedOff || box.grown(HIT_REACH).enteredAlong(from, from) == null }
+            // Nobody shoots the boat or cart they're riding.
+            .filter { (id, _) -> id != carriers[projectile.thrower] }
             .mapNotNull { (id, box) -> box.grown(HIT_REACH).enteredAlong(from, to)?.let { id to it } }
             .minByOrNull { it.second }
         val hit = when {
@@ -594,3 +601,14 @@ internal fun breaksOnHit(state: org.koremc.registry.BlockState, kind: Projectile
     "minecraft:pointed_dripstone" -> kind == ProjectileKind.TRIDENT
     else -> false
 }
+
+/** The boxes of the boats and minecarts, which what's thrown or shot hits too, by their entity IDs. */
+internal fun FlatWorld.vehicleBoxes(): Map<Long, Box> {
+    fun box(low: FloatArray, high: FloatArray) = Box(DoubleArray(3) { low[it].toDouble() }, DoubleArray(3) { high[it].toDouble() })
+    return boats.associate { it.id to box(it.low(), it.high()) } + carts.associate { it.id to box(it.low(), it.high()) }
+}
+
+/** What each rider of a boat or minecart rides, by the rider's entity ID. */
+internal fun FlatWorld.carriers(): Map<Long, Long> =
+    boats.flatMap { boat -> boat.seats.riders.map { it.id to boat.id } }.toMap() +
+        carts.flatMap { cart -> cart.seats?.riders.orEmpty().map { it.id to cart.id } }.toMap()

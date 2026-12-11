@@ -322,6 +322,8 @@ import org.koremc.world.TNT
 import org.koremc.world.PROJECTILE_SIZE
 import org.koremc.world.arrowPresses
 import org.koremc.world.hitTarget
+import org.koremc.world.vehicleBoxes
+import org.koremc.world.carriers
 import org.koremc.world.breaksOnHit
 import org.koremc.world.projectileTilts
 import org.koremc.world.burningShotIn
@@ -6823,8 +6825,9 @@ internal fun Collection<Session>.showAround(packets: List<Pair<BlockPos, ServerP
 internal fun Collection<Session>.flyProjectiles(game: GameData) {
     val players = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }
     val mobs = if (game.world.features.mobs) game.world.mobs.filter { !it.dead } else emptyList()
-    val targets = players.associate { it.entityId to it.hitbox } + mobs.associate { it.id to it.box }
-    val hits = game.world.tickProjectiles(targets, players.associate { it.entityId to it.position }, game.world.primedTnt.associate { it.id to it.box })
+    // Boats and minecarts are hit too, as anything pickable is on BDS.
+    val targets = players.associate { it.entityId to it.hitbox } + mobs.associate { it.id to it.box } + game.world.vehicleBoxes()
+    val hits = game.world.tickProjectiles(targets, players.associate { it.entityId to it.position }, game.world.primedTnt.associate { it.id to it.box }, game.world.carriers())
     // A trident setting off back to whoever threw it calls out.
     for (trident in game.world.projectiles.filter { it.setOffBack }) showAround(listOf(trident.position.toBlockPos() to LevelSoundEvent(LevelSoundEvent.TRIDENT_RETURN, trident.position, -1)))
     // An arrow in a wooden button's way, flying or stuck, presses it.
@@ -6856,6 +6859,7 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
             hitMob(hit, mob, thrower, game)
             continue
         }
+        if (hit is ProjectileHit.Entity && shotVehicle(hit, thrower, game)) continue
         if (projectile.kind == ProjectileKind.TRIDENT) {
             landTrident(hit, target, thrower, game)
             continue
@@ -7241,6 +7245,52 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
         val insomniacs = awake.filter { it.sinceRest > INSOMNIA_TICKS }.map { it.position to it.sinceRest }
         world.spawnMonsters(feet, game.random, insomniacs)
     }
+}
+
+/**
+ * What's thrown or shot hitting a boat or minecart, as BDS's
+ * ProjectileComponent hits anything pickable: it takes the hit's damage, an
+ * arrow's as it would hurt a mob, a trident's whole and a snowball's none,
+ * and breaks once it's taken enough, or at once from a player in creative,
+ * who gets nothing back. A burning arrow sets off a TNT cart at once,
+ * while TNT goes off. An arrow that hits one goes, and a trident falls
+ * away; anything else lands as it would on anyone. Returns whether the hit
+ * was on a boat or minecart and is over.
+ */
+private fun Collection<Session>.shotVehicle(hit: ProjectileHit.Entity, thrower: Session?, game: GameData): Boolean {
+    val world = game.world
+    val boat = world.boatWith(hit.entityId)
+    val cart = world.cartWith(hit.entityId)
+    if (boat == null && cart == null) return false
+    val projectile = hit.projectile
+    val flew = projectile.velocity
+    if (cart != null && projectile.burning && cart.kind == CartKind.TNT && world.rules.tntExplodes) {
+        val news = mutableListOf<CartNews>()
+        world.primeCart(cart, 0, news)
+        showCartNews(news, game)
+        world.removeProjectile(projectile.id)
+        return true
+    }
+    val damage = when (projectile.kind) {
+        ProjectileKind.ARROW -> projectile.arrow?.let { arrowDamage(it.damage, sqrt(flew.x * flew.x + flew.y * flew.y + flew.z * flew.z), it.critical) } ?: 0f
+        ProjectileKind.TRIDENT -> TRIDENT_DAMAGE
+        else -> projectile.kind.impact
+    }
+    val creative = thrower?.gameMode == GameMode.CREATIVE
+    if (boat != null && (boat.hurt(damage) || creative)) landRiders(world.breakBoat(boat, drops = !creative, game.items))
+    if (cart != null && (cart.hurt(damage) || creative)) landRiders(world.breakCart(cart, drops = !creative, game.items))
+    when (projectile.kind) {
+        ProjectileKind.ARROW -> {
+            world.removeProjectile(projectile.id)
+            showAround(listOf(hit.at.toBlockPos() to LevelSoundEvent(LevelSoundEvent.BOW_HIT, hit.at, -1)))
+        }
+        ProjectileKind.TRIDENT -> {
+            projectile.fallAway()
+            showAround(listOf(hit.at.toBlockPos() to LevelSoundEvent(LevelSoundEvent.TRIDENT_HIT, hit.at, -1)))
+        }
+        else -> return false
+    }
+    return true
 }
 
 /** Lit TNT's actor data, as BDS sends it: lit, its fuse, and its size. */

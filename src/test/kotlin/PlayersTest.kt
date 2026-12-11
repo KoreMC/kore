@@ -78,6 +78,10 @@ import org.koremc.registry.withDamage
 import org.koremc.registry.withEnchantments
 import org.koremc.storage.PlayerSaves
 import org.koremc.world.ArrowShot
+import org.koremc.world.carriers
+import org.koremc.world.tickProjectiles
+import org.koremc.world.ProjectileHit
+import org.koremc.world.vehicleBoxes
 import org.koremc.world.BlockPos
 import org.koremc.world.DamageCause
 import org.koremc.world.Drops
@@ -1201,6 +1205,31 @@ class PlayersTest {
         steve.session.collectProjectiles()
         assertTrue(spared !in world.projectiles, "one in creative clears it")
         assertEquals(1, steve.session.clearItems(0) { it.item == arrow }, "and gets no arrow for it")
+    }
+
+    @Test
+    fun `an arrow hits a boat and shakes it, and a burning one sets off a TNT minecart at once`() {
+        Client(1, "Steve", "1111")
+        val boat = world.spawnBoat(0, chest = false, Vec3(4.5f, -63f + 0.375f, 0.5f), 0f)
+        val arrow = world.spawnProjectile(ProjectileKind.ARROW, thrower = 9, Vec3(4.5f, -60f, 0.5f), Vec3(0f, -1f, 0f), ArrowShot(2f))
+        repeat(5) { clients.map { it.session }.flyProjectiles(game) }
+        assertTrue(arrow !in world.projectiles, "the arrow's gone")
+        assertTrue(boat.hurtTime > 0, "the boat shook")
+
+        val cart = world.spawnCart(org.koremc.world.CartKind.TNT, Vec3(8.5f, -63f + 0.35f, 0.5f))
+        world.spawnProjectile(ProjectileKind.ARROW, thrower = 9, Vec3(8.5f, -60f, 0.5f), Vec3(0f, -1f, 0f), ArrowShot(2f, burns = true))
+        repeat(5) { clients.map { it.session }.flyProjectiles(game) }
+        assertTrue(cart.lit || cart !in world.carts, "the cart went off")
+    }
+
+    @Test
+    fun `nobody's arrow hits the boat they're riding`() {
+        val boat = world.spawnBoat(0, chest = false, Vec3(4.5f, -63f + 0.375f, 0.5f), 0f)
+        assertTrue(boat.seats.add(org.koremc.entity.Rider(9, org.koremc.entity.PLAYER_RIDER, player = true)))
+        val arrow = world.spawnProjectile(ProjectileKind.ARROW, thrower = 9, Vec3(4.5f, -62.5f, 0.5f), Vec3(0f, -0.5f, 0f), ArrowShot(2f))
+        val hits = world.tickProjectiles(world.vehicleBoxes(), carriers = world.carriers())
+        assertTrue(hits.none { it is ProjectileHit.Entity }, "it passed its own boat: $hits")
+        assertTrue(arrow in world.projectiles)
     }
 
     @Test
