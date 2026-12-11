@@ -88,6 +88,28 @@ internal class PluginOps(private val server: () -> PluginServer?) {
                 JsonNull
             }
             "player.isOperator" -> JsonPrimitive(player().isOperator)
+            "player.flight" -> player().let {
+                buildJsonObject {
+                    put("allowFlight", it.mayFly)
+                    put("isFlying", it.isFlying)
+                    put("horizontal", it.flySpeed)
+                    put("vertical", it.verticalFlySpeed)
+                }
+            }
+            "player.setAllowFlight" -> {
+                val allowed = args.getOrNull(1)?.takeIf { it.isBoolean }?.asBoolean() ?: throw IllegalArgumentException("allowFlight is true or false")
+                player().allowFlight(allowed)
+                JsonNull
+            }
+            "player.resetAllowFlight" -> player().allowFlight(null).let { JsonNull }
+            "player.setFlySpeed" -> {
+                val player = player()
+                val horizontal = number(1).toFloat()
+                val vertical = number(2).toFloat()
+                if (!horizontal.isFinite() || !vertical.isFinite() || horizontal < 0 || vertical < 0) throw IllegalArgumentException("Fly speeds are numbers, none or more")
+                player.changeFlySpeed(horizontal, vertical)
+                JsonNull
+            }
             "player.sendMessage" -> player().message(message(1, 2)).let { JsonNull }
             "player.runCommand" -> JsonPrimitive(player().runCommand(text(1)).successes)
             "player.teleport" -> {

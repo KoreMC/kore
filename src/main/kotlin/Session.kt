@@ -421,6 +421,8 @@ import org.koremc.world.PLAYER_MAX_AIR
 import org.koremc.world.PLAYER_SNEAKING_HEIGHT
 import org.koremc.world.PLAYER_SWIMMING_EYE_HEIGHT
 import org.koremc.world.PLAYER_SWIMMING_HEIGHT
+import org.koremc.world.PLAYER_FLY_SPEED
+import org.koremc.world.PLAYER_VERTICAL_FLY_SPEED
 import org.koremc.world.PLAYER_WALK_SPEED
 import org.koremc.world.PLAYER_WIDTH
 import org.koremc.world.PUNCH_PER_LEVEL
@@ -1333,6 +1335,31 @@ class Session(
     /** Whether the player is flying, where sneaking means descending rather than slowing down. */
     private var flying = false
 
+    /** Whether a plugin lets the player fly, or doesn't, whatever their game mode, until it changes; null for their game mode to say. */
+    private var flightAllowed: Boolean? = null
+
+    /** How fast the player flies, across and up and down, as a plugin may change it. */
+    override var flySpeed = PLAYER_FLY_SPEED
+        private set
+    override var verticalFlySpeed = PLAYER_VERTICAL_FLY_SPEED
+        private set
+
+    override val mayFly get() = flightAllowed ?: (Ability.MAY_FLY in abilitiesFor(gameMode))
+
+    override val isFlying get() = flying
+
+    override fun allowFlight(allowed: Boolean?) {
+        flightAllowed = allowed
+        if (!mayFly) flying = false
+        if (isInGame) send(abilities())
+    }
+
+    override fun changeFlySpeed(horizontal: Float, vertical: Float) {
+        flySpeed = horizontal
+        verticalFlySpeed = vertical
+        if (isInGame) send(abilities())
+    }
+
     /** Whether the player is swimming, or gliding with an elytra, lying flat either way. */
     private var swimming = false
     private var gliding = false
@@ -1878,7 +1905,8 @@ class Session(
         val wasGliding = gliding
 
         if (InputFlag.SWAP_OFFHAND in inputs) swapOffhand()
-        if (InputFlag.START_FLYING in inputs) flying = true
+        // Only a player who may fly does: a plugin can have stopped them.
+        if (InputFlag.START_FLYING in inputs && mayFly) flying = true
         if (InputFlag.STOP_FLYING in inputs) flying = false
         if (InputFlag.START_SWIMMING in inputs) swimming = true
         if (InputFlag.STOP_SWIMMING in inputs) swimming = false
@@ -5656,7 +5684,9 @@ class Session(
     override fun changeGameMode(mode: GameMode) {
         gameMode = mode
         if (mode != GameMode.SURVIVAL) stopBreaking()
-        if (Ability.MAY_FLY !in abilitiesFor(mode)) flying = false
+        // What a plugin let them do, or not, was for the game mode they had.
+        flightAllowed = null
+        if (!mayFly) flying = false
         send(SetPlayerGameType(mode), abilities())
         viewers().filter { it.isInGame }.forEach { it.send(UpdatePlayerGameType(mode, entityId)) }
         log.info("{} is now in {} mode", name, mode.name.lowercase())
@@ -7066,8 +7096,16 @@ class Session(
         abilities(),
     )
 
-    /** What the player may do: in their game mode, as an operator or not, and with commands. */
-    private fun abilities() = UpdateAbilities(entityId, permissionLevel, abilitiesFor(gameMode), walkSpeed = PLAYER_WALK_SPEED, commandPermission = permission)
+    /**
+     * What the player may do: in their game mode, as an operator or not, and
+     * with commands, and whether they may fly and are, as a plugin may say,
+     * at the speeds they fly.
+     */
+    private fun abilities(): UpdateAbilities {
+        val flight = setOfNotNull(Ability.MAY_FLY.takeIf { mayFly }, Ability.FLYING.takeIf { mayFly && (flying || gameMode == GameMode.SPECTATOR) })
+        val abilities = abilitiesFor(gameMode) - Ability.MAY_FLY - Ability.FLYING + flight
+        return UpdateAbilities(entityId, permissionLevel, abilities, PLAYER_WALK_SPEED, flySpeed, verticalFlySpeed, permission)
+    }
 
     private fun reject() {
         send(Disconnect(Disconnect.Reason.NOT_AUTHENTICATED))

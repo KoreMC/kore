@@ -222,6 +222,9 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- Players' components for plugins, by `getComponent`, as in Script API, starting with Kore's own flight component: whether
+  a player may fly, which a plugin can let a survival player do or stop a creative one doing until their game mode changes,
+  whether they're flying, and how fast, across and up and down. A player can't start flying unless they may now
 - Plugins register commands as the server starts, on the startup event's `commandRegistry`: `registerCommand` and
   `registerEnum`, as Script API's custom commands, but as a tree, where the command and each subcommand have their own
   parameters, subcommands, callback, permission level and whether they're cheats, as `/camera` does. Each command goes by

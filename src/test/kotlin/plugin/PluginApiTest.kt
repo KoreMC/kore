@@ -48,6 +48,22 @@ private class FakePlayer(override val entityId: Long, override val name: String)
         ran += line
         return CommandResult(emptyList(), successes = 1)
     }
+
+    var allowed: Boolean? = null
+    override val mayFly get() = allowed ?: (gameMode == GameMode.CREATIVE)
+    override var isFlying = false
+    override var flySpeed = 0.05f
+    override var verticalFlySpeed = 1f
+
+    override fun allowFlight(allowed: Boolean?) {
+        this.allowed = allowed
+        if (!mayFly) isFlying = false
+    }
+
+    override fun changeFlySpeed(horizontal: Float, vertical: Float) {
+        flySpeed = horizontal
+        verticalFlySpeed = vertical
+    }
 }
 
 /** A server as a plugin test has it: a few players, and a little world of blocks. */
@@ -501,6 +517,44 @@ class PluginApiTest {
         write("talker", code("third"))
         assertEquals(listOf(CommandChange("kore:gone", CommandChange.Kind.REMOVED)), plugins.reload().single().changes, "edited back, it runs again")
         assertEquals(CommandAnswer(true, "edited third"), plugins.run("kore:edited", emptyList(), JsonArray(emptyList())))
+    }
+
+    @Test
+    fun `a player's flight component lets them fly or not, and changes how fast, and getComponent has nothing else yet`() {
+        val plugins = load(
+            "flight" to """
+                import { EntityComponentTypes, EntityFlightComponent, world } from '@kore-bds/core';
+                const caught = (attempt) => { try { attempt(); return 'none'; } catch (e) { return e.constructor.name; } };
+                world.afterEvents.playerSpawn.subscribe(({ player }) => {
+                    const flight = player.getComponent(EntityComponentTypes.Flight);
+                    const said = [flight instanceof EntityFlightComponent, flight.typeId, flight.allowFlight, flight.isFlying, JSON.stringify(flight.getFlySpeed())];
+                    flight.allowFlight = true;
+                    flight.setFlySpeed({ horizontal: 0.1 });
+                    said.push(flight.allowFlight, JSON.stringify(flight.getFlySpeed()));
+                    flight.setFlySpeed({ horizontal: 0, vertical: 0 });
+                    said.push(JSON.stringify(player.getComponent('flight').getFlySpeed()));
+                    flight.resetFlySpeed();
+                    said.push(JSON.stringify(flight.getFlySpeed()), caught(() => flight.setFlySpeed({ vertical: -1 })), caught(() => { flight.allowFlight = 'yes'; }));
+                    said.push(player.getComponent('minecraft:health') === undefined, player.hasComponent('kore:flight'), player.getComponents().length);
+                    world.sendMessage(said.join(' '));
+                });
+                world.beforeEvents.playerLeave.subscribe(({ player }) => {
+                    player.getComponent(EntityComponentTypes.Flight).allowFlight = false;
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+
+        assertEquals(
+            "true kore:flight false false {\"horizontal\":0.05,\"vertical\":1} true {\"horizontal\":0.1,\"vertical\":1} " +
+                "{\"horizontal\":0,\"vertical\":0} {\"horizontal\":0.05,\"vertical\":1} TypeError TypeError true true 1",
+            told().single(),
+        )
+        assertEquals(true, steve.mayFly)
+        steve.allowed = null
+        plugins.playerLeaving(alex)
+        assertEquals(false, alex.mayFly)
     }
 
     @Test

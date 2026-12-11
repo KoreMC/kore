@@ -21,3 +21,7 @@ const val PLAYER_MAX_AIR: Short = 300
 
 /** How far a player walks in a tick, before sprinting or effects change it. */
 const val PLAYER_WALK_SPEED = 0.1f
+
+/** How fast a player flies, across and up and down, unless a plugin changes it, as the game has it. */
+const val PLAYER_FLY_SPEED = 0.05f
+const val PLAYER_VERTICAL_FLY_SPEED = 1f

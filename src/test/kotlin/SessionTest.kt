@@ -141,6 +141,11 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.koremc.protocol.Ability
+import org.koremc.protocol.PermissionLevel
+import org.koremc.protocol.UpdateAbilities
+import org.koremc.protocol.abilitiesFor
+import org.koremc.world.PLAYER_WALK_SPEED
 
 private const val PROTOCOL = 2259
 
@@ -626,6 +631,7 @@ class SessionTest {
 
     @Test
     fun `sneaking ends a sprint, except in flight`() {
+        config = config.copy(gameMode = GameMode.CREATIVE)
         spawn()
 
         clientSends(playerAuthInput(standing, inputs = listOf(START_SPRINTING)))
@@ -743,6 +749,41 @@ class SessionTest {
             ),
             heard,
         )
+    }
+
+    @Test
+    fun `a plugin can let a survival player fly, at its own speeds, until their game mode changes, and stop them`() {
+        spawn()
+        receivedPackets()
+        clientSends(playerAuthInput(standing, inputs = listOf(START_FLYING)))
+        assertFalse(session.isFlying, "a survival player can't fly unless a plugin lets them")
+        receivedPackets()
+
+        session.allowFlight(true)
+        assertTrue(session.mayFly)
+        val survival = abilitiesFor(GameMode.SURVIVAL)
+        assertContentEquals(UpdateAbilities(7, PermissionLevel.MEMBER, survival + Ability.MAY_FLY, PLAYER_WALK_SPEED, 0.05f, 1f).encode(), receivedPackets().single())
+
+        session.changeFlySpeed(0.2f, 0.5f)
+        assertContentEquals(UpdateAbilities(7, PermissionLevel.MEMBER, survival + Ability.MAY_FLY, PLAYER_WALK_SPEED, 0.2f, 0.5f).encode(), receivedPackets().single())
+
+        // Their game mode decides again once it changes, but the speeds stay.
+        session.changeGameMode(GameMode.ADVENTURE)
+        assertFalse(session.mayFly)
+        val adventure = UpdateAbilities(7, PermissionLevel.MEMBER, abilitiesFor(GameMode.ADVENTURE), PLAYER_WALK_SPEED, 0.2f, 0.5f).encode()
+        assertTrue(receivedPackets().any { it.contentEquals(adventure) })
+
+        session.changeGameMode(GameMode.CREATIVE)
+        session.allowFlight(false)
+        assertFalse(session.mayFly)
+        assertContentEquals(
+            UpdateAbilities(7, PermissionLevel.MEMBER, abilitiesFor(GameMode.CREATIVE) - Ability.MAY_FLY, PLAYER_WALK_SPEED, 0.2f, 0.5f).encode(),
+            receivedPackets().last(),
+        )
+        clientSends(playerAuthInput(standing, inputs = listOf(START_FLYING)))
+        assertFalse(session.isFlying, "nor a creative one a plugin stopped")
+        session.allowFlight(null)
+        assertTrue(session.mayFly)
     }
 
     @Test

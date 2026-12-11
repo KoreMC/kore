@@ -139,7 +139,7 @@ system.runInterval(() => world.sendMessage('Remember to vote!'), 20 * 60 * 10);
 
 Plugins register commands at startup too, on `commandRegistry`, as Script API's custom commands are, but with subcommands that can have their own, as `/camera` does, each with its own parameters, callback and permission level, and Kore's `Message`, `Json` and `BlockLocation` parameter types besides Script API's.
 
-So far there are the `chatSend`, `playerBreakBlock`, `playerPlaceBlock`, `playerJoin`, `playerSpawn` and `playerLeave` events, `system.run`, `runTimeout` and `runInterval`, commands, and players' and blocks' basics. [`@kore-bds/core`'s README](https://www.npmjs.com/package/@kore-bds/core) lists them all.
+So far there are the `chatSend`, `playerBreakBlock`, `playerPlaceBlock`, `playerJoin`, `playerSpawn` and `playerLeave` events, `system.run`, `runTimeout` and `runInterval`, commands, players' flight component, and players' and blocks' basics. [`@kore-bds/core`'s README](https://www.npmjs.com/package/@kore-bds/core) lists them all.
 
 A world's `config.json` takes over from what was registered once it's there, and its `plugins` list stops the plugins it doesn't name. Plugins run on GraalJS, interpreted on a plain JDK, so they start in a second or two.
 

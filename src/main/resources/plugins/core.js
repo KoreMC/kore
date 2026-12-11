@@ -43,6 +43,7 @@
         BlockLocation: "BlockLocation",
     });
     const CommandStatus = Object.freeze({ Success: "Success", Failure: "Failure" });
+    const EntityComponentTypes = Object.freeze({ Flight: "kore:flight" });
     const CommandSource = Object.freeze({ Entity: "Entity", Server: "Server" });
     const CommandErrorReason = Object.freeze({
         AlreadyRegistered: "AlreadyRegistered",
@@ -423,6 +424,81 @@
     }
     const overworld = new Dimension(making);
 
+    /** What every component of an entity's has: its type, and whether its entity's still there. */
+    class EntityComponent {
+        #id;
+
+        constructor(key, id) {
+            made(key);
+            this.#id = id;
+        }
+
+        /** The player's ID, for the component's own calls. */
+        get entityId() {
+            return this.#id;
+        }
+
+        get isValid() {
+            return call("player.valid", this.#id);
+        }
+    }
+
+    /** Kore's own: whether a player may fly, and is, and how fast they fly. */
+    class EntityFlightComponent extends EntityComponent {
+        get typeId() {
+            return EntityComponentTypes.Flight;
+        }
+
+        /** Whether they may fly: as their game mode lets them, unless set, until their game mode changes. */
+        get allowFlight() {
+            return call("player.flight", this.entityId).allowFlight;
+        }
+
+        set allowFlight(allowed) {
+            if (typeof allowed !== "boolean") throw new TypeError("allowFlight is true or false");
+            call("player.setAllowFlight", this.entityId, allowed);
+        }
+
+        /** Lets their game mode say whether they may fly again. */
+        resetAllowFlight() {
+            call("player.resetAllowFlight", this.entityId);
+        }
+
+        get isFlying() {
+            return call("player.flight", this.entityId).isFlying;
+        }
+
+        /** How fast they fly: across, and up and down. */
+        getFlySpeed() {
+            const { horizontal, vertical } = call("player.flight", this.entityId);
+            return { horizontal, vertical };
+        }
+
+        /** Makes them fly as fast as [speed] says, across, up and down, or either, keeping the other. */
+        setFlySpeed(speed) {
+            if (speed === null || typeof speed !== "object") throw new TypeError("setFlySpeed takes { horizontal, vertical }, or either");
+            const now = this.getFlySpeed();
+            const horizontal = speed.horizontal ?? now.horizontal;
+            const vertical = speed.vertical ?? now.vertical;
+            if (![horizontal, vertical].every((value) => typeof value === "number" && Number.isFinite(value) && value >= 0)) {
+                throw new TypeError("Fly speeds are numbers, none or more");
+            }
+            call("player.setFlySpeed", this.entityId, horizontal, vertical);
+        }
+
+        /** Makes them fly at the game's own speeds again. */
+        resetFlySpeed() {
+            call("player.setFlySpeed", this.entityId, DEFAULT_FLY_SPEED.horizontal, DEFAULT_FLY_SPEED.vertical);
+        }
+    }
+    const DEFAULT_FLY_SPEED = Object.freeze({ horizontal: 0.05, vertical: 1 });
+
+    // A player's components, by the types getComponent takes, with or without the namespace.
+    const COMPONENTS = new Map([
+        [EntityComponentTypes.Flight, EntityFlightComponent],
+        ["flight", EntityFlightComponent],
+    ]);
+
     /** A player in the game, by their ID: what they are and where reads the server as it's asked. */
     class Player {
         #id;
@@ -484,6 +560,21 @@
 
         sendMessage(text) {
             call("player.sendMessage", this.#id, ...message(text));
+        }
+
+        /** Their component of type [componentId], or undefined if they haven't one. */
+        getComponent(componentId) {
+            const type = COMPONENTS.get(String(componentId));
+            return type ? new type(making, this.#id) : undefined;
+        }
+
+        /** Every component they have. */
+        getComponents() {
+            return [new EntityFlightComponent(making, this.#id)];
+        }
+
+        hasComponent(componentId) {
+            return COMPONENTS.has(String(componentId));
         }
 
         /** Runs [commandString] as them, giving back how many things it did. */
@@ -685,7 +776,8 @@
 
     const core = Object.freeze({
         Difficulty, Experiment, FlatPreset, GameMode, Generator,
-        CommandErrorReason, CommandParamType, CommandPermissionLevel, CommandSource, CommandStatus,
+        CommandErrorReason, CommandParamType, CommandPermissionLevel, CommandSource, CommandStatus, EntityComponentTypes,
+        EntityComponent, EntityFlightComponent,
         Block, BlockPermutation, BlockType, Dimension, EntityType, ItemType, Player, World, WorldEventSignal,
         CommandError, CommandRegistry,
         StartupBeforeEventSignal, StartupEvent, System, SystemBeforeEvents, WorldRegistry,

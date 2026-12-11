@@ -30,6 +30,25 @@ interface PluginPlayer {
 
     /** Runs the command [line] as them, as if they'd typed it, whatever they may run. */
     fun runCommand(line: String): CommandResult
+
+    /** Whether they may fly: as their game mode lets them, unless a plugin says otherwise. */
+    val mayFly: Boolean
+
+    /** Whether they're flying. */
+    val isFlying: Boolean
+
+    /**
+     * Lets them fly, or not, whatever their game mode, until it changes:
+     * one stopped flying falls. With null, their game mode decides again.
+     */
+    fun allowFlight(allowed: Boolean?)
+
+    /** How fast they fly, across and up and down. */
+    val flySpeed: Float
+    val verticalFlySpeed: Float
+
+    /** Makes them fly at [horizontal] across and [vertical] up and down, until they leave. */
+    fun changeFlySpeed(horizontal: Float, vertical: Float)
 }
 
 /**
