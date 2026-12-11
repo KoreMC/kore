@@ -281,7 +281,8 @@ internal fun FlatWorld.savedActors(uniqueId: (Long) -> Long = { it }): Map<Chunk
     val boats = boats.map { boat -> boat.at.toBlockPos().chunk to savedBoat(boat, uniqueId(boat.id)) } +
         carts.map { cart -> cart.at.toBlockPos().chunk to savedCart(cart, uniqueId(cart.id)) } +
         primedTnt.map { lit -> lit.shown.toBlockPos().chunk to savedTnt(lit, uniqueId(lit.id)) }
-    val paintings = paintings.map { painting -> painting.at.toBlockPos().chunk to savedPainting(painting, uniqueId(painting.id)) }
+    val paintings = paintings.map { painting -> painting.at.toBlockPos().chunk to savedPainting(painting, uniqueId(painting.id)) } +
+        stands.map { stand -> stand.at.toBlockPos().chunk to savedStand(stand, uniqueId(stand.id)) }
     return (items + orbs + falling + mobs + boats + paintings).groupBy({ it.first }, { it.second })
 }
 
@@ -307,6 +308,22 @@ internal fun savedBoat(boat: Boat, id: Long): NbtMap = NbtMap.builder()
     .putInt("Variant", boat.wood)
     .apply { boat.nameTag?.let { putString("CustomName", it) } }
     .apply { boat.slots?.let(::putItems) }
+    .build()
+
+/** [stand] as BDS saves an armour stand: what it wears and holds as a mob's, and its Pose compound. */
+internal fun savedStand(stand: ArmorStand, id: Long): NbtMap = NbtMap.builder()
+    .putString("identifier", ARMOR_STAND)
+    .putLong("UniqueID", id)
+    .putList("Pos", NbtType.FLOAT, stand.position.toList())
+    .putList("Motion", NbtType.FLOAT, stand.velocity.toList())
+    .putList("Rotation", NbtType.FLOAT, listOf(stand.yaw, 0f))
+    .putBoolean("OnGround", stand.onGround)
+    .putShort("Fire", stand.fireTicks.coerceIn(0, Short.MAX_VALUE.toInt()).toShort())
+    .apply { stand.nameTag?.let { putString("CustomName", it) } }
+    .putList("Armor", NbtType.COMPOUND, stand.armour.toList().mapIndexedNotNull { slot, stack -> stack?.let { ItemStacks.nbtOf(it, slot) } })
+    .putList("Mainhand", NbtType.COMPOUND, listOfNotNull(stand.mainhand?.let { ItemStacks.nbtOf(it, 0) }))
+    .putList("Offhand", NbtType.COMPOUND, listOfNotNull(stand.offhand?.let { ItemStacks.nbtOf(it, 0) }))
+    .putCompound("Pose", NbtMap.builder().putInt("PoseIndex", stand.pose).putInt("LastSignal", stand.lastSignal).build())
     .build()
 
 /** Lit TNT as BDS saves it: the middle of its box, as it's shown, and its fuse. */
@@ -513,6 +530,20 @@ internal fun FlatWorld.restoreActor(data: NbtMap, items: ItemStacks): Boolean {
             val direction = if (data.containsKey("Direction")) data.getByte("Direction").toInt() else null
             val old = if (data.containsKey("Dir")) data.getByte("Dir").toInt() else null
             hangPainting(floatArrayOf(position.x, position.y, position.z), savedDirection(direction, old), motiveNamed(name))
+        }
+        ARMOR_STAND -> {
+            val rotation = data.getList("Rotation", NbtType.FLOAT, emptyList())
+            val stand = addStand(floatArrayOf(position.x, position.y, position.z), rotation.getOrNull(0) ?: 0f)
+            stand.velocity[0] = velocity.x
+            stand.velocity[1] = velocity.y
+            stand.velocity[2] = velocity.z
+            stand.nameTag = data.getString("CustomName", "").takeIf { it.isNotEmpty() }
+            for ((slot, stack) in data.getList("Armor", NbtType.COMPOUND, emptyList()).mapNotNull(items::fromNbt)) if (slot in stand.armour.indices) stand.armour[slot] = stack
+            stand.mainhand = data.getList("Mainhand", NbtType.COMPOUND, emptyList()).mapNotNull(items::fromNbt).firstOrNull()?.second
+            stand.offhand = data.getList("Offhand", NbtType.COMPOUND, emptyList()).mapNotNull(items::fromNbt).firstOrNull()?.second
+            val pose = data.getCompound("Pose", NbtMap.EMPTY)
+            stand.restorePose(pose.getInt("PoseIndex", 0), pose.getInt("LastSignal", 0))
+            stand.setOnFire(data.getShort("Fire", 0).toInt().coerceAtLeast(0))
         }
         TNT -> {
             val lit = spawnTnt(Vec3(position.x, position.y - TNT_HALF_SIZE, position.z), data.getByte("Fuse", 0).toInt() and 0xFF, Random.Default)

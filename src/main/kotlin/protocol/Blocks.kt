@@ -63,6 +63,8 @@ data class ItemUseOnEntity(
     val hotbarSlot: Int,
     /** The runtime ID of the item the client says the player holds, or 0 for none. */
     val heldItem: Int,
+    /** Where on the entity the player clicked. */
+    val clickPosition: Vec3 = Vec3(0f, 0f, 0f),
 ) {
     companion object {
         const val INTERACT = 0
@@ -496,8 +498,8 @@ private fun ByteBuf.readItemUseOnEntity(): ItemUseOnEntity {
     readUnsignedByte() // The hand holding the item
     val heldItem = readClientItem().runtimeId
     readVec3() // Where the player was
-    readVec3() // Where they hit it
-    return ItemUseOnEntity(target, action, hotbarSlot, heldItem)
+    val click = readVec3()
+    return ItemUseOnEntity(target, action, hotbarSlot, heldItem, click)
 }
 
 private fun ByteBuf.readItemUse(): ItemUse {

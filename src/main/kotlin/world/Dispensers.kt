@@ -104,6 +104,11 @@ internal fun FlatWorld.fire(pos: BlockPos, dispenser: Dispenser, recipes: Recipe
         dispenser.slots[slot] = worn?.let { there.copy(stack = it) }
         return Fired(pos, facing, dispensed = true, grew = ItemUsedOn(changed))
     }
+    // Armour goes on an armour stand in front that has its slot free, as BDS's does.
+    if (dispenser.kind == DispenserKind.DISPENSER && dressStandFrom(pos, facing, there.stack)) {
+        dispenser.slots[slot] = there.less(1)
+        return Fired(pos, facing, dispensed = true)
+    }
     // An arrow, snowball or egg shoots out of a dispenser's front, as BDS's does.
     if (dispenser.kind == DispenserKind.DISPENSER) shotOf(there.stack.item.name)?.let { (kind, power, uncertainty) ->
         dispenser.slots[slot] = there.less(1)

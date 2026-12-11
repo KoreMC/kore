@@ -332,6 +332,18 @@ import org.koremc.world.TNT_HALF_SIZE
 import org.koremc.world.ignitesTnt
 import org.koremc.world.lightTntWith
 import org.koremc.world.tickTnt
+import org.koremc.world.ARMOR_STAND
+import org.koremc.world.ArmorStand
+import org.koremc.world.STAND_HEIGHT
+import org.koremc.world.STAND_STRUCTURAL
+import org.koremc.world.StandHit
+import org.koremc.world.StandNews
+import org.koremc.world.StandUse
+import org.koremc.world.blastStands
+import org.koremc.world.clickedWith
+import org.koremc.world.hitStand
+import org.koremc.world.placeStand
+import org.koremc.world.tickStands
 import org.koremc.world.tntExploded
 import org.koremc.world.CART_HALF_WIDTH
 import org.koremc.world.CART_HEIGHT
@@ -3180,6 +3192,7 @@ class Session(
             heldBoat(use)?.let { (wood, chest) -> Face.of(use.face)?.let { return useBoatItem(use, it, wood, chest) } }
             heldCart(use)?.let { return useCartItem(use, it) }
             if (heldStack?.item?.takeIf { it.runtimeId == use.heldItem }?.name == PAINTING) Face.of(use.face)?.let { return usePainting(use, it) }
+            if (heldStack?.item?.takeIf { it.runtimeId == use.heldItem }?.name == ARMOR_STAND) Face.of(use.face)?.let { return useStandItem(use, it) }
             // Not each time the client tries again, which would scrape copper bare as the button's held.
             if (!use.repeated && clicked != null) useItemOn(use, clicked, blockFirst)
             return
@@ -3477,6 +3490,7 @@ class Session(
         heldBoat(use)?.let { (wood, chest) -> return useBoatItem(use, face, wood, chest) }
         heldCart(use)?.let { return useCartItem(use, it) }
         if (stack?.item?.name == PAINTING) return usePainting(use, face)
+        if (stack?.item?.name == ARMOR_STAND) return useStandItem(use, face)
         val block = stack?.let { it.block ?: world.blocks.blockPlacedBy(it.item) }
         val placer = Placer(facing(yaw), yaw, position, sneaking)
         // An item whose block placer names the blocks it goes on goes only on those.
@@ -4285,6 +4299,77 @@ class Session(
             rider.landing = rider.position
         }
         log.debug("{} broke a {}", name, boat.itemName)
+    }
+
+    /** The armour stands the client has been shown, by entity ID. */
+    private val shownStands = HashSet<Long>()
+
+    /**
+     * Shows the client the armour stands in the chunks it has: new ones
+     * appear with what they have on, the rest move, pose, wobble, burn and
+     * change what they wear, and those gone go. Run once a tick.
+     */
+    fun syncStands() {
+        if (state != State.IN_GAME) return
+        val inView = world.stands.filter { it.at.toBlockPos().chunk in sentChunks }
+        val ids = inView.mapTo(HashSet()) { it.id }
+        val packets = shownStands.filter { it !in ids }.map(::RemoveActor).toMutableList<ServerPacket>()
+        for (stand in inView) {
+            if (stand.id !in shownStands) {
+                packets += AddBoat(stand.id, ARMOR_STAND, stand.at, Vec3(0f, 0f, 0f), stand.yaw, standData(stand))
+                packets += standGear(stand)
+                continue
+            }
+            if (stand.shifted) packets += MoveActorAbsolute(stand.id, stand.at, stand.onGround, yaw = stand.yaw, headYaw = stand.yaw)
+            val data = listOfNotNull(
+                IntItem(ActorDataId.ARMOR_STAND_POSE, stand.pose).takeIf { stand.posed },
+                IntItem(ActorDataId.HURT_DIRECTION, stand.hurtDirection).takeIf { stand.wobbled },
+                IntItem(ActorDataId.HURT_TIME, stand.hurt).takeIf { stand.wobbled },
+                IntItem(ActorDataId.STRUCTURAL_INTEGRITY, STAND_STRUCTURAL).takeIf { stand.wobbled },
+                standFlags(stand).takeIf { stand.fireChanged },
+            )
+            if (data.isNotEmpty()) packets += SetActorData(stand.id, data)
+            if (stand.dressed) packets += standGear(stand)
+        }
+        shownStands.retainAll(ids)
+        shownStands += ids
+        if (packets.isNotEmpty()) send(*packets.toTypedArray())
+    }
+
+    /**
+     * The player putting an armour stand from their hand on the side [face]
+     * of the block [use] clicks, as BDS's ArmorStandItem does, with no one
+     * in the way, within reach. Outside creative, the item is used up.
+     */
+    private fun useStandItem(use: ItemUse, face: Face) {
+        if (use.repeated || !inReach(use.position) || gameMode == GameMode.SPECTATOR || gameMode == GameMode.ADVENTURE) return
+        val blockers = viewers().filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }.map { it.hitbox }
+        val stand = world.placeStand(use.position, face, yaw, blockers) ?: return
+        useUpHeld()
+        showAround(stand.at.toBlockPos(), LevelEvent(STAND_PLACED, stand.at, 0))
+        log.debug("{} put an armour stand at {}", name, stand.at)
+    }
+
+    /**
+     * The player clicking [stand]: sneaking turns its pose, otherwise what
+     * they hold goes on it, or what's where they clicked comes off into
+     * their empty hand, as BDS's ArmorStand does, with the sound of it.
+     */
+    private fun useStand(stand: ArmorStand, use: ItemUseOnEntity) {
+        if (gameMode == GameMode.ADVENTURE) return
+        val held = heldStack?.takeIf { it.item.runtimeId == use.heldItem }
+        if (held == null && use.heldItem != 0) return
+        val done = stand.clickedWith(held, use.clickPosition.y, sneaking, creative) ?: return
+        when (done) {
+            StandUse.Posed -> return
+            is StandUse.PutOne -> if (done.usedUp) useUpHeld()
+            is StandUse.Swapped -> {
+                inventory.items[heldSlot] = done.hand?.let { SlotStack(it, inventory.newStackId()) }
+                send(slotOf(heldSlot))
+            }
+        }
+        val at = Vec3(stand.position[0], stand.position[1] + 0.5f, stand.position[2])
+        showAround(stand.at.toBlockPos(), PlaySound(STAND_DRESSED, at, 1f, 1f))
     }
 
     /** The lit TNT the client has been shown, by entity ID. */
@@ -5504,6 +5589,14 @@ class Session(
             if (use.target in shownCarts && eyes().distanceTo(cart.at) <= CART_REACH) hitCart(cart)
             return
         }
+        world.standWith(use.target)?.let { stand ->
+            if (use.target in shownStands && eyes().distanceTo(stand.at) <= reach) {
+                val creative = gameMode == GameMode.CREATIVE
+                val how = world.hitStand(stand, projectile = false, creative, world.gameTime, game.items, game.random)
+                showAround(standHit(stand, how, hitFirst = !creative))
+            }
+            return
+        }
         // Any hit takes a painting down.
         world.paintingWith(use.target)?.let { painting ->
             if (use.target in shownPaintings && eyes().distanceTo(painting.at) <= reach) {
@@ -5619,6 +5712,10 @@ class Session(
         }
         world.cartWith(use.target)?.let { cart ->
             if (use.target in shownCarts) useCart(cart)
+            return
+        }
+        world.standWith(use.target)?.let { stand ->
+            if (use.target in shownStands && eyes().distanceTo(stand.at) <= CREATIVE_ATTACK_REACH) useStand(stand, use)
             return
         }
         if (!world.features.mobs) return
@@ -7262,10 +7359,21 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
  */
 private fun Collection<Session>.shotVehicle(hit: ProjectileHit.Entity, thrower: Session?, game: GameData): Boolean {
     val world = game.world
+    val projectile = hit.projectile
+    // Anything shot breaks an armour stand into its item and what it had on, as BDS's does.
+    world.standWith(hit.entityId)?.let { stand ->
+        val how = world.hitStand(stand, projectile = true, creative = false, world.gameTime, game.items, game.random)
+        showAround(standHit(stand, how, hitFirst = false))
+        when (projectile.kind) {
+            ProjectileKind.ARROW -> world.removeProjectile(projectile.id)
+            ProjectileKind.TRIDENT -> projectile.fallAway()
+            else -> return false
+        }
+        return true
+    }
     val boat = world.boatWith(hit.entityId)
     val cart = world.cartWith(hit.entityId)
     if (boat == null && cart == null) return false
-    val projectile = hit.projectile
     val flew = projectile.velocity
     if (cart != null && projectile.burning && cart.kind == CartKind.TNT && world.rules.tntExplodes) {
         val news = mutableListOf<CartNews>()
@@ -7294,6 +7402,54 @@ private fun Collection<Session>.shotVehicle(hit: ProjectileHit.Entity, thrower: 
         else -> return false
     }
     return true
+}
+
+/** The level events of an armour stand broken, hit, landing hard and put down, its break particles, and the sound of dressing one. */
+private const val STAND_BROKEN = 1060
+private const val STAND_HIT = 1061
+private const val STAND_FELL = 1062
+private const val STAND_PLACED = 1063
+private const val STAND_PARTICLES = 2017
+private const val STAND_DRESSED = "mob.armor_stand.place"
+
+/** An armour stand's flags: it falls and collides, and burns when it does. */
+private fun standFlags(stand: ArmorStand) =
+    LongItem(ActorDataId.FLAGS, flagsItem(setOfNotNull(ActorFlag.HAS_GRAVITY, ActorFlag.HAS_COLLISION, ActorFlag.ON_FIRE.takeIf { stand.burning })).value)
+
+/** An armour stand's actor data, as BDS sends it: its flags, size, pose and name. */
+private fun standData(stand: ArmorStand): List<DataItem> = listOfNotNull(
+    standFlags(stand),
+    FloatItem(ActorDataId.WIDTH, 2 * org.koremc.world.STAND_HALF_WIDTH),
+    FloatItem(ActorDataId.HEIGHT, STAND_HEIGHT),
+    FloatItem(ActorDataId.SCALE, 1f),
+    IntItem(ActorDataId.ARMOR_STAND_POSE, stand.pose),
+    stand.nameTag?.let { StringItem(ActorDataId.NAME, it) },
+)
+
+/** What an armour stand wears and holds, as those who see it are shown. */
+private fun standGear(stand: ArmorStand): List<ServerPacket> = listOf(
+    ShowArmour(stand.id, stand.armour.toList()),
+    ShowEquipment(stand.id, stand.mainhand, 0),
+    ShowEquipment(stand.id, stand.offhand, 0, OFFHAND_WINDOW),
+)
+
+/** An armour stand coming apart, as BDS shows it: its bits flying, and the sound of it. */
+private fun standDown(stand: ArmorStand): List<Pair<BlockPos, ServerPacket>> {
+    val here = stand.at.toBlockPos()
+    return listOf(here to LevelEvent(STAND_PARTICLES, stand.at, STAND_HEIGHT.toInt()), here to LevelEvent(STAND_BROKEN, stand.at, 0))
+}
+
+/** What those around see of a hit on [stand]: the knock of it, if [hitFirst], then it wobbling or coming apart. */
+private fun standHit(stand: ArmorStand, how: StandHit, hitFirst: Boolean): List<Pair<BlockPos, ServerPacket>> {
+    val here = stand.at.toBlockPos()
+    val knock = listOf(here to LevelEvent(STAND_HIT, stand.at, 0)).takeIf { hitFirst }.orEmpty()
+    return knock + if (how == StandHit.BROKEN) standDown(stand) else emptyList()
+}
+
+/** Runs the world's armour stands a tick: they fall, wobble, burn and pose, and those around see one land hard. One that burns up BDS takes away without a sound. */
+internal fun Collection<Session>.tickStands(game: GameData) {
+    val news = game.world.tickStands(game.random)
+    showAround(news.filter { it.second == StandNews.LANDED_HARD }.map { (stand, _) -> stand.at.toBlockPos() to LevelEvent(STAND_FELL, stand.at, 0) })
 }
 
 /** Lit TNT's actor data, as BDS sends it: lit, its fuse, and its size. */
@@ -7491,6 +7647,8 @@ internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData)
     }
     // It takes down the paintings near it.
     showAround(world.blastPaintings(blast.at, blast.power, game.items).flatMap { paintingDown(it, world) })
+    // It blows apart the armour stands near it, which BDS takes away without a sound.
+    world.blastStands(blast.at, blast.power, game.random)
     if (!blast.breaks || (!blast.tnt && !world.rules.mobGriefing)) return
     val broken = linkedMapOf<BlockPos, BrokenBlock>()
     val reshaped = mutableListOf<BlockPos>()
@@ -7968,6 +8126,7 @@ class Sessions(
         sessions.values.tickBoats(game)
         sessions.values.tickCarts(game)
         sessions.values.tickTnt(game)
+        sessions.values.tickStands(game)
         // A painting that no longer fits on its wall comes down.
         sessions.values.showAround(game.world.tickPaintings(game.items, game.random).flatMap { paintingDown(it, game.world) })
         sessions.values.forEach { it.followVehicle() }
@@ -7985,6 +8144,8 @@ class Sessions(
         sessions.values.forEach { it.syncCarts() }
         sessions.values.forEach { it.syncTnt() }
         sessions.values.forEach { it.syncPaintings() }
+        sessions.values.forEach { it.syncStands() }
+        game.world.stands.forEach { it.shown() }
         game.world.boats.forEach { it.shown() }
         game.world.carts.forEach { it.shown() }
         game.world.primedTnt.forEach { it.shownAll() }

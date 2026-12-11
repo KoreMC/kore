@@ -623,7 +623,7 @@ internal fun breaksOnHit(state: org.koremc.registry.BlockState, kind: Projectile
 /** The boxes of the boats and minecarts, which what's thrown or shot hits too, by their entity IDs. */
 internal fun FlatWorld.vehicleBoxes(): Map<Long, Box> {
     fun box(low: FloatArray, high: FloatArray) = Box(DoubleArray(3) { low[it].toDouble() }, DoubleArray(3) { high[it].toDouble() })
-    return boats.associate { it.id to box(it.low(), it.high()) } + carts.associate { it.id to box(it.low(), it.high()) }
+    return boats.associate { it.id to box(it.low(), it.high()) } + carts.associate { it.id to box(it.low(), it.high()) } + stands.associate { it.id to it.box }
 }
 
 /** What each rider of a boat or minecart rides, by the rider's entity ID. */

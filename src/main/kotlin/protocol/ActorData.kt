@@ -83,6 +83,8 @@ enum class ActorDataId(val id: Int) {
     ALWAYS_SHOW_NAME(81),
     /** The rest of the [ActorFlag]s, from bit 64 up. */
     FLAGS_2(92),
+    /** An armour stand's pose, 0 to 12, as an int. */
+    ARMOR_STAND_POSE(79),
     /** A player's flags, as a byte: their sleeping bit. */
     PLAYER_FLAGS(26),
     /** The bed a player sleeps in, as a block position. */

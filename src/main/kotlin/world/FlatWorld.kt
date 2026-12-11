@@ -335,6 +335,20 @@ class FlatWorld(
 
     fun tntWith(id: Long): PrimedTnt? = tntEntities[id]
 
+    private val standEntities = LinkedHashMap<Long, ArmorStand>()
+
+    /** The armour stands. */
+    val stands: Collection<ArmorStand> get() = standEntities.values
+
+    /** Puts an armour stand with its feet at [position], facing [yaw]. */
+    fun addStand(position: FloatArray, yaw: Float): ArmorStand = ArmorStand(newEntityId(), position, yaw).also { standEntities[it.id] = it }
+
+    fun standWith(id: Long): ArmorStand? = standEntities[id]
+
+    fun removeStand(id: Long) {
+        standEntities.remove(id)
+    }
+
     fun removeTnt(id: Long) {
         tntEntities.remove(id)
     }

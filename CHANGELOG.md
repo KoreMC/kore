@@ -204,6 +204,13 @@ Each release, newest first, with the client version it's for. What's done since 
   powered rail speeds a cart up, or brakes it without power; an activator rail with power throws a cart's rider out,
   stops a hopper cart and lights a TNT cart. A cart on a detector rail presses it, powering it and the block under it, and
   a comparator reads how full the cart on it is.
+- Armour stands, ported from Basalt: one used on a block stands on it, or in grass or the like, facing back at the player
+  in steps of 45 degrees, where nobody is and there's room for two blocks. A click puts what's held on it, worn things in
+  their slot and anything else in its hand, and an empty hand takes off what's at the height clicked; a sneaking click
+  turns it through its thirteen poses, as does a redstone signal at its feet, a pose for each strength. A hit wobbles it,
+  and a second within a quarter second breaks it into its item and what it had on; a creative player's hit breaks it
+  leaving nothing, and anything shot breaks it at once. Fire and lava burn it up, and a blast takes it apart, throwing
+  out what it had on but not itself. It falls, a dispenser puts armour on it, and it's saved as BDS saves one.
 - Paintings, ported from Basalt: one used on the side of a block hangs the biggest picture that fits there, at random
   among the biggest, as BDS picks one. It comes down when it no longer fits (its wall gone, a block or torch in front
   of it, checked every 80 to 119 ticks), when hit, or near an explosion, and drops its item, as a BDS probe showed,
