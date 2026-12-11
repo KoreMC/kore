@@ -204,6 +204,10 @@ Each release, newest first, with the client version it's for. What's done since 
   powered rail speeds a cart up, or brakes it without power; an activator rail with power throws a cart's rider out,
   stops a hopper cart and lights a TNT cart. A cart on a detector rail presses it, powering it and the block under it, and
   a comparator reads how full the cart on it is.
+- Commands pick out boats, minecarts, lit TNT, paintings and fishing hooks too, by `@e` and its `type`, and teleport
+  and kill them. Killed, as a BDS probe showed: a boat leaves nothing but a chest boat's items, a minecart leaves its
+  own item whole, a chest minecart as one, with what was in it, a TNT cart doesn't go off, and lit TNT just goes. A
+  painting stays on its wall when teleported, and killed comes down as if broken.
 - Mobs' gear and drops are worn and enchanted as their loot tables say, as fished items are: zombies, skeletons, piglins,
   pillagers and the rest come with enchanted gear by chance, more often as regional difficulty climbs, and a piglin
   barters boots and books with Soul Speed on them.

@@ -67,6 +67,15 @@ class PrimedTnt internal constructor(val id: Long, feet: Vec3, fuse: Int, angle:
         doubleArrayOf((position[0] + TNT_HALF_SIZE).toDouble(), (position[1] + 2 * TNT_HALF_SIZE).toDouble(), (position[2] + TNT_HALF_SIZE).toDouble()),
     )
 
+    /** Puts it somewhere at rest, as a command's teleport does. */
+    internal fun teleport(to: Vec3) {
+        position[0] = to.x
+        position[1] = to.y
+        position[2] = to.z
+        velocity.fill(0f)
+        shifted = true
+    }
+
     /** Where it goes off. */
     val blastCentre get() = Vec3(position[0], position[1] + BLAST_HEIGHT, position[2])
 

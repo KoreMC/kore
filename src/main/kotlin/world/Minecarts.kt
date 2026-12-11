@@ -928,6 +928,18 @@ internal fun FlatWorld.breakCart(cart: Minecart, drops: Boolean, items: ItemStac
     return off
 }
 
+/**
+ * [cart] killed, as by `/kill`: as BDS's, what's inside spills and the
+ * cart leaves its own item whole, a chest minecart as one, while
+ * `doEntityDrops` is on. A TNT cart doesn't go off.
+ */
+internal fun FlatWorld.killCart(cart: Minecart, items: ItemStacks): Map<Long, FloatArray> {
+    val at = cart.at
+    val off = breakCart(cart, drops = false, items)
+    if (rules.doEntityDrops) items.of(cart.kind.identifier)?.let { spawnItem(it, at, Vec3(0f, 0f, 0f), CART_DROP_DELAY) }
+    return off
+}
+
 /** What an explosion does to a cart near it: a push, and a TNT cart lights with a short fuse while any other is hurt, and may break. */
 internal fun FlatWorld.blastCart(cart: Minecart, damage: Float, push: Vec3, items: ItemStacks, random: Random, news: MutableList<CartNews>): Map<Long, FloatArray> {
     cart.velocity[0] += push.x

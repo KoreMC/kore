@@ -64,6 +64,21 @@ import java.util.Locale
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.sqrt
+import org.koremc.world.takeDownPainting
+import org.koremc.world.killCart
+import org.koremc.world.killBoat
+import org.koremc.world.HOOK_HEIGHT
+import org.koremc.world.FISHING_HOOK
+import org.koremc.world.PAINTING
+import org.koremc.world.TNT_HALF_SIZE
+import org.koremc.world.TNT
+import org.koremc.world.CART_OFFSET
+import org.koremc.world.CART_HEIGHT
+import org.koremc.world.CART_HALF_WIDTH
+import org.koremc.world.BOAT_OFFSET
+import org.koremc.world.BOAT_HEIGHT
+import org.koremc.world.BOAT_HALF_WIDTH
+import org.koremc.landRiders
 
 /** The most of an item `/give` hands out at once. */
 private const val MAX_GIVE = 32767
@@ -93,6 +108,11 @@ private const val ORB_TYPE = "minecraft:xp_orb"
 private const val ORB_NAME = "Experience Orb"
 private const val FALLING_BLOCK_TYPE = "minecraft:falling_block"
 private const val FALLING_BLOCK_NAME = "Falling Block"
+private const val BOAT_NAME = "Boat"
+private const val CART_NAME = "Minecart"
+private const val TNT_NAME = "Primed TNT"
+private const val PAINTING_NAME = "Painting"
+private const val HOOK_NAME = "Fishing Hook"
 
 /** How far up something other than a player its eyes are, as a share of its height. */
 private const val EYES_UP = 0.85f
@@ -1190,8 +1210,9 @@ class Commands(
 
     /**
      * Everything commands can pick out: the players in the game, and the
-     * items, experience orbs, falling blocks, projectiles, mobs and armour
-     * stands in the world.
+     * items, experience orbs, falling blocks, projectiles, mobs, armour
+     * stands, boats, minecarts, lit TNT, paintings and fishing hooks in the
+     * world.
      */
     private val entities: List<Selectable>
         get() = players +
@@ -1204,7 +1225,22 @@ class Commands(
             // A mob killed dies, dropping what it drops.
             world.mobs.filter { !it.dead }.map { WorldEntity(it.kind.entity, it.kind.title, it.position, it.width, it.height, it::teleport, it::kill) } +
             // An armour stand killed goes, dropping nothing, as BDS's does.
-            world.stands.map { WorldEntity(ARMOR_STAND, STAND_NAME, it.at, 2 * STAND_HALF_WIDTH, STAND_HEIGHT, it::teleport) { world.removeStand(it.id) } }
+            world.stands.map { WorldEntity(ARMOR_STAND, STAND_NAME, it.at, 2 * STAND_HALF_WIDTH, STAND_HEIGHT, it::teleport) { world.removeStand(it.id) } } +
+            // As BDS's: a boat killed leaves nothing but a chest boat's items, a cart its own item whole and what was in it, lit TNT nothing.
+            world.boats.map { boat ->
+                WorldEntity(boat.identifier, BOAT_NAME, Vec3(boat.position[0], boat.position[1] - BOAT_OFFSET, boat.position[2]), 2 * BOAT_HALF_WIDTH, BOAT_HEIGHT, boat::teleport) {
+                    sessions().landRiders(world.killBoat(boat, game.items))
+                }
+            } +
+            world.carts.map { cart ->
+                WorldEntity(cart.kind.identifier, CART_NAME, Vec3(cart.position[0], cart.position[1] - CART_OFFSET, cart.position[2]), 2 * CART_HALF_WIDTH, CART_HEIGHT, cart::teleport) {
+                    sessions().landRiders(world.killCart(cart, game.items))
+                }
+            } +
+            world.primedTnt.map { WorldEntity(TNT, TNT_NAME, Vec3(it.position[0], it.position[1], it.position[2]), 2 * TNT_HALF_SIZE, 2 * TNT_HALF_SIZE, it::teleport) { world.removeTnt(it.id) } } +
+            // A painting stays on its wall; killed, it comes down as broken.
+            world.paintings.map { WorldEntity(PAINTING, PAINTING_NAME, it.at, it.motive.width.toFloat(), it.motive.height.toFloat(), {}) { world.takeDownPainting(it, drops = true, game.items) } } +
+            world.hooks.map { WorldEntity(FISHING_HOOK, HOOK_NAME, Vec3(it.position[0], it.position[1], it.position[2]), HOOK_HEIGHT, HOOK_HEIGHT, it::teleport) { world.removeHook(it.id) } }
 
     /** [message] with each selector in it, like `@a`, written out as the names of what it means. */
     private fun CommandCall.expand(message: String): String = message.split(' ').joinToString(" ") { word ->

@@ -206,6 +206,15 @@ class FishingHook internal constructor(val id: Long, val owner: Long, start: Vec
     val at get() = Vec3(position[0], position[1], position[2])
 
     /** Clears what changed, once those who see it have been told. */
+    /** Puts it somewhere at rest, as a command's teleport does. */
+    internal fun teleport(to: Vec3) {
+        position[0] = to.x
+        position[1] = to.y
+        position[2] = to.z
+        velocity.fill(0f)
+        moved = true
+    }
+
     fun shownAll() {
         flagsChanged = false
         moved = false

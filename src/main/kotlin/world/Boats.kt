@@ -547,6 +547,9 @@ private const val BOAT_DROP_DELAY = 10
  * item, while `doEntityDrops` is on. The riders who were players, and
  * where they land.
  */
+/** [boat] killed, as by `/kill`: as BDS's, a chest boat's items spill but the boat leaves nothing of its own. */
+internal fun FlatWorld.killBoat(boat: Boat, items: ItemStacks): Map<Long, FloatArray> = breakBoat(boat, drops = false, items)
+
 internal fun FlatWorld.breakBoat(boat: Boat, drops: Boolean, items: ItemStacks): Map<Long, FloatArray> {
     val off = HashMap<Long, FloatArray>()
     for (rider in boat.seats.riders.reversed()) leaveBoat(boat, rider.id, broken = true)?.let { if (rider.player) off[rider.id] = it }

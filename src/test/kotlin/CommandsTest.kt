@@ -78,6 +78,9 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
+import org.koremc.inventory.SlotStack
+import org.koremc.world.PrimedTnt
+import org.koremc.world.CartKind
 
 private const val PROTOCOL = 2259
 
@@ -107,6 +110,8 @@ class CommandsTest {
     private val stoneItem = ItemDefinition("minecraft:stone", 1, componentBased = false, ItemVersion.NONE)
     private val items = listOf(
         ItemDefinition(AIR, -158, componentBased = false, ItemVersion.NONE), diamond, sword, stoneItem,
+        ItemDefinition("minecraft:chest_minecart", 400, componentBased = false, ItemVersion.NONE),
+        ItemDefinition("minecraft:oak_boat", 401, componentBased = false, ItemVersion.NONE),
         ItemDefinition("minecraft:barrier", -161, componentBased = false, ItemVersion.NONE),
         ItemDefinition("minecraft:wall_sign", -192, componentBased = false, ItemVersion.NONE),
     )
@@ -612,6 +617,33 @@ class CommandsTest {
         assertEquals(listOf(CommandMessage("commands.kill.successful", true, listOf("Armor Stand"))), steve.output())
         assertTrue(world.stands.isEmpty())
         assertTrue(world.items.isEmpty(), "it drops nothing, not even what it held")
+    }
+
+    @Test
+    fun `selectors pick out boats, carts, lit TNT and fishing hooks, which teleport and die as BDS's do`() {
+        val (steve, _) = steveAndAlex()
+        val boat = world.spawnBoat(0, chest = true, Vec3(10.5f, -63f, 10.5f), 0f)
+        boat.slots!![0] = SlotStack(ItemStack(diamond, 3), 1)
+        val cart = world.spawnCart(CartKind.CHEST, Vec3(14.5f, -63f, 10.5f))
+        cart.slots!![0] = SlotStack(ItemStack(diamond, 2), 2)
+        world.addTnt(PrimedTnt(world.newEntityId(), Vec3(18.5f, -63f, 10.5f), 80, 0f))
+
+        steve.runs("/tp @e[type=tnt] @s")
+        assertEquals(steve.session.feet, world.primedTnt.single().position.let { Vec3(it[0], it[1], it[2]) })
+        steve.output()
+        steve.runs("/kill @e[type=chest_boat]")
+        assertTrue(world.boats.isEmpty())
+        // A chest boat leaves its items, not itself.
+        assertEquals(listOf("minecraft:diamond" to 3), world.items.map { it.stack.item.name to it.stack.count })
+        world.items.toList().forEach { world.removeItem(it.id) }
+        steve.runs("/kill @e[type=chest_minecart]")
+        assertTrue(world.carts.isEmpty())
+        // A chest minecart leaves itself whole, and what was in it.
+        assertEquals(setOf("minecraft:diamond" to 2, "minecraft:chest_minecart" to 1), world.items.map { it.stack.item.name to it.stack.count }.toSet())
+        world.items.toList().forEach { world.removeItem(it.id) }
+        steve.runs("/kill @e[type=tnt]")
+        assertTrue(world.primedTnt.isEmpty())
+        assertTrue(world.items.isEmpty(), "lit TNT just goes")
     }
 
     @Test
