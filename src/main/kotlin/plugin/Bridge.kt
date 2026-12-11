@@ -87,7 +87,7 @@ internal class PluginOps(private val server: () -> PluginServer?) {
                 player().changeGameMode(mode)
                 JsonNull
             }
-            "player.isOp" -> JsonPrimitive(player().isOperator)
+            "player.isOperator" -> JsonPrimitive(player().isOperator)
             "player.sendMessage" -> player().message(message(1, 2)).let { JsonNull }
             "player.runCommand" -> JsonPrimitive(player().runCommand(text(1)).successes)
             "player.teleport" -> {

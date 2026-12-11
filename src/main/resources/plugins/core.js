@@ -478,8 +478,8 @@
         }
 
         /** Whether they're an operator, by the server's permissions.json. */
-        isOp() {
-            return call("player.isOp", this.#id);
+        isOperator() {
+            return call("player.isOperator", this.#id);
         }
 
         sendMessage(text) {

@@ -125,7 +125,7 @@ class PluginApiTest {
                 world.afterEvents.playerJoin.subscribe(({ playerId, playerName }) => world.sendMessage(`joined ${'$'}{playerName} ${'$'}{playerId}`));
                 world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
                     const { x, y, z } = player.location;
-                    player.sendMessage(`welcome ${'$'}{player.name} at ${'$'}{x} ${'$'}{y} ${'$'}{z} in ${'$'}{player.getGameMode()}, op ${'$'}{player.isOp()}, first ${'$'}{initialSpawn}`);
+                    player.sendMessage(`welcome ${'$'}{player.name} at ${'$'}{x} ${'$'}{y} ${'$'}{z} in ${'$'}{player.getGameMode()}, op ${'$'}{player.isOperator()}, first ${'$'}{initialSpawn}`);
                     player.setGameMode(GameMode.Creative);
                     player.teleport({ x: 0, y: -60, z: 0 }, { rotation: { x: 5, y: 45 } });
                 });
@@ -176,7 +176,7 @@ class PluginApiTest {
                 import { world } from '@kore-bds/core';
                 world.beforeEvents.chatSend.subscribe((e) => {
                     world.sendMessage('cancelled ' + e.cancel);
-                    if (e.sender.isOp()) e.cancel = false;
+                    if (e.sender.isOperator()) e.cancel = false;
                 });
             """.trimIndent(),
         )

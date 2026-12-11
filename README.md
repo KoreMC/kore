@@ -131,7 +131,7 @@ world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
 });
 
 world.beforeEvents.playerBreakBlock.subscribe((event) => {
-	if (!event.player.isOp()) event.cancel = true;
+	if (!event.player.isOperator()) event.cancel = true;
 });
 
 system.runInterval(() => world.sendMessage('Remember to vote!'), 20 * 60 * 10);
