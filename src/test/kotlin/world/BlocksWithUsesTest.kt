@@ -15,7 +15,7 @@ import kotlin.test.assertTrue
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-/** Decorated pots, chiseled bookshelves and respawn anchors, in a world of the game's own blocks. */
+/** Decorated pots, chiseled bookshelves, respawn anchors, suspicious blocks and vaults, in a world of the game's own blocks. */
 class BlocksWithUsesTest {
     private val data get() = vanillaData
     private lateinit var world: FlatWorld
@@ -191,5 +191,51 @@ class BlocksWithUsesTest {
         assertEquals(0, world.stateAt(at)?.properties?.get("brushed_progress"))
         assertEquals(0, world.blockEntityAt(at)?.getInt("brush_count"))
         assertEquals("minecraft:suspicious_gravel", world.stateAt(at)?.name)
+    }
+
+    @Test
+    fun `a vault turns on for a player near, takes a trial key once a player, and puts out its reward one a second`() {
+        world.loot = data.loot
+        world[at] = block(VAULT)
+        val random = kotlin.random.Random(2)
+        val player = VaultPlayer(77, 7, at.centre.let { Vec3(it.x, it.y + 1, it.z + 2) })
+        fun state() = world.stateAt(at)?.properties?.get("vault_state")
+        fun tick(players: List<VaultPlayer>): VaultsDid {
+            world.gameTime++
+            return VaultsDid().also { world.tickVaults(players, items, data.enchantments, random, it) }
+        }
+        fun use(held: String): ItemUsedOn? =
+            world.useVault(at, world.stateAt(at)!!, item(held), player, listOf(player), items, data.enchantments, random, VaultsDid())
+
+        repeat(20) { tick(emptyList()) }
+        assertEquals("inactive", state(), "nobody near")
+        assertEquals(0, assertNotNull(use("trial_key")).changed.size, "an inactive vault takes nothing")
+        assertEquals(HeldAfter.KEPT, use("trial_key")?.held)
+        val on = (1..20).map { tick(listOf(player)) }
+        assertEquals("active", state())
+        assertTrue(on.any { did -> did.events.any { it.event == 9811 } })
+        assertNotNull(world.vaults[at]?.display, "it shows a reward")
+        assertEquals(listOf(7L), world.vaults[at]?.clientData()?.getList("connected_players", NbtType.LONG, emptyList<Long>()))
+
+        val stone = VaultsDid()
+        assertEquals(HeldAfter.KEPT, world.useVault(at, world.stateAt(at)!!, item("stone"), player, listOf(player), items, data.enchantments, random, stone)?.held)
+        assertEquals("vault.insert_item_fail", stone.sounds.single().sound)
+        assertEquals(HeldAfter.USED_UP, use("trial_key")?.held)
+        assertEquals("unlocking", state())
+        assertEquals(HeldAfter.KEPT, use("trial_key")?.held, "once a player")
+        val reward = world.vaults[at]!!.totalEjections.toInt()
+        assertTrue(reward > 0)
+
+        var ticks = 0
+        while (state() != "inactive" && ticks++ < 2000) tick(listOf(player))
+        assertEquals("inactive", state(), "the player it rewarded doesn't keep it on")
+        assertEquals(reward, world.items.size)
+        assertEquals(listOf(77L), world.blockEntityAt(at)?.getCompound("data")?.getList("rewarded_players", NbtType.LONG, emptyList<Long>()))
+
+        val saved = assertNotNull(world.savedBlockEntity(at))
+        world.vaults.clear()
+        world.restoreBlockEntity(saved, items)
+        assertEquals<List<Long>?>(listOf(77L), world.vaults[at]?.rewarded?.toList(), "kept over a save")
+        assertEquals("minecraft:trial_key", world.vaults[at]?.keyItem)
     }
 }

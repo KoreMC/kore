@@ -640,6 +640,11 @@ import org.koremc.world.useComposter
 import org.koremc.world.useFrame
 import org.koremc.world.useJukebox
 import org.koremc.world.useCampfire
+import org.koremc.world.tickVaults
+import org.koremc.world.useVault
+import org.koremc.world.VaultPlayer
+import org.koremc.world.VaultsDid
+import org.koremc.world.VAULT
 import org.koremc.world.isBrushable
 import org.koremc.world.brush
 import org.koremc.world.BRUSH
@@ -3447,6 +3452,9 @@ class Session(
         }
     }
 
+    /** This player as a vault sees them. */
+    internal fun vaultPlayer() = VaultPlayer(uniqueId, entityId, eyes())
+
     /** The block tick the brush's sound may next play at for this player, as BDS plays it at most every eight. */
     private var brushSoundDue = 0L
 
@@ -3500,6 +3508,11 @@ class Session(
             blockFirst && clicked.name == BELL_BLOCK -> world.ringBell(pos, yaw)
             blockFirst && clicked.isJukebox -> world.useJukebox(pos, held, game.items)
             blockFirst && clicked.name == DECORATED_POT -> world.useDecoratedPot(pos, held)
+            blockFirst && clicked.name == VAULT -> {
+                val did = VaultsDid()
+                val players = viewers().vaultPlayers()
+                world.useVault(pos, clicked, held, vaultPlayer(), players, game.items, game.enchantments, game.random, did).also { viewers().showVaults(world, did) }
+            }
             blockFirst && clicked.name == RESPAWN_ANCHOR -> when (val anchor = world.useAnchor(pos, clicked, held, world.rules.respawnBlocksExplode)) {
                 is AnchorUse.Charged -> anchor.used
                 is AnchorUse.Exploded -> {
@@ -8603,6 +8616,10 @@ internal fun Collection<Session>.tickMachines(game: GameData) {
     val songs = mutableListOf<SongChange>()
     world.armourTakers = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }.map { it.armourTaker() }
     val changed = world.tickMachines(game.recipes, game.fuel, brewed, fired, sounds, game.items, songs)
+    // Vaults look for players and put out what they give whatever else runs.
+    val did = VaultsDid()
+    world.tickVaults(vaultPlayers(), game.items, game.enchantments, game.random, did)
+    showVaults(world, did)
     // Campfires cook as furnaces do, and clients draw the food on them from their data.
     val cooked = if (world.features.machines) world.cookOnCampfires(game.recipes, sounds) else emptyList()
     showAround(
@@ -8610,6 +8627,18 @@ internal fun Collection<Session>.tickMachines(game: GameData) {
             brewed.map { it to LevelSoundEvent(BREWED, it.centre, -1) } + fired.flatMap(::firing) +
             fired.mapNotNull { it.grew }.flatMap { world.packetsFor(Changes(emptyMap(), it.changed, events = it.events)) } +
             sounds.map { it.pos to LevelSoundEvent(it.sound, it.pos.centre, it.data) } + songs.flatMap(::songPackets) + songs.mapNotNull { world.nowPlaying(it.pos) },
+    )
+}
+
+/** The players a vault may see: those playing, alive and not spectating, by who they are and where their eyes are. */
+internal fun Collection<Session>.vaultPlayers() = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }.map { it.vaultPlayer() }
+
+/** Shows everyone with the chunk what vaults did: their blocks and what they show, then their sounds and events. */
+internal fun Collection<Session>.showVaults(world: FlatWorld, did: VaultsDid) {
+    if (did.shown.isEmpty() && did.changed.isEmpty() && did.sounds.isEmpty() && did.events.isEmpty()) return
+    showAround(
+        world.packetsFor(Changes(emptyMap(), did.changed.toList(), sounds = did.sounds, events = did.events)) +
+            did.shown.mapNotNull { at -> world.vaults[at]?.let { at to BlockActorData(at, it.clientData()) } },
     )
 }
 

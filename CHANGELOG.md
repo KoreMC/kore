@@ -222,6 +222,10 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- Vaults, as BDS's: one turns on as a player it hasn't rewarded comes near, showing a new item of its reward table each
+  second, and off when they leave. A trial key, or an ominous one for an ominous vault, opens it once a player: it rolls
+  its table and puts the items out of its top one a second, with BDS's sounds and events. A trial chamber's own vault
+  keeps its config, and what it's rewarded is saved
 - The loot functions `set_potion`, `set_ominous_bottle_amplifier`, `set_armor_trim`, `enchant_randomly` and
   `enchant_book_for_trading`, which the game's chest, trial chamber and equipment tables use. Kore's data now has those tables
 - Brushing suspicious sand and gravel, as BDS's brush does, for as long as the button's held: a stroke every half second

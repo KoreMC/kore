@@ -125,6 +125,7 @@ internal fun FlatWorld.savedBlockEntity(pos: BlockPos): NbtMap? {
         null -> {}
     }
     campfires[pos]?.let { data.putAll(it.data()) }
+    vaults[pos]?.let { return it.data().toBuilder().putInt("x", pos.x).putInt("y", pos.y).putInt("z", pos.z).build() }
     if (pos in comparators) data.putInt("OutputSignal", comparatorPower[pos] ?: 0)
     if (state.name == BEACON && "primary" !in data) data.putInt("primary", 0).putInt("secondary", 0)
     return data.build()
@@ -169,6 +170,11 @@ internal fun FlatWorld.restoreBlockEntity(data: NbtMap, items: ItemStacks) {
                 items.fromNbt(saved)?.second?.let { shelf[slot] = SlotStack(it, newStackId()) }
             }
             setBlockEntity(pos, bookshelfData(data.getInt(LAST_SLOT, 0)))
+            return
+        }
+        "Vault" -> if (state.name == VAULT) {
+            vaults[pos] = Vault.of(data, state.properties["ominous"] == bit(true), items)
+            setBlockEntity(pos, data)
             return
         }
         "Campfire" -> if (state.isCampfire) Cooking.of(data, items).takeUnless { it.isEmpty }?.let { campfires[pos] = it }

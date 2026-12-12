@@ -479,6 +479,8 @@ class FlatWorld(
         if (state.name == HOPPER) machines.getOrPut(pos) { Hopper() }
         if (state.isComparator) comparators += pos else comparators -= pos
         if (state.name == BEACON) beacons.putIfAbsent(pos, 0)
+        // A vault set down takes BDS's plain config, whatever its state says, as BDS's did.
+        if (state.name == VAULT && pos !in vaults) vaults[pos] = Vault.plain(false).also { setBlockEntity(pos, it.data()) }
         if (state.isDaylightDetector) daylightDetectors += pos else daylightDetectors -= pos
         if (features.redstone) powerChanges += pos
         blockChanges += pos
@@ -496,6 +498,7 @@ class FlatWorld(
         campfires.remove(pos)
         potItems.remove(pos)
         brushing.remove(pos)
+        vaults.remove(pos)
         poweredOpen.remove(pos)
         torchToggles.remove(pos)
         redstoneDue.remove(pos)
@@ -602,6 +605,9 @@ class FlatWorld(
 
     /** The items each chest, barrel and shulker box keeps, by where it is, once a player has opened it or put something in it. */
     private val containers = HashMap<BlockPos, Container>()
+
+    /** Every vault, by where it is, which its block entity keeps too. */
+    internal val vaults = HashMap<BlockPos, Vault>()
 
     /** The suspicious blocks being brushed, by where they are. */
     internal val brushing = HashMap<BlockPos, Brushable>()
