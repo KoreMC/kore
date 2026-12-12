@@ -131,7 +131,7 @@ fun main() {
     )
     storage.world.features = world.features
     storage.world.difficulty = world.difficulty
-    storage.world.enchantments = vanilla.enchantments
+    storage.regions.values.forEach { it.world.enchantments = vanilla.enchantments }
     world.features.off.takeIf { it.isNotEmpty() }?.let { log.info("Running without {}, as {} switches them off", it.joinToString(), worldDirectory.resolve(WORLD_CONFIG)) }
     // One thread carries every client's UDP traffic and runs every session, so the world needs no locks.
     val loop = NioEventLoopGroup(1)
@@ -139,7 +139,7 @@ fun main() {
     val stopping = CompletableFuture<Unit>()
     // Built once, on start, so no player's login pays to encode the definitions.
     // The world takes as many players as the server does, or fewer, if its config.json says so.
-    val game = GameData.of(vanilla, storage.world, items, players = storage, maxPlayers = minOf(config.maxPlayers, world.maxPlayers ?: config.maxPlayers))
+    val game = GameData.of(vanilla, storage.world, items, players = storage, maxPlayers = minOf(config.maxPlayers, world.maxPlayers ?: config.maxPlayers), others = storage.others)
     val sessions = Sessions(
         running, game, LoginAuthenticator(auth.verifier, config.onlineMode), loop.next(),
         stop = { stopping.complete(Unit) }, saveWorld = storage::save, events = plugins, plugins = plugins,

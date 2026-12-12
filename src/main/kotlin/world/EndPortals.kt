@@ -4,7 +4,7 @@ import org.koremc.registry.AIR
 import org.koremc.registry.BlockState
 
 private const val PORTAL_FRAME = "minecraft:end_portal_frame"
-private const val PORTAL = "minecraft:end_portal"
+private const val PORTAL = END_PORTAL
 private const val EYE = "end_portal_eye_bit"
 internal const val ENDER_EYE = "minecraft:ender_eye"
 

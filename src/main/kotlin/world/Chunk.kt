@@ -2,7 +2,7 @@ package org.koremc.world
 
 import org.koremc.registry.AIR_NETWORK_ID
 
-/** The overworld's floor. It runs 24 sub-chunks up from there, to y 319. Kore has no other dimension yet. */
+/** The overworld's floor. It runs 24 sub-chunks up from there, to y 319. Kore keeps every dimension's blocks over these heights, and the client draws the part its [Dimension] has. */
 const val MIN_Y = -64
 const val SUB_CHUNK_COUNT = 24
 

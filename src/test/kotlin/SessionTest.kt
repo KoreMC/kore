@@ -1,5 +1,8 @@
 package org.koremc
 
+import org.koremc.protocol.readVarInt
+import org.koremc.protocol.readVarULong
+import org.koremc.world.Dimension
 import org.koremc.world.mobSpawnerShown
 import org.koremc.protocol.ContainerName
 import org.koremc.world.trialSpawnerShown
@@ -303,9 +306,12 @@ class SessionTest {
     /** A rail running north and south. */
     private val railNorthSouth = state("minecraft:rail", "rail_direction" to 0)
     private val mobSpawner = BlockState("minecraft:mob_spawner", NbtMap.EMPTY, version = 18168865)
+    private val endPortal = BlockState("minecraft:end_portal", NbtMap.EMPTY, version = 18168865)
     private val trialSpawners = (0..5).flatMap { phase -> (0..1).map { state("minecraft:trial_spawner", "ominous" to it.toByte(), "trial_spawner_state" to phase) } }
-    private val palette = BlockPalette(listOf(air, stone, planks, torch, sand, sign, grass, farmland, dirt, wheat, frame, poppy, jukebox, noteBlock, fire, zombieHead, furnace, railNorthSouth) + pots + cauldrons + levers + buttons + doors + fences + water + cakes + candleCakes + trialSpawners + mobSpawner)
+    private val palette = BlockPalette(listOf(air, stone, planks, torch, sand, sign, grass, farmland, dirt, wheat, frame, poppy, jukebox, noteBlock, fire, zombieHead, furnace, railNorthSouth) + pots + cauldrons + levers + buttons + doors + fences + water + cakes + candleCakes + trialSpawners + mobSpawner + endPortal)
     private val world = FlatWorld(palette, listOf(stone))
+    /** The End, void but for what tests put there, with its arrival on the middle of where its platform would be. */
+    private val end = FlatWorld(palette, listOf(air), spawn = BlockPos(0, 1, 0), dimension = Dimension.THE_END, home = world)
     private val creative = CreativeInventory(
         listOf(CreativeGroup(CreativeCategory.CONSTRUCTION, "", icon = null)),
         listOf(
@@ -360,12 +366,13 @@ class SessionTest {
     private val game = GameData(
         world, listOf(itemRegistry, biomes), blockDefinitions, creative, mining, Drops(creative.items.map { it.stack.item }, creative, palette),
         ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg + nameTag + oakBoat + oakChestBoat + paintingItem + minecartItem, creative, palette),
+        others = mapOf(Dimension.THE_END to end),
     )
     private val session: Session by lazy {
         // The only player, so the only one to see what they change.
         Session(
             config, game, networkId = "9876543210123456789", entityId = 7, offerKey = clientKey, authenticator,
-            viewers = { listOf(session) },
+            everyone = { listOf(session) },
             schedule = { ticks, task -> scheduled += ticks to task },
             events = events,
         ) { sent += it }
@@ -373,6 +380,28 @@ class SessionTest {
 
     /** The client's side of batching, which switches on compression when NetworkSettings arrives. */
     private val batches = BatchCodec()
+
+    @Test
+    fun `an end portal takes a player to the End's platform behind a loading screen, and they're told it's done the tick after`() {
+        spawn()
+        val feet = session.feet
+        world[BlockPos(kotlin.math.floor(feet.x).toInt(), kotlin.math.floor(feet.y).toInt(), kotlin.math.floor(feet.z).toInt())] = endPortal
+
+        session.tickPortal()
+
+        assertTrue(session.world === end)
+        val change = receivedPackets().map { Unpooled.wrappedBuffer(it) }.single { it.readVarUInt() == 61 }
+        assertEquals(2, change.readVarInt())
+        assertEquals(Vec3(0.5f, 1f + PLAYER_EYE_HEIGHT, 0.5f), Vec3(change.readFloatLE(), change.readFloatLE(), change.readFloatLE()))
+        assertEquals(false, change.readBoolean())
+        assertEquals(true, change.readBoolean())
+        assertEquals(0, change.readIntLE())
+
+        session.tickPortal()
+        val ack = receivedPackets().map { Unpooled.wrappedBuffer(it) }.single { it.readVarUInt() == 36 }
+        assertEquals(7L, ack.readVarULong())
+        assertEquals(14, ack.readVarInt())
+    }
 
     @Test
     fun `a matching protocol gets network settings`() {

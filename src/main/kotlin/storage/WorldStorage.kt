@@ -1,6 +1,8 @@
 package org.koremc.storage
 
 import org.koremc.world.PositionTracking
+import org.koremc.world.Dimension
+import org.koremc.registry.AIR
 import org.koremc.world.TRACKING_RECORD_PREFIX
 import org.koremc.world.LAST_TRACKING_ID_KEY
 import io.netty.buffer.ByteBufInputStream
@@ -115,24 +117,173 @@ class WorldStorage private constructor(
     private val itemStacks: ItemStacks,
     /** The settings Kore runs the world with: those it was given, but for the game mode and seed a world made before keeps. */
     val settings: WorldSettings,
-) : ChunkLoader, PlayerSaves, AutoCloseable {
-    /** The world, which loads its chunks from here. */
-    lateinit var world: FlatWorld
-        private set
+) : PlayerSaves, AutoCloseable {
+    /** Each dimension's part of the world, the overworld's first. */
+    val regions: Map<Dimension, Region> = Dimension.entries.associateWith { Region(it) }
 
-    /** The block entities, entities and ticks each chunk was last saved with, by a hash of how they were written, to write them again only once they change. */
-    private val savedBlockEntities = HashMap<ChunkPos, Int>()
-    private val savedActors = HashMap<ChunkPos, Int>()
-    private val savedTicks = HashMap<ChunkPos, Int>()
+    /** The overworld, which loads its chunks from here. */
+    val world: FlatWorld get() = regions.getValue(Dimension.OVERWORLD).world
 
-    /** The ticks the game saved in each chunk for blocks Kore doesn't tick, with how long each had to go, written back as they were. */
-    private val otherTicks = HashMap<ChunkPos, List<Pair<NbtMap, Long>>>()
+    /** The Nether and the End. */
+    val others: Map<Dimension, FlatWorld> get() = regions.filterKeys { it != Dimension.OVERWORLD }.mapValues { it.value.world }
 
-    /** The unique IDs of the entities each chunk was last saved with, to remove those that went. */
-    private val actorIds = HashMap<ChunkPos, List<Long>>()
+    /**
+     * One dimension's part of the world: the chunks it loads, from where BDS
+     * keeps that dimension's, and what was last saved of them.
+     */
+    inner class Region(val dimension: Dimension) : ChunkLoader {
+        /** The dimension's world, which loads its chunks from here. */
+        lateinit var world: FlatWorld
+            internal set
 
-    /** The entities the game saved in each chunk that Kore doesn't have, written back as they were. */
-    private val otherActors = HashMap<ChunkPos, List<NbtMap>>()
+        /** The block entities, entities and ticks each chunk was last saved with, by a hash of how they were written, to write them again only once they change. */
+        private val savedBlockEntities = HashMap<ChunkPos, Int>()
+        private val savedActors = HashMap<ChunkPos, Int>()
+        private val savedTicks = HashMap<ChunkPos, Int>()
+
+        /** The ticks the game saved in each chunk for blocks Kore doesn't tick, with how long each had to go, written back as they were. */
+        private val otherTicks = HashMap<ChunkPos, List<Pair<NbtMap, Long>>>()
+
+        /** The unique IDs of the entities each chunk was last saved with, to remove those that went. */
+        private val actorIds = HashMap<ChunkPos, List<Long>>()
+
+        /** The entities the game saved in each chunk that Kore doesn't have, written back as they were. */
+        private val otherActors = HashMap<ChunkPos, List<NbtMap>>()
+
+        /** The biome of chunks saved without any. */
+        internal var biome = PLAINS_BIOME_ID
+
+        override fun load(pos: ChunkPos): LoadedChunk? {
+            val blockEntityRecord = db[chunkKey(dimension, pos, BLOCK_ENTITIES)]
+            val blockEntities = blockEntityRecord?.let(::readAll).orEmpty()
+            val actors = actorsIn(pos)
+            val ticks = db[chunkKey(dimension, pos, PENDING_TICKS)]
+            // What the chunk has saved, so that a record goes once all that's in it does.
+            blockEntityRecord?.let { savedBlockEntities[pos] = it.contentHashCode() }
+            if (actors.isNotEmpty()) actorIds[pos] = actors.map { it.getLong("UniqueID", 0) }
+            ticks?.let { savedTicks[pos] = it.contentHashCode() }
+            val saved = db[chunkKey(dimension, pos, VERSION)] != null || db[chunkKey(dimension, pos, OLD_VERSION)] != null
+            if (!saved && blockEntities.isEmpty() && actors.isEmpty() && ticks == null) return null
+            return LoadedChunk(if (saved) blocksOf(pos) else null) {
+                for (data in blockEntities) runCatching { restoreBlockEntity(data, itemStacks) }.onFailure { log.warn("Couldn't put back the block entity {}: {}", data, it.message) }
+                otherActors[pos] = actors.filterNot { restoreActor(it, itemStacks) }
+                ticks?.let { bytes ->
+                    runCatching { otherTicks[pos] = restoreTicks(readAll(bytes).first()) }.onFailure { log.warn("Couldn't put back the ticks of chunk {}, {}: {}", pos.x, pos.z, it.message) }
+                }
+            }
+        }
+
+        /** The blocks, the water inside them, and the biomes of the chunk at [pos] as they were saved. */
+        private fun blocksOf(pos: ChunkPos): Chunk {
+            val subChunks = MutableList(SUB_CHUNK_COUNT) { index ->
+                db[chunkKey(dimension, pos, SUB_CHUNK, subChunkHeight(index))]?.let { bytes ->
+                    runCatching { decodeSubChunk(bytes, blocks) }.onFailure { log.warn("Couldn't read a sub-chunk of chunk {}, {}: {}", pos.x, pos.z, it.message) }.getOrNull()
+                }
+            }
+            val top = subChunks.indexOfLast { it != null && it.blocks.palette != listOf(AIR_NETWORK_ID) }
+            val storages = (0..top).map { subChunks[it]?.blocks ?: PalettedStorage.filled(AIR_NETWORK_ID) }
+            val liquids = (0..top).map { subChunks[it]?.liquid }.dropLastWhile { it == null }
+            val biomes = db[chunkKey(dimension, pos, DATA_3D)]?.let(::decodeBiomes) ?: List(SUB_CHUNK_COUNT) { PalettedStorage.filled(biome) }
+            return Chunk(storages, biomes, liquids)
+        }
+
+        /** The entities the game saved in the chunk at [pos]: each with a record of its own, or, from older worlds, one after another. */
+        private fun actorsIn(pos: ChunkPos): List<NbtMap> {
+            val ids = db[entityListKey(pos, dimension)] ?: return db[chunkKey(dimension, pos, OLD_ENTITIES)]?.let(::readAll).orEmpty()
+            val list = ByteBuffer.wrap(ids).order(ByteOrder.LITTLE_ENDIAN)
+            return List(ids.size / 8) { list.getLong() }.mapNotNull { id -> db[entityKey(id)]?.let(::readAll)?.firstOrNull() }
+        }
+
+        /** Writes the blocks of [chunk], at [pos], as the game saves a chunk it's finished making. */
+        private fun WorldDatabase.Changes.saveBlocks(pos: ChunkPos, chunk: Chunk) {
+            set(chunkKey(dimension, pos, VERSION), byteArrayOf(CHUNK_VERSION))
+            set(chunkKey(dimension, pos, DATA_3D), encodeBiomes(chunk.biomes))
+            for (index in 0 until SUB_CHUNK_COUNT) {
+                val key = chunkKey(dimension, pos, SUB_CHUNK, subChunkHeight(index))
+                val blocks = chunk.subChunks.getOrNull(index)
+                if (blocks == null) delete(key) else set(key, encodeSubChunk(subChunkHeight(index), blocks, this@WorldStorage.blocks, chunk.liquids.getOrNull(index)))
+            }
+            set(chunkKey(dimension, pos, FINALISED), ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(FINISHED).array())
+            delete(chunkKey(dimension, pos, CHECKSUMS))
+        }
+
+        /** Writes the block entities of each chunk where they changed since they were last saved, [now] being all there are. */
+        private fun WorldDatabase.Changes.saveBlockEntities(now: Map<ChunkPos, List<NbtMap>>) {
+            for (pos in now.keys + savedBlockEntities.keys) {
+                val written = now[pos]?.let { write(*it.toTypedArray()) }
+                if (written?.contentHashCode() == savedBlockEntities[pos]) continue
+                if (written == null) {
+                    delete(chunkKey(dimension, pos, BLOCK_ENTITIES))
+                    savedBlockEntities -= pos
+                } else {
+                    set(chunkKey(dimension, pos, BLOCK_ENTITIES), written)
+                    savedBlockEntities[pos] = written.contentHashCode()
+                }
+            }
+        }
+
+        /**
+         * Writes the entities of each chunk where they changed since they were
+         * last saved, [now] being the items and orbs there are, with those the
+         * game saved that Kore doesn't have: a record of each, and a list of
+         * each chunk's, removing those that went.
+         */
+        private fun WorldDatabase.Changes.saveActors(now: Map<ChunkPos, List<NbtMap>>) {
+            for (pos in now.keys + otherActors.keys + actorIds.keys) {
+                val actors = now[pos].orEmpty() + otherActors[pos].orEmpty()
+                val written = actors.map { write(it) }
+                val hash = written.fold(0) { hash, bytes -> 31 * hash + bytes.contentHashCode() }
+                if (actors.isEmpty() && pos !in actorIds) continue
+                if (hash == savedActors[pos] && pos in actorIds) continue
+                val ids = actors.map { it.getLong("UniqueID", 0) }
+                actorIds[pos].orEmpty().filter { it !in ids }.forEach { delete(entityKey(it)) }
+                actors.forEachIndexed { i, actor -> set(entityKey(ids[i]), written[i]) }
+                if (ids.isEmpty()) {
+                    delete(entityListKey(pos, dimension))
+                    actorIds -= pos
+                    savedActors -= pos
+                } else {
+                    set(entityListKey(pos, dimension), ByteBuffer.allocate(ids.size * 8).order(ByteOrder.LITTLE_ENDIAN).apply { ids.forEach(::putLong) }.array())
+                    actorIds[pos] = ids
+                    savedActors[pos] = hash
+                }
+                delete(chunkKey(dimension, pos, OLD_ENTITIES))
+            }
+        }
+
+        /**
+         * Writes the ticks the blocks of each chunk are due where they changed
+         * since they were last saved, [now] being Kore's, on block tick [tick],
+         * with those the game saved that Kore doesn't tick.
+         */
+        private fun WorldDatabase.Changes.saveTicks(now: Map<ChunkPos, List<NbtMap>>, tick: Long) {
+            for (pos in now.keys + otherTicks.keys + savedTicks.keys) {
+                val others = otherTicks[pos].orEmpty().map { (other, wait) -> other.toBuilder().putLong("time", tick + wait).build() }
+                val ticks = now[pos].orEmpty() + others
+                val written = ticks.takeIf { it.isNotEmpty() }?.let { write(NbtMap.builder().putInt("currentTick", tick.toInt()).putList("tickList", NbtType.COMPOUND, it).build()) }
+                if (written?.contentHashCode() == savedTicks[pos]) continue
+                if (written == null) {
+                    delete(chunkKey(dimension, pos, PENDING_TICKS))
+                    savedTicks -= pos
+                } else {
+                    set(chunkKey(dimension, pos, PENDING_TICKS), written)
+                    savedTicks[pos] = written.contentHashCode()
+                }
+            }
+        }
+
+        /** Saves what changed in the dimension's chunks since they were last saved. */
+        internal fun WorldDatabase.Changes.saveChanges() {
+            for (pos in world.unsaved) world.chunks[pos]?.let { saveBlocks(pos, it) }
+            saveBlockEntities(world.savedBlockEntities())
+            saveActors(world.savedActors { id -> run or id })
+            saveTicks(world.savedTicks(), world.blockTicks)
+        }
+
+        /** Whether the dimension has had any chunk saved, which a dimension new to the world hasn't. */
+        internal fun everSaved(): Boolean = db[chunkKey(dimension, ChunkPos(0, 0), VERSION)] != null || db[chunkKey(dimension, ChunkPos(0, 0), OLD_VERSION)] != null
+    }
+
 
     /**
      * What this run's entities are saved under, beside their numbers, which
@@ -141,51 +292,7 @@ class WorldStorage private constructor(
      */
     private val run = Random.nextInt().toLong() shl 32
 
-    /** The biome of chunks saved without any. */
-    private var biome = PLAINS_BIOME_ID
-
     private var closed = false
-
-    override fun load(pos: ChunkPos): LoadedChunk? {
-        val blockEntityRecord = db[chunkKey(pos, BLOCK_ENTITIES)]
-        val blockEntities = blockEntityRecord?.let(::readAll).orEmpty()
-        val actors = actorsIn(pos)
-        val ticks = db[chunkKey(pos, PENDING_TICKS)]
-        // What the chunk has saved, so that a record goes once all that's in it does.
-        blockEntityRecord?.let { savedBlockEntities[pos] = it.contentHashCode() }
-        if (actors.isNotEmpty()) actorIds[pos] = actors.map { it.getLong("UniqueID", 0) }
-        ticks?.let { savedTicks[pos] = it.contentHashCode() }
-        val saved = db[chunkKey(pos, VERSION)] != null || db[chunkKey(pos, OLD_VERSION)] != null
-        if (!saved && blockEntities.isEmpty() && actors.isEmpty() && ticks == null) return null
-        return LoadedChunk(if (saved) blocksOf(pos) else null) {
-            for (data in blockEntities) runCatching { restoreBlockEntity(data, itemStacks) }.onFailure { log.warn("Couldn't put back the block entity {}: {}", data, it.message) }
-            otherActors[pos] = actors.filterNot { restoreActor(it, itemStacks) }
-            ticks?.let { bytes ->
-                runCatching { otherTicks[pos] = restoreTicks(readAll(bytes).first()) }.onFailure { log.warn("Couldn't put back the ticks of chunk {}, {}: {}", pos.x, pos.z, it.message) }
-            }
-        }
-    }
-
-    /** The blocks, the water inside them, and the biomes of the chunk at [pos] as they were saved. */
-    private fun blocksOf(pos: ChunkPos): Chunk {
-        val subChunks = MutableList(SUB_CHUNK_COUNT) { index ->
-            db[chunkKey(pos, SUB_CHUNK, subChunkHeight(index))]?.let { bytes ->
-                runCatching { decodeSubChunk(bytes, blocks) }.onFailure { log.warn("Couldn't read a sub-chunk of chunk {}, {}: {}", pos.x, pos.z, it.message) }.getOrNull()
-            }
-        }
-        val top = subChunks.indexOfLast { it != null && it.blocks.palette != listOf(AIR_NETWORK_ID) }
-        val storages = (0..top).map { subChunks[it]?.blocks ?: PalettedStorage.filled(AIR_NETWORK_ID) }
-        val liquids = (0..top).map { subChunks[it]?.liquid }.dropLastWhile { it == null }
-        val biomes = db[chunkKey(pos, DATA_3D)]?.let(::decodeBiomes) ?: List(SUB_CHUNK_COUNT) { PalettedStorage.filled(biome) }
-        return Chunk(storages, biomes, liquids)
-    }
-
-    /** The entities the game saved in the chunk at [pos]: each with a record of its own, or, from older worlds, one after another. */
-    private fun actorsIn(pos: ChunkPos): List<NbtMap> {
-        val ids = db[entityListKey(pos)] ?: return db[chunkKey(pos, OLD_ENTITIES)]?.let(::readAll).orEmpty()
-        val list = ByteBuffer.wrap(ids).order(ByteOrder.LITTLE_ENDIAN)
-        return List(ids.size / 8) { list.getLong() }.mapNotNull { id -> db[entityKey(id)]?.let(::readAll)?.firstOrNull() }
-    }
 
     /**
      * Saves what changed in the world since it was last saved: the blocks
@@ -197,10 +304,7 @@ class WorldStorage private constructor(
         if (closed) return
         val world = world
         db.write {
-            for (pos in world.unsaved) world.chunks[pos]?.let { saveBlocks(pos, it) }
-            saveBlockEntities(world.savedBlockEntities())
-            saveActors(world.savedActors { id -> run or id })
-            saveTicks(world.savedTicks(), world.blockTicks)
+            for (region in regions.values) with(region) { saveChanges() }
             for (map in world.maps.all) if (map.unsaved) {
                 set(mapKey(map.id), write(mapData(map)))
                 map.unsaved = false
@@ -219,89 +323,11 @@ class WorldStorage private constructor(
                 world.scoreboard.unsaved = false
             }
         }
-        world.unsaved.clear()
+        for (region in regions.values) region.world.unsaved.clear()
         levelDat = levelDat.updated(world.spawn, settings.gameMode, world.difficulty, settings.cheats, settings.version, settings.protocol, settings.experiments)
             .keeping(world.time, world.gameTime, world.weather, world.rules)
         levelDat.write(directory.resolve("level.dat"))
         directory.resolve("levelname.txt").writeText(levelDat.name)
-    }
-
-    /** Writes the blocks of [chunk], at [pos], as the game saves a chunk it's finished making. */
-    private fun WorldDatabase.Changes.saveBlocks(pos: ChunkPos, chunk: Chunk) {
-        set(chunkKey(pos, VERSION), byteArrayOf(CHUNK_VERSION))
-        set(chunkKey(pos, DATA_3D), encodeBiomes(chunk.biomes))
-        for (index in 0 until SUB_CHUNK_COUNT) {
-            val key = chunkKey(pos, SUB_CHUNK, subChunkHeight(index))
-            val blocks = chunk.subChunks.getOrNull(index)
-            if (blocks == null) delete(key) else set(key, encodeSubChunk(subChunkHeight(index), blocks, this@WorldStorage.blocks, chunk.liquids.getOrNull(index)))
-        }
-        set(chunkKey(pos, FINALISED), ByteBuffer.allocate(4).order(ByteOrder.LITTLE_ENDIAN).putInt(FINISHED).array())
-        delete(chunkKey(pos, CHECKSUMS))
-    }
-
-    /** Writes the block entities of each chunk where they changed since they were last saved, [now] being all there are. */
-    private fun WorldDatabase.Changes.saveBlockEntities(now: Map<ChunkPos, List<NbtMap>>) {
-        for (pos in now.keys + savedBlockEntities.keys) {
-            val written = now[pos]?.let { write(*it.toTypedArray()) }
-            if (written?.contentHashCode() == savedBlockEntities[pos]) continue
-            if (written == null) {
-                delete(chunkKey(pos, BLOCK_ENTITIES))
-                savedBlockEntities -= pos
-            } else {
-                set(chunkKey(pos, BLOCK_ENTITIES), written)
-                savedBlockEntities[pos] = written.contentHashCode()
-            }
-        }
-    }
-
-    /**
-     * Writes the entities of each chunk where they changed since they were
-     * last saved, [now] being the items and orbs there are, with those the
-     * game saved that Kore doesn't have: a record of each, and a list of
-     * each chunk's, removing those that went.
-     */
-    private fun WorldDatabase.Changes.saveActors(now: Map<ChunkPos, List<NbtMap>>) {
-        for (pos in now.keys + otherActors.keys + actorIds.keys) {
-            val actors = now[pos].orEmpty() + otherActors[pos].orEmpty()
-            val written = actors.map { write(it) }
-            val hash = written.fold(0) { hash, bytes -> 31 * hash + bytes.contentHashCode() }
-            if (actors.isEmpty() && pos !in actorIds) continue
-            if (hash == savedActors[pos] && pos in actorIds) continue
-            val ids = actors.map { it.getLong("UniqueID", 0) }
-            actorIds[pos].orEmpty().filter { it !in ids }.forEach { delete(entityKey(it)) }
-            actors.forEachIndexed { i, actor -> set(entityKey(ids[i]), written[i]) }
-            if (ids.isEmpty()) {
-                delete(entityListKey(pos))
-                actorIds -= pos
-                savedActors -= pos
-            } else {
-                set(entityListKey(pos), ByteBuffer.allocate(ids.size * 8).order(ByteOrder.LITTLE_ENDIAN).apply { ids.forEach(::putLong) }.array())
-                actorIds[pos] = ids
-                savedActors[pos] = hash
-            }
-            delete(chunkKey(pos, OLD_ENTITIES))
-        }
-    }
-
-    /**
-     * Writes the ticks the blocks of each chunk are due where they changed
-     * since they were last saved, [now] being Kore's, on block tick [tick],
-     * with those the game saved that Kore doesn't tick.
-     */
-    private fun WorldDatabase.Changes.saveTicks(now: Map<ChunkPos, List<NbtMap>>, tick: Long) {
-        for (pos in now.keys + otherTicks.keys + savedTicks.keys) {
-            val others = otherTicks[pos].orEmpty().map { (other, wait) -> other.toBuilder().putLong("time", tick + wait).build() }
-            val ticks = now[pos].orEmpty() + others
-            val written = ticks.takeIf { it.isNotEmpty() }?.let { write(NbtMap.builder().putInt("currentTick", tick.toInt()).putList("tickList", NbtType.COMPOUND, it).build()) }
-            if (written?.contentHashCode() == savedTicks[pos]) continue
-            if (written == null) {
-                delete(chunkKey(pos, PENDING_TICKS))
-                savedTicks -= pos
-            } else {
-                set(chunkKey(pos, PENDING_TICKS), written)
-                savedTicks[pos] = written.contentHashCode()
-            }
-        }
     }
 
     override fun load(player: UUID): NbtMap? {
@@ -373,10 +399,11 @@ class WorldStorage private constructor(
                 log.info("The world \"{}\" keeps its game mode, {}, as force-gamemode is off", levelDat.name, kept.gameMode.name.lowercase())
             }
             val storage = WorldStorage(directory, WorldDatabase.open(directory.resolve("db")), levelDat, blocks, items, kept)
-            storage.biome = layers.biome
+            val overworld = storage.regions.getValue(Dimension.OVERWORLD)
+            overworld.biome = layers.biome
             val spawn = levelDat.spawn ?: levelDat.groundSpawn.let { (x, z) -> BlockPos(x, MIN_Y + layers.layers.size, z) }
             val climate = Climate.of(biomes.find { it.name == BIOME_NAMES[layers.biome] })
-            storage.world = FlatWorld(blocks, layers.layers, layers.biome, storage, spawn, traits, climate, levelDat.seed).apply {
+            overworld.world = FlatWorld(blocks, layers.layers, layers.biome, overworld, spawn, traits, climate, levelDat.seed).apply {
                 this.entities = entities
                 this.loot = loot
                 this.itemTags = itemTags
@@ -384,6 +411,26 @@ class WorldStorage private constructor(
                 gameTime = levelDat.gameTime
                 rules = GameRules(levelDat.gameRules)
                 weather = levelDat.weather()
+            }
+            // The Nether and the End are void, but for a platform each around where players arrive, made the first time the world has them.
+            for (dimension in listOf(Dimension.NETHER, Dimension.THE_END)) {
+                val region = storage.regions.getValue(dimension)
+                val biome = DIMENSION_BIOMES.getValue(dimension)
+                region.biome = biome
+                val air = blocks.defaultOf(AIR) ?: error("No block $AIR")
+                region.world = FlatWorld(
+                    blocks, listOf(air), biome, region, dimensionSpawn(dimension), traits, Climate.of(biomes.find { it.name == BIOME_NAMES[biome] }), levelDat.seed,
+                    dimension, home = overworld.world,
+                ).apply {
+                    this.entities = entities
+                    this.loot = loot
+                    this.itemTags = itemTags
+                }
+                if (!region.everSaved()) {
+                    val platform = dimensionPlatform(dimension, blocks)
+                    for ((pos, state) in platform) region.world[pos] = state
+                    if (platform.isNotEmpty()) log.info("Made the {}'s platform in \"{}\"", dimension.title, levelDat.name)
+                }
             }
             for ((_, value) in storage.db.startingWith(MAP_PREFIX)) {
                 runCatching { mapFrom(readAll(value).first()) }.getOrNull()?.let(storage.world.maps::add)

@@ -1,5 +1,13 @@
 package org.koremc
 
+import org.koremc.protocol.PlayerActionAck
+import org.koremc.protocol.ChangeDimension
+import org.koremc.world.ANCHOR_BLAST
+import org.koremc.world.portalLanding
+import org.koremc.world.netherTrip
+import org.koremc.world.portalAt
+import org.koremc.world.InPortal
+import org.koremc.world.Dimension
 import org.koremc.protocol.PositionTrackingBroadcast
 import org.koremc.protocol.PositionTrackingRequest
 import org.koremc.world.useCompassOn
@@ -739,6 +747,22 @@ private val packetLog = LoggerFactory.getLogger(PACKET_LOG)
 /** The bed's messages, of which one shows also as a respawn finds the bed gone. */
 private const val BED_NOT_VALID = "tile.bed.notValid"
 
+/** How long a change of dimension waits for the client's ack before taking its movement again, as Basalt waits. */
+private const val DIMENSION_CHANGE_TICKS = 200
+
+/** How long a dead player who respawned waits for the client to say so before going across to the dimension they respawn in. */
+private const val RESPAWN_ACROSS_TICKS = 20
+
+/** Standing in a portal keeps the cooldown one below this; outside it runs down a tick at a time. */
+private const val PORTAL_STANDING_COOLDOWN = 10
+
+/** The cooldown a trip through a nether portal leaves. */
+private const val PORTAL_TRAVEL_COOLDOWN = 300
+
+/** How long a survival or adventure player stands in a nether portal before it takes them, and how fast that time falls once out. */
+private const val SURVIVAL_PORTAL_TIME = 80
+private const val PORTAL_TIME_DECAY = 4
+
 /** How high above a bed's head block a sleeper's eyes lie, and the size of a sleeper's box. */
 private const val BED_HEIGHT = 0.90625f
 private const val SLEEP_SIZE = 0.2f
@@ -1292,20 +1316,20 @@ private val PLAYER_FLAGS = setOf(ActorFlag.BREATHING, ActorFlag.HAS_GRAVITY, Act
  */
 class Session(
     private val config: ServerConfig,
-    /** The world and the game's definitions, shared by every session. */
-    private val game: GameData,
+    /** The world and the game's definitions, shared by every session: the game as the dimension the player is in has it. */
+    private var game: GameData,
     private val networkId: String,
     /** The player's entity ID, unique across the server. */
     override val entityId: Long,
     /** The key the client proved when it connected, which its login must match. */
     private val offerKey: ECPublicKey?,
     private val authenticator: LoginAuthenticator,
-    /** Every player's session, this one included, for showing them what this player changes in the world. */
-    private val viewers: () -> Collection<Session>,
+    /** Every player's session, this one included, for showing them what this player changes in the world, those in the same dimension. */
+    private val everyone: () -> Collection<Session>,
     /** Runs a task a number of ticks from now, on the same thread as the sessions, like telling everyone a player joined. */
     private val schedule: (ticks: Int, task: () -> Unit) -> Unit,
     /** The commands players run, which the whole server shares. */
-    private val commands: Commands = Commands(config, game, viewers),
+    private val commands: Commands = Commands(config, game, everyone),
     /** What plugins hear of what the player does, which may stop some of it. */
     private val events: ServerEvents = ServerEvents.NONE,
     private val send: (ByteArray) -> Unit,
@@ -1316,7 +1340,11 @@ class Session(
 
     /** The version of the game the client is on, which its packets are laid out as, both ways. */
     private var gameVersion = GameVersion.OLDEST
-    private val world = game.world
+    /** The world of the dimension the player is in. */
+    internal val world: FlatWorld get() = game.world
+
+    /** Everyone in the same dimension as the player, the player too. */
+    private fun viewers() = everyone().filter { it.world === world }
     internal val inventory = PlayerInventory(world::newStackId)
 
     /** The player's experience: their level, and how far into the next. */
@@ -1731,6 +1759,8 @@ class Session(
                     PlayerAction.CREATIVE_DESTROY_BLOCK -> onBreak(packet.position, creativeOnly = true)
                     PlayerAction.STOP_SLEEPING -> wake()
                     PlayerAction.SWAP_OFFHAND -> swapOffhand()
+                    PlayerAction.CHANGE_DIMENSION_ACK -> changingDimension = null
+                    PlayerAction.DONE_RESPAWNING -> respawnAcross()
                 }
                 is MobEquipment -> onEquip(packet)
                 is ActorEvent -> if (packet.event == ActorEvent.EATING_ITEM) onEating()
@@ -1793,7 +1823,7 @@ class Session(
             reject()
             return
         }
-        if (viewers().count { it !== this && it.player != null && it.state != State.CLOSED } >= game.maxPlayers) {
+        if (everyone().count { it !== this && it.player != null && it.state != State.CLOSED } >= game.maxPlayers) {
             log.info("Turned away {}: the server is full, with {} players", player.displayName, game.maxPlayers)
             send(Disconnect(Disconnect.Reason.SERVER_FULL, SERVER_FULL))
             state = State.CLOSED
@@ -1870,6 +1900,7 @@ class Session(
                 difficulty = world.difficulty,
                 playerPermissions = permissionLevel,
                 worldSpawn = spawn,
+                dimension = world.dimension.id,
                 worldName = config.level,
                 serverVersion = config.version,
                 baseGameVersion = gameVersion.baseGameVersion,
@@ -1921,6 +1952,12 @@ class Session(
         val reported = packet.position
         if (!reported.isPlausible()) {
             log.debug("{} reported an impossible position, {}", player?.displayName, reported)
+            return
+        }
+        // Until the client's done changing dimension, what it says of its movement is from before.
+        if (changingDimension != null) {
+            lastFeet = null
+            onInputs(packet)
             return
         }
         // Until the client has moved its player where a teleport put them, it reports where they were.
@@ -2119,7 +2156,7 @@ class Session(
         // The client drops chunks that fall out of view, so those need sending again if they come back.
         sentChunks.retainAll(inView.toSet())
         val unsent = inView.filter(sentChunks::add)
-        unsent.chunked(CHUNKS_PER_BATCH).forEach { batch -> send(*batch.map { LevelChunk(it, world.chunkAt(it)) }.toTypedArray()) }
+        unsent.chunked(CHUNKS_PER_BATCH).forEach { batch -> send(*batch.map { LevelChunk(it, world.chunkAt(it), world.dimension) }.toTypedArray()) }
         return unsent.size
     }
 
@@ -2133,13 +2170,14 @@ class Session(
         val entries = request.offsets.map { offset ->
             val at = ChunkPos(request.x + offset.x, request.z + offset.z)
             val index = request.y + offset.y - MIN_Y / 16
+            val dimension = world.dimension
             when {
-                index !in 0 until SUB_CHUNK_COUNT -> SubChunkEntry(offset, SubChunkResult.OUT_OF_WORLD)
+                index - dimension.firstSubChunk !in 0 until dimension.subChunks -> SubChunkEntry(offset, SubChunkResult.OUT_OF_WORLD)
                 at !in sentChunks -> SubChunkEntry(offset, SubChunkResult.NO_CHUNK)
                 else -> subChunkEntry(at, index, offset, heightMaps.getOrPut(at) { world.heightMap(at) })
             }
         }
-        send(SubChunk(request.x, request.y, request.z, entries))
+        send(SubChunk(request.x, request.y, request.z, entries, world.dimension))
     }
 
     /**
@@ -3568,7 +3606,7 @@ class Session(
                 val players = viewers().vaultPlayers()
                 world.useVault(pos, clicked, held, vaultPlayer(), players, game.items, game.enchantments, game.random, did).also { viewers().showVaults(world, did) }
             }
-            blockFirst && clicked.name == RESPAWN_ANCHOR -> when (val anchor = world.useAnchor(pos, clicked, held, world.rules.respawnBlocksExplode)) {
+            blockFirst && clicked.name == RESPAWN_ANCHOR -> when (val anchor = world.useAnchor(pos, clicked, held, world.rules.respawnBlocksExplode && world.dimension != Dimension.NETHER)) {
                 is AnchorUse.Charged -> anchor.used
                 is AnchorUse.Exploded -> {
                     showAround(world.packetsFor(Changes(emptyMap(), anchor.changed)))
@@ -3936,6 +3974,7 @@ class Session(
      */
     private fun useBed(pos: BlockPos) {
         if (dead || gameMode == GameMode.SPECTATOR) return
+        if (world.dimension != Dimension.OVERWORLD) return bedGoesOff(pos)
         val (head, _, headBlock) = world.bedHalves(pos) ?: return bedMessage(BED_NOT_VALID)
         if (world.sleepers.beds.any { (who, bed) -> bed == head && who != entityId }) return bedMessage("tile.bed.occupied")
         val flooded = world.liquidAt(head)?.name?.endsWith("water") == true && effects[Effect.WATER_BREATHING] == null
@@ -5542,7 +5581,7 @@ class Session(
      */
     fun syncPlayers() {
         if (state != State.IN_GAME) return
-        val players = viewers().filter { it.isInGame }
+        val players = everyone().filter { it.isInGame }
         val packets = mutableListOf<ServerPacket>()
 
         val ids = players.mapTo(HashSet()) { it.entityId }
@@ -5556,7 +5595,7 @@ class Session(
         }
         if (entries.isNotEmpty()) packets += PlayerList(entries)
 
-        val inView = players.filter { it !== this && !it.bodyGone && it.position.toBlockPos().chunk in sentChunks }
+        val inView = players.filter { it !== this && !it.bodyGone && it.world === world && it.position.toBlockPos().chunk in sentChunks }
         val viewIds = inView.mapTo(HashSet()) { it.entityId }
         for (gone in shownPlayers.keys.filter { it !in viewIds }) {
             shownPlayers.remove(gone)
@@ -5870,7 +5909,7 @@ class Session(
         showSavedEffects()
         log.info("{} joined the game", player?.displayName)
         showScoreboard()
-        viewers().filter { it !== this }.forEach { it.scoreHolderCame(this) }
+        everyone().filter { it !== this }.forEach { it.scoreHolderCame(this) }
         announceJoin()
         events.playerSpawned(this, initial = true)
         loaded()
@@ -5951,7 +5990,7 @@ class Session(
         flightAllowed = null
         if (!mayFly) flying = false
         send(SetPlayerGameType(mode), abilities())
-        viewers().filter { it.isInGame }.forEach { it.send(UpdatePlayerGameType(mode, entityId)) }
+        everyone().filter { it.isInGame }.forEach { it.send(UpdatePlayerGameType(mode, entityId)) }
         log.info("{} is now in {} mode", name, mode.name.lowercase())
     }
 
@@ -6198,7 +6237,7 @@ class Session(
     /** The score of [id] on [objective] as the client takes it: a fake player's by name, an online player's by their entity, and nobody else's. */
     private fun scoreEntry(objective: Objective, id: Long, score: Int): ScoreEntry? = when (val holder = world.scoreboard.participant(id)) {
         is Participant.Fake -> ScoreEntry.FakePlayer(id, objective.name, score, holder.name)
-        is Participant.Player -> viewers().find { it.isInGame && it.uniqueId == holder.uniqueId }?.let { ScoreEntry.Player(id, objective.name, score, it.entityId) }
+        is Participant.Player -> everyone().find { it.isInGame && it.uniqueId == holder.uniqueId }?.let { ScoreEntry.Player(id, objective.name, score, it.entityId) }
         else -> null
     }
 
@@ -6265,6 +6304,155 @@ class Session(
         viewCentre = position.toBlockPos().chunk
         chunkRadius?.let { updateView(it) }
         log.debug("{} was teleported to {}", name, feet)
+    }
+
+    /** The last loading screen's number, which each change of dimension counts up. */
+    private var loadingScreens = 0
+
+    /** Ticks since a change of dimension the client hasn't acked yet, till which what it says of its movement is from before. */
+    private var changingDimension: Int? = null
+
+    /** Whether the player changed dimension and the client's still to be told it's done. */
+    private var arriving = false
+
+    /** The dimension a dead player comes back to life in, once the client says they've respawned, where, and how long it's been waiting to. */
+    private var respawnInto: Dimension? = null
+    private var respawnFeet = Vec3(0f, 0f, 0f)
+    private var respawnWait = 0
+
+    /** How long the player has stood in a nether portal, and how long before a portal takes them again. */
+    private var portalTime = 0
+    private var portalCooldown = 0
+
+    /** Whether the player is anywhere in a change of dimension, still to be placed. */
+    private val travelling get() = changingDimension != null || arriving
+
+    /**
+     * Takes the player to [dimension] with their feet at [feet], as BDS's
+     * PlayerDimensionTransferer: whatever they had open shuts, they leave
+     * their bed or vehicle, the client drops everything it had of the old
+     * dimension, and behind a loading screen, it's sent the new one's chunks
+     * around them. The client is told it's done once they're sent, the tick
+     * after. In the same dimension, it's a teleport. [respawn] marks one made
+     * by respawning out of another dimension.
+     */
+    internal fun changeDimension(dimension: Dimension, feet: Vec3, respawn: Boolean = false) {
+        val target = game.overworld.inside(dimension) ?: return
+        if (target.world === world) return teleport(feet, yaw, pitch)
+        val from = world.dimension
+        if (window != null) closeWindow(reply = true, byServer = true)
+        wake()
+        leaveVehicle(land = false)
+        forgetDimension()
+        game = target
+        position = Vec3(feet.x, feet.y + PLAYER_EYE_HEIGHT, feet.z)
+        teleportedTo = null
+        fallDistance = 0f
+        viewCentre = position.toBlockPos().chunk
+        // Loading screens are numbered from 0, as BDS numbered a client's first.
+        send(ChangeDimension(dimension.id, position, respawn, loadingScreens++))
+        changingDimension = 0
+        arriving = true
+        chunkRadius?.let { updateView(it) }
+        log.info("{} went from the {} to the {}", name, from.title, dimension.title)
+    }
+
+    /**
+     * Lets go of everything the client was shown of the dimension the player
+     * leaves: its entities are taken away first, as BDS takes them, since the
+     * client keeps any it isn't told to drop, and its chunks are forgotten.
+     */
+    private fun forgetDimension() {
+        val shown = listOf(shownOrbs, shownFallingBlocks, shownItems, shownBolts, shownOminousItems, shownProjectiles, shownClouds, shownMobs, shownPaintings, shownBoats, shownStands, shownHooks, shownTnt, shownCarts, shownKnots)
+        val gone = shown.flatten() + shownPlayers.keys
+        if (gone.isNotEmpty()) send(*gone.distinct().map { RemoveActor(it) }.toTypedArray())
+        shown.forEach { it.clear() }
+        shownPlayers.clear()
+        shownLinks.clear()
+        sentChunks.clear()
+    }
+
+    /**
+     * Ticks a change of dimension along, and the player's time in a portal,
+     * as BDS's actor portal tick does: a survival player standing in a
+     * nether portal for 80 ticks goes through it, a creative player at once,
+     * and an end portal takes anyone at once; a trip through a nether portal
+     * leaves 300 ticks before another, and standing in one keeps that from
+     * running out. Run once a tick.
+     */
+    internal fun tickPortal() {
+        if (state != State.IN_GAME) return
+        changingDimension?.let { ticks -> changingDimension = (ticks + 1).takeIf { it <= DIMENSION_CHANGE_TICKS } }
+        // The chunks around went with the change, so by the tick after, it's done.
+        if (arriving) {
+            arriving = false
+            send(MovePlayer(entityId, position, pitch, yaw, yaw, onGround = false, teleport = true), PlayerActionAck(entityId))
+        }
+        // A client that never says it's respawned goes across all the same, a second on.
+        if (respawnInto != null && ++respawnWait > RESPAWN_ACROSS_TICKS) respawnAcross()
+        if (dead || travelling || riding != null || gameMode == GameMode.SPECTATOR) return
+        val inside = world.portalAt(feet)
+        if (inside == InPortal.END && portalCooldown == 0) {
+            portalCooldown = PORTAL_STANDING_COOLDOWN
+            return throughEndPortal()
+        }
+        if (inside != InPortal.NETHER) {
+            portalTime = (portalTime - PORTAL_TIME_DECAY).coerceAtLeast(0)
+            portalCooldown = (portalCooldown - 1).coerceAtLeast(0)
+            return
+        }
+        if (portalCooldown > 0) {
+            portalCooldown = PORTAL_STANDING_COOLDOWN - 1
+            return
+        }
+        val needed = if (creative) 0 else SURVIVAL_PORTAL_TIME
+        if (portalTime++ < needed) return
+        portalTime = needed
+        portalCooldown = PORTAL_TRAVEL_COOLDOWN
+        throughNetherPortal()
+    }
+
+    /** Takes a player who respawned in another dimension than they died in to it. */
+    private fun respawnAcross() {
+        val home = respawnInto ?: return
+        respawnInto = null
+        changeDimension(home, respawnFeet, respawn = true)
+    }
+
+    /** Through a nether portal to the matching spot in the other dimension, where a portal is found or built to come out of. */
+    private fun throughNetherPortal() {
+        val (to, target) = netherTrip(world.dimension, feet)
+        val there = game.overworld.inside(to)?.world ?: return
+        val (landing, built) = there.portalLanding(target)
+        if (built.isNotEmpty()) everyone().filter { it.isInGame && it.world === there }.showAround(there.packetsFor(Changes(emptyMap(), built)))
+        changeDimension(to, Vec3(landing.x + 0.5f, landing.y.toFloat(), landing.z + 0.5f))
+    }
+
+    /** Through an end portal: into the End, onto its platform, or out of it, to where the player respawns. */
+    private fun throughEndPortal() {
+        if (world.dimension == Dimension.THE_END) {
+            val eyes = spawnEyes()
+            return changeDimension(Dimension.OVERWORLD, Vec3(eyes.x, eyes.y - PLAYER_EYE_HEIGHT, eyes.z))
+        }
+        val end = game.overworld.inside(Dimension.THE_END)?.world ?: return
+        pitch = 0f
+        val spawn = end.spawn
+        changeDimension(Dimension.THE_END, Vec3(spawn.x + 0.5f, spawn.y.toFloat(), spawn.z + 0.5f))
+    }
+
+    /**
+     * A bed used outside the overworld goes off, as the game's do, if the
+     * respawnBlocksExplode rule says so: both halves are gone, and a blast
+     * as strong as a respawn anchor's, that starts fires, goes off at its head.
+     */
+    private fun bedGoesOff(pos: BlockPos) {
+        if (!world.rules.respawnBlocksExplode) return
+        val (head, foot, _) = world.bedHalves(pos) ?: return
+        val air = world.blocks.stateOf(AIR)
+        world[foot] = air
+        world[head] = air
+        showAround(world.packetsFor(Changes(emptyMap(), listOf(head, foot))))
+        viewers().explode(Blast(head.centre, ANCHOR_BLAST, fire = true, breaks = true, byBlock = true), null, game)
     }
 
     /** Whether anything can hurt the player: not in creative or spectator, nor with the damage system off. */
@@ -7111,7 +7299,7 @@ class Session(
     private fun hurtByWorld(around: Surroundings) {
         val rules = world.rules
         val burns = rules.fireDamage && effects[Effect.FIRE_RESISTANCE] == null
-        if (feet.y < MIN_Y - VOID_DEPTH) hurt(VOID_DAMAGE, DamageCause.VOID)
+        if (feet.y < world.dimension.minY - VOID_DEPTH) hurt(VOID_DAMAGE, DamageCause.VOID)
         if (around.lava) {
             ignite(LAVA_BURNS)
             if (burns) hurt(LAVA_DAMAGE, DamageCause.LAVA)
@@ -7308,6 +7496,8 @@ class Session(
 
     /** Where the player respawns, at their eyes: the middle of their spawn point, or of the world's spawn. */
     private fun spawnEyes(): Vec3 {
+        // Players respawn in the overworld, wherever they died.
+        val world = game.overworld.world
         // A bed's spawn stands them up beside it; one found gone is forgotten, and one boxed in kept, the world's spawn taking its place.
         spawnBed?.let { head ->
             when (val found = world.bedRespawn(head)) {
@@ -7352,7 +7542,15 @@ class Session(
         breathing = true
         val eyes = spawnEyes()
         send(Respawn(eyes, Respawn.READY_TO_SPAWN, entityId), *playerState())
-        teleport(Vec3(eyes.x, eyes.y - PLAYER_EYE_HEIGHT, eyes.z), SPAWN_YAW, SPAWN_PITCH)
+        val feet = Vec3(eyes.x, eyes.y - PLAYER_EYE_HEIGHT, eyes.z)
+        if (world.dimension != Dimension.OVERWORLD) {
+            // From another dimension, they go across once the client says they've respawned, as BDS takes them.
+            respawnInto = Dimension.OVERWORLD
+            respawnFeet = feet
+            respawnWait = 0
+        } else {
+            teleport(feet, SPAWN_YAW, SPAWN_PITCH)
+        }
         // Anyone still seeing them lie dead sees them get up, and go to where they respawned as players sync. Taking them
         // away and showing them afresh instead, so soon after, loses their skin on some clients, which show them as Steve.
         val look = look()
@@ -7463,6 +7661,7 @@ class Session(
             .putString("identifier", "minecraft:player")
             .putLong("UniqueID", uniqueId)
             .putList("Pos", NbtType.FLOAT, listOf(position.x, position.y, position.z))
+            .putInt("DimensionId", world.dimension.id)
             .putList("Rotation", NbtType.FLOAT, listOf(yaw, pitch))
             .putInt("PlayerGameMode", gameMode.id)
             .putInt("SelectedInventorySlot", heldSlot)
@@ -7525,7 +7724,11 @@ class Session(
      */
     private fun restoreFrom(data: NbtMap) {
         uniqueId = data.getLong("UniqueID", 0)
-        data.getList("Pos", NbtType.FLOAT, emptyList()).takeIf { it.size == 3 }?.let { Vec3(it[0], it[1], it[2]) }?.takeIf { it.isPlausible() }?.let {
+        // Where they were is in the dimension they were in, if the server has it, else the overworld's spawn stands in.
+        val dimension = Dimension.of(data.getInt("DimensionId", 0))
+        val there = dimension?.let { game.overworld.inside(it) }
+        if (there != null) game = there
+        data.getList("Pos", NbtType.FLOAT, emptyList()).takeIf { it.size == 3 && there != null }?.let { Vec3(it[0], it[1], it[2]) }?.takeIf { it.isPlausible() }?.let {
             position = it
             viewCentre = it.toBlockPos().chunk
         }
@@ -7624,7 +7827,7 @@ class Session(
         }
         game.players.save(identity.uuid, savedData())
         state = State.CLOSED
-        viewers().forEach { it.scoreHolderWent(this) }
+        everyone().forEach { it.scoreHolderWent(this) }
         // One fewer online, the share that must sleep may be fewer too.
         viewers().showSleepers(world)
         events.playerLeft(entityId, identity.displayName)
@@ -7634,7 +7837,7 @@ class Session(
     }
 
     /** Sends [text] to every player in the game. */
-    private fun tellEveryone(text: Text) = viewers().filter { it.isInGame }.forEach { it.send(text) }
+    private fun tellEveryone(text: Text) = everyone().filter { it.isInGame }.forEach { it.send(text) }
 
     /**
      * What the client needs to know about its own player to move it like
@@ -9038,30 +9241,43 @@ class Sessions(
     private fun tick() {
         if (++ticks % AUTOSAVE_TICKS == 0L) save()
         playerCount = sessions.values.count { it.isInGame }
-        sessions.values.tickBlocks(game, dropItems = config.gameMode != GameMode.CREATIVE)
-        // Items burning in lava fizz, for everyone around to hear.
-        sessions.values.showAround(game.world.tickItems().map { it.toBlockPos() to LevelSoundEvent(FIZZ, it, -1) })
-        sessions.values.tickMachines(game)
-        game.world.tickBells()
-        sessions.values.tickSky(game)
+        // Each dimension's world ticks with the players in it, the overworld first, which runs the clock the others share.
+        fun dimensions() = game.worlds.keys.map { dimension -> game.inside(dimension)!! }.map { inside -> inside to sessions.values.filter { it.world === inside.world } }
+        var dimensions = dimensions()
+        for ((game, sessions) in dimensions) {
+            sessions.tickBlocks(game, dropItems = config.gameMode != GameMode.CREATIVE)
+            // Items burning in lava fizz, for everyone around to hear.
+            sessions.showAround(game.world.tickItems().map { it.toBlockPos() to LevelSoundEvent(FIZZ, it, -1) })
+            sessions.tickMachines(game)
+            game.world.tickBells()
+            sessions.tickSky(game)
+        }
+        // Everyone sleeping in the overworld skips the night for every dimension, which share its clock.
         sessions.values.tickSleep(game)
-        sessions.values.tickGrowth(game, dropItems = config.gameMode != GameMode.CREATIVE)
-        sessions.values.tickPower(game)
+        for ((game, sessions) in dimensions) {
+            sessions.tickGrowth(game, dropItems = config.gameMode != GameMode.CREATIVE)
+            sessions.tickPower(game)
+        }
         sessions.values.forEach { it.tickHealth() }
         sessions.values.forEach { it.tickEffects() }
         sessions.values.forEach { it.tickScreen() }
-        sessions.values.tickBeacons(game)
-        game.world.tickOrbs(sessions.values.mapNotNull { it.orbTarget })
-        sessions.values.flyProjectiles(game)
-        sessions.values.tickHooks(game)
-        sessions.values.tickClouds(game)
-        sessions.values.tickMobs(game)
-        sessions.values.tickBoats(game)
-        sessions.values.tickCarts(game)
-        sessions.values.tickTnt(game)
-        sessions.values.tickStands(game)
-        // A painting that no longer fits on its wall comes down.
-        sessions.values.showAround(game.world.tickPaintings(game.items, game.random).flatMap { paintingDown(it, game.world) })
+        sessions.values.forEach { it.tickPortal() }
+        // Whoever went through a portal is in the dimension it took them to from here on.
+        dimensions = dimensions()
+        for ((game, sessions) in dimensions) {
+            sessions.tickBeacons(game)
+            game.world.tickOrbs(sessions.mapNotNull { it.orbTarget })
+            sessions.flyProjectiles(game)
+            sessions.tickHooks(game)
+            sessions.tickClouds(game)
+            sessions.tickMobs(game)
+            sessions.tickBoats(game)
+            sessions.tickCarts(game)
+            sessions.tickTnt(game)
+            sessions.tickStands(game)
+            // A painting that no longer fits on its wall comes down.
+            sessions.showAround(game.world.tickPaintings(game.items, game.random).flatMap { paintingDown(it, game.world) })
+        }
         sessions.values.forEach { it.followVehicle() }
         sessions.values.forEach { it.collectItems() }
         sessions.values.forEach { it.collectProjectiles() }
@@ -9071,27 +9287,27 @@ class Sessions(
         sessions.values.forEach { it.syncProjectiles() }
         sessions.values.forEach { it.syncOminousItems() }
         sessions.values.forEach { it.syncHooks() }
-        game.world.hooks.forEach { it.shownAll() }
+        game.worlds.values.forEach { world -> world.hooks.forEach { it.shownAll() } }
         sessions.values.forEach { it.syncClouds() }
         sessions.values.forEach { it.syncKnots() }
         sessions.values.forEach { it.syncMobs() }
-        game.world.mobs.forEach { it.shown() }
+        game.worlds.values.forEach { world -> world.mobs.forEach { it.shown() } }
         sessions.values.forEach { it.syncBoats() }
         sessions.values.forEach { it.syncCarts() }
         sessions.values.forEach { it.syncTnt() }
         sessions.values.forEach { it.syncPaintings() }
         sessions.values.forEach { it.syncStands() }
-        game.world.stands.forEach { it.shown() }
-        game.world.boats.forEach { it.shown() }
-        game.world.carts.forEach { it.shown() }
-        game.world.primedTnt.forEach { it.shownAll() }
+        game.worlds.values.forEach { world -> world.stands.forEach { it.shown() } }
+        game.worlds.values.forEach { world -> world.boats.forEach { it.shown() } }
+        game.worlds.values.forEach { world -> world.carts.forEach { it.shown() } }
+        game.worlds.values.forEach { world -> world.primedTnt.forEach { it.shownAll() } }
         sessions.values.forEach { it.syncWindow() }
         sessions.values.forEach { it.syncPlayers() }
         sessions.values.forEach { it.syncLinks() }
         sessions.values.forEach { it.drawHeldMaps() }
         sessions.values.syncMaps(game.world)
         // Everyone's been shown where the water inside blocks changed.
-        game.world.liquidChanges.clear()
+        game.worlds.values.forEach { world -> world.liquidChanges.clear() }
         // Plugins' timers run last, seeing the tick done.
         events.tick()
     }
@@ -9131,7 +9347,7 @@ class Sessions(
     fun connect(connection: NetherNetConnection) {
         sessions[connection] = Session(
             config, game, connection.networkId, game.world.newEntityId(), connection.clientKey, authenticator,
-            viewers = { sessions.values },
+            everyone = { sessions.values },
             // A task that throws would otherwise fail quietly, in a future nobody looks at.
             schedule = { ticks, task -> loop.schedule({ runCatching(task).onFailure { log.error("A scheduled task failed", it) } }, ticks * TICK_MILLIS, TimeUnit.MILLISECONDS) },
             commands = commands,

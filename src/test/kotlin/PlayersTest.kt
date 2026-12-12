@@ -221,7 +221,7 @@ class PlayersTest {
         private val sent = mutableListOf<ByteArray>()
         val session: Session = Session(
             config, game, networkId = "network-$entityId", entityId, key.public as ECPublicKey, authenticator,
-            viewers = { clients.map { it.session } },
+            everyone = { clients.map { it.session } },
             schedule = { _, task -> scheduled += task },
             events = events,
         ) { sent += it }

@@ -67,7 +67,7 @@ class LightningBolt(val id: Long, val position: Vec3) {
 class SkyChanges(val weatherChanged: Boolean, val strikes: List<LightningBolt>, val changed: List<BlockPos>, val events: List<WorldEvent>)
 
 /**
- * Ticks the sky: the world's time passes, if day turns to night, and the
+ * Ticks the sky: the world's time passes, in the overworld, if day turns to night, and the
  * weather changes in its own time, if it does. In a thunderstorm,
  * lightning strikes now and then in the chunks around [players], by their
  * chunks, where rain falls, drawn to a lightning rod nearby. Now and then
@@ -77,9 +77,11 @@ class SkyChanges(val weatherChanged: Boolean, val strikes: List<LightningBolt>, 
  * look at the sky once a second. Run once a tick.
  */
 fun FlatWorld.tickSky(players: Collection<ChunkPos>, random: Random = Random.Default): SkyChanges {
-    gameTime++
-    if (rules.doDaylightCycle) time++
-    val weatherChanged = rules.doWeatherCycle && changeWeather(random)
+    // The clock and the weather are the overworld's, which the other dimensions share.
+    val home = dimension == Dimension.OVERWORLD
+    if (home) gameTime++
+    if (home && rules.doDaylightCycle) time++
+    val weatherChanged = home && rules.doWeatherCycle && changeWeather(random)
     for (bolt in bolts.values.toList()) if (++bolt.age >= BOLT_LIFETIME) bolts.remove(bolt.id)
 
     val strikes = mutableListOf<LightningBolt>()

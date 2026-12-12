@@ -150,6 +150,9 @@ data class PlayerAction(val runtimeId: Long, val action: Int, val position: Bloc
 
         /** The player asking to get out of bed. */
         const val STOP_SLEEPING = 6
+
+        /** The client done respawning, after the server said where. */
+        const val DONE_RESPAWNING = 7
         /** Swapping what's in the player's hand with their off-hand, with the Off-hand Parity experiment on. */
         const val SWAP_OFFHAND = 38
 
@@ -161,6 +164,9 @@ data class PlayerAction(val runtimeId: Long, val action: Int, val position: Bloc
 
         /** A creative player breaking a block, which the client has already done. */
         const val CREATIVE_DESTROY_BLOCK = 13
+
+        /** The client done changing dimension, its loading screen gone, or the server telling it it's done. */
+        const val CHANGE_DIMENSION_ACK = 14
 
         /** A tick of a survival player breaking a block, for which the client expects bits to fly off it. */
         const val CRACK_BLOCK = 18

@@ -16,6 +16,7 @@ import org.koremc.registry.Recipes
 import org.koremc.registry.Mining
 import org.koremc.registry.VanillaData
 import org.koremc.storage.PlayerSaves
+import org.koremc.world.Dimension
 import org.koremc.world.Drops
 import org.koremc.world.FlatWorld
 import kotlin.random.Random
@@ -56,10 +57,43 @@ class GameData(
     val voxelShapes: VoxelShapes = VoxelShapes(emptyList()),
     /** What chance gives the game, like how long a rocket flies before it bursts: tests give their own, to know. */
     val random: Random = Random.Default,
+    /** The Nether and the End, besides the overworld, [world], if the server has them. */
+    others: Map<Dimension, FlatWorld> = emptyMap(),
+    /** The game as the overworld has it, for the game as another dimension has it, which [inside] makes. */
+    private val home: GameData? = null,
 ) {
+    /** Every dimension's world, the overworld first. */
+    val worlds: Map<Dimension, FlatWorld> = home?.worlds ?: (mapOf(Dimension.OVERWORLD to world) + others)
+
     /** The most players on the server at once: server.properties says, until `/setmaxplayers` changes it. */
     @Volatile
     var maxPlayers = maxPlayers
+        get() = home?.maxPlayers ?: field
+        set(value) { if (home != null) home.maxPlayers = value else field = value }
+
+    /** The game as the overworld has it. */
+    val overworld: GameData get() = home ?: this
+
+    private val views = HashMap<Dimension, GameData>()
+
+    /**
+     * The game as [dimension] has it: everything the same but the world,
+     * which is that dimension's, or null if the server hasn't one.
+     */
+    fun inside(dimension: Dimension): GameData? {
+        if (home != null) return home.inside(dimension)
+        if (dimension == Dimension.OVERWORLD) return this
+        val world = worlds[dimension] ?: return null
+        return views.getOrPut(dimension) {
+            GameData(
+                world, definitions, blockDefinitions, creative, mining, drops, items, recipes, fuel, enchantments, traits, players,
+                maxPlayers, voxelShapes, random, home = this,
+            )
+        }
+    }
+
+    /** The game as the dimension [world] is of has it. */
+    fun inside(world: FlatWorld): GameData = inside(world.dimension) ?: this
 
     companion object {
         fun of(
@@ -68,6 +102,8 @@ class GameData(
             items: ItemStacks = ItemStacks(vanilla.items, vanilla.creative, vanilla.blocks),
             players: PlayerSaves = PlayerSaves.NONE,
             maxPlayers: Int = ServerConfig().maxPlayers,
+            /** The Nether and the End. */
+            others: Map<Dimension, FlatWorld> = emptyMap(),
         ) = GameData(
             world = world,
             definitions = listOf(ItemRegistry(vanilla.items), BiomeDefinitionList(vanilla.biomes), CreativeContent(vanilla.creative), CraftingData(vanilla.recipes)),
@@ -82,6 +118,7 @@ class GameData(
             players = players,
             maxPlayers = maxPlayers,
             voxelShapes = VoxelShapes(vanilla.voxelShapes),
+            others = others,
         )
     }
 }

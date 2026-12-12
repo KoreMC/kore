@@ -52,6 +52,15 @@ class FlatWorld(
     climate: Climate = Climate.PLAINS,
     /** The world's seed, which lays out what isn't the same in every column. */
     private val seed: Long = 0,
+    /** Which of the game's dimensions this is. */
+    val dimension: Dimension = Dimension.OVERWORLD,
+    /**
+     * The overworld, for the Nether and the End, which share its clock, its
+     * rules, difficulty and features, its maps, scoreboard and lodestones,
+     * and the numbers it gives entities and stacks, as the game's dimensions
+     * share them.
+     */
+    private val home: FlatWorld? = null,
 ) {
 
     private val generated: Chunk
@@ -98,6 +107,8 @@ class FlatWorld(
     private val cloudEntities = LinkedHashMap<Long, EffectCloud>()
     private val mobEntities = LinkedHashMap<Long, Mob>()
     private var nextEntityId = 1L
+        get() = home?.nextEntityId ?: field
+        set(value) { if (home != null) home.nextEntityId = value else field = value }
 
     /** The items lying in the world, oldest first. */
     val items: Collection<ItemEntity> get() = itemEntities.values
@@ -267,6 +278,8 @@ class FlatWorld(
     val knots = linkedMapOf<Long, BlockPos>()
 
     private var nextStackId = 1
+        get() = home?.nextStackId ?: field
+        set(value) { if (home != null) home.nextStackId = value else field = value }
 
     /** An ID for a new stack of items, unique among every player's and every container's, which clients name stacks by. */
     fun newStackId() = nextStackId++
@@ -549,25 +562,37 @@ class FlatWorld(
     internal val beacons = HashMap<BlockPos, Int>()
 
     /** How long the world has run, in ticks, as the game counts it, whatever the time of day. */
-    var gameTime = 0L
+    var gameTime: Long = 0L
+        get() = home?.gameTime ?: field
+        set(value) { if (home != null) home.gameTime = value else field = value }
 
     /** The time of day, in ticks since the world began, a day being [DAY_LENGTH]; it stands still while the daylight cycle's off. */
-    var time = 0L
+    var time: Long = 0L
+        get() = home?.time ?: field
+        set(value) { if (home != null) home.time = value else field = value }
 
     /** The world's game rules. */
-    var rules = GameRules()
+    var rules: GameRules = GameRules()
+        get() = home?.rules ?: field
+        set(value) { if (home != null) home.rules = value else field = value }
 
     /** The game's systems that run in this world, as its config.json switches them. */
-    var features = Features()
+    var features: Features = Features()
+        get() = home?.features ?: field
+        set(value) { if (home != null) home.features = value else field = value }
 
     /** The climate of [biome]: how warm it is, and what falls from the sky when it rains, and how deep snow piles up. */
     var climate = climate
 
     /** How hard the game is, which fire spreads faster the harder it is, and lightning sets fires at all only at normal or hard. */
-    var difficulty = Difficulty.NORMAL
+    var difficulty: Difficulty = Difficulty.NORMAL
+        get() = home?.difficulty ?: field
+        set(value) { if (home != null) home.difficulty = value else field = value }
 
     /** The weather. */
-    var weather = Weather()
+    var weather: Weather = Weather()
+        get() = home?.weather ?: field
+        set(value) { if (home != null) home.weather = value else field = value }
 
     /** The lightning bolts striking, by their entity IDs. */
     internal val bolts = LinkedHashMap<Long, LightningBolt>()
@@ -587,10 +612,12 @@ class FlatWorld(
     internal fun newSoundHandle() = nextSoundHandle++
 
     /** The maps players have drawn. */
-    val maps = Maps()
+    val maps: Maps = home?.maps ?: Maps()
 
     /** The world's scoreboard, as it was saved, or a new one. */
-    var scoreboard = Scoreboard()
+    var scoreboard: Scoreboard = Scoreboard()
+        get() = home?.scoreboard ?: field
+        set(value) { if (home != null) home.scoreboard = value else field = value }
 
     /** The arms of the pistons that have moved, or are moving, by where the pistons are. */
     internal val pistonArms = HashMap<BlockPos, PistonArm>()
@@ -619,7 +646,7 @@ class FlatWorld(
     internal val trialSpawners = HashMap<BlockPos, TrialSpawner>()
 
     /** Where the lodestones compasses are bound to are, by their tracking handles. */
-    internal val tracking = PositionTracking()
+    internal val tracking: PositionTracking = home?.tracking ?: PositionTracking()
 
     /** The monster spawners in the world, by where they are. */
     internal val mobSpawners = HashMap<BlockPos, MobSpawner>()

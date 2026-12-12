@@ -234,6 +234,16 @@ Each release, newest first, with the client version it's for. What's done since 
   keeps its config, and what it's rewarded is saved
 - The loot functions `set_potion`, `set_ominous_bottle_amplifier`, `set_armor_trim`, `enchant_randomly` and
   `enchant_book_for_trading`, which the game's chest, trial chamber and equipment tables use. Kore's data now has those tables
+- The Nether and the End. Each is void, but for a platform at its bottom where players arrive, as big as The Void's in the
+  overworld: netherrack around glowstone in the Nether, end stone around obsidian in the End, made the first time a world has
+  them. They share the overworld's clock, weather, rules, maps and scoreboard, and each ticks with the players in it, who see
+  only those in the same dimension. Their chunks go to the client at their own heights (0 to 127, and 0 to 255), and save as
+  BDS saves them, under their dimension's number, and players save which dimension they're in. Going between them is BDS's
+  dimension change, behind a loading screen. A nether portal takes a survival player after four seconds in it, a creative one
+  at once, an eighth as far into the Nether and eight times as far out, coming out of the nearest portal there or one built on
+  the ground, or in the air with a ledge each side; from the End it leads to the overworld. An end portal takes anyone at once
+  to the End's platform, or out of it to where they respawn. Players who die in another dimension respawn in the overworld. Beds
+  go off outside the overworld, and respawn anchors no longer do in the Nether, though they don't set a spawn there yet
 - Lodestones, as BDS's: a compass used on one becomes a lodestone compass bound to it, keeping its enchantments and name,
   for one off the stack (none in creative), and a lodestone compass used on one is bound to that one instead, with the link
   sound. The world keeps where each lodestone is as BDS does, so compasses point at it, and one broken sends its compasses

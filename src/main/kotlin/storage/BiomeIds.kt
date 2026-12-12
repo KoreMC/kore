@@ -5,7 +5,7 @@ package org.koremc.storage
  * it by, by its name without `minecraft:`, as BDS 1.26.70's biome table
  * has them (Basalt's data/1.26.70/biome_ids.json).
  */
-private val BIOME_IDS: Map<String, Int> = mapOf(
+internal val BIOME_IDS: Map<String, Int> = mapOf(
     "ocean" to 0,
     "plains" to 1,
     "desert" to 2,

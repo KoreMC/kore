@@ -1,7 +1,9 @@
 package org.koremc.storage
 
+import org.koremc.world.Dimension
 import org.koremc.registry.AIR
 import org.koremc.registry.BlockPalette
+import org.koremc.registry.BlockState
 import org.koremc.world.BlockPos
 import org.koremc.world.MIN_Y
 import org.koremc.world.PLAINS_BIOME_ID
@@ -63,3 +65,34 @@ enum class FlatPreset(val title: String, private val biome: Int, private vararg 
         fun named(name: String): FlatPreset? = entries.find { it.title == name || it.usTitle == name }
     }
 }
+
+/** The biome each dimension besides the overworld is in: the Nether's, which the game calls hell, and the End's. */
+internal val DIMENSION_BIOMES = mapOf(Dimension.NETHER to BIOME_IDS.getValue("hell"), Dimension.THE_END to BIOME_IDS.getValue("the_end"))
+
+/** The block in the middle of each dimension's platform, and the platform around it, as the overworld's void has cobblestone in stone. */
+private val DIMENSION_PLATFORMS = mapOf(
+    Dimension.NETHER to ("minecraft:netherrack" to "minecraft:glowstone"),
+    Dimension.THE_END to ("minecraft:end_stone" to "minecraft:obsidian"),
+)
+
+/**
+ * The platform in the Nether or the End, which are void besides: a square
+ * at the bottom of the dimension reaching as far each way as The Void's in
+ * the overworld, of netherrack around glowstone, or end stone around
+ * obsidian, where players arrive.
+ */
+fun dimensionPlatform(dimension: Dimension, blocks: BlockPalette): Map<BlockPos, BlockState> {
+    val (around, middle) = DIMENSION_PLATFORMS[dimension] ?: return emptyMap()
+    val y = dimension.minY
+    // A palette without them, as tests give, makes none.
+    val floor = blocks.defaultOf(around) ?: return emptyMap()
+    val centre = blocks.defaultOf(middle) ?: return emptyMap()
+    return buildMap {
+        for (x in -PLATFORM_REACH..PLATFORM_REACH) for (z in -PLATFORM_REACH..PLATFORM_REACH) put(BlockPos(x, y, z), floor)
+        put(BlockPos(0, y, 0), centre)
+    }
+}
+
+/** Where players arrive in the Nether or the End without a portal to arrive at: on the middle of its platform. */
+fun dimensionSpawn(dimension: Dimension) = BlockPos(0, dimension.minY + 1, 0)
+

@@ -1,5 +1,6 @@
 package org.koremc.storage
 
+import org.koremc.world.Dimension
 import org.iq80.leveldb.CompressionType
 import org.iq80.leveldb.DB
 import org.iq80.leveldb.Options
@@ -90,15 +91,24 @@ internal const val FINALISED: Byte = 0x36
 /** Checksums of the chunk's records, from older versions, which a change makes wrong. */
 internal const val CHECKSUMS: Byte = 0x3B
 
-/** The chunk's position as its keys start, in the overworld: its x then its z, each a little-endian int. */
-internal fun chunkIndex(pos: ChunkPos): ByteArray = ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(pos.x).putInt(pos.z).array()
+/**
+ * The chunk's position as its keys start: its x then its z, each a
+ * little-endian int, and in a dimension other than the overworld, its
+ * number after, as BDS writes them.
+ */
+internal fun chunkIndex(pos: ChunkPos, dimension: Dimension = Dimension.OVERWORLD): ByteArray =
+    if (dimension == Dimension.OVERWORLD) ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putInt(pos.x).putInt(pos.z).array()
+    else ByteBuffer.allocate(12).order(ByteOrder.LITTLE_ENDIAN).putInt(pos.x).putInt(pos.z).putInt(dimension.id).array()
 
-/** The key of the record tagged [tag] of the chunk at [pos], for a sub-chunk with its height [subChunk]. */
-internal fun chunkKey(pos: ChunkPos, tag: Byte, subChunk: Int? = null): ByteArray =
-    chunkIndex(pos) + tag + listOfNotNull(subChunk?.toByte())
+/** The key of the record tagged [tag] of the overworld chunk at [pos], for a sub-chunk with its height [subChunk]. */
+internal fun chunkKey(pos: ChunkPos, tag: Byte, subChunk: Int? = null): ByteArray = chunkKey(Dimension.OVERWORLD, pos, tag, subChunk)
 
-/** The key listing the entities in the chunk at [pos], by unique ID, each a little-endian long. */
-internal fun entityListKey(pos: ChunkPos): ByteArray = "digp".toByteArray() + chunkIndex(pos)
+/** The key of the record tagged [tag] of the chunk at [pos] in [dimension], for a sub-chunk with its height [subChunk]. */
+internal fun chunkKey(dimension: Dimension, pos: ChunkPos, tag: Byte, subChunk: Int? = null): ByteArray =
+    chunkIndex(pos, dimension) + tag + listOfNotNull(subChunk?.toByte())
+
+/** The key listing the entities in the chunk at [pos] in [dimension], by unique ID, each a little-endian long. */
+internal fun entityListKey(pos: ChunkPos, dimension: Dimension = Dimension.OVERWORLD): ByteArray = "digp".toByteArray() + chunkIndex(pos, dimension)
 
 /** The key of the entity with the unique ID [id]. */
 internal fun entityKey(id: Long): ByteArray = "actorprefix".toByteArray() + ByteBuffer.allocate(8).order(ByteOrder.LITTLE_ENDIAN).putLong(id).array()

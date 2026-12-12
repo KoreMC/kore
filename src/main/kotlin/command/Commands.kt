@@ -167,7 +167,7 @@ private val COMMAND_ONLY_ITEMS = listOf(
  */
 class Commands(
     private val config: ServerConfig,
-    private val game: GameData,
+    home: GameData,
     /** Every player's session. */
     private val sessions: () -> Collection<Session>,
     val operators: Operators = Operators(),
@@ -175,6 +175,12 @@ class Commands(
     /** The plugins, which `/about` lists and `/reload` reloads. */
     private val plugins: PluginControl = PluginControl.NONE,
 ) {
+    /** The game as the overworld has it. */
+    private val home = home.overworld
+
+    /** The game as the dimension the command runs in has it: the player's running it, or the overworld. */
+    private var game = this.home
+
     private val world get() = game.world
 
     /** The world's scoreboard, which `/scoreboard` changes. */
@@ -247,7 +253,15 @@ class Commands(
     val map = CommandMap(vanilla(), config.allowCheats)
 
     /** Runs [line] for [source]. */
-    fun run(source: CommandSource, line: String) = map.run(source, line)
+    fun run(source: CommandSource, line: String): CommandResult {
+        val before = game
+        game = (source as? Session)?.let { home.inside(it.world) } ?: home
+        try {
+            return map.run(source, line)
+        } finally {
+            game = before
+        }
+    }
 
     private fun vanilla(): List<Command> {
         val commands = listOf(

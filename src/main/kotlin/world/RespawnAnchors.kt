@@ -28,9 +28,9 @@ sealed interface AnchorUse {
 /**
  * Uses [held] on the respawn anchor [state] at [pos], as BDS's
  * RespawnAnchorBlock does: glowstone charges one that isn't full, with its
- * sound, used up. A charged one sets a player's spawn in the Nether, and
- * Kore's world is the Overworld, where it goes off instead, if [explodes],
- * the respawnBlocksExplode rule, says so: it's gone, and a blast of power
+ * sound, used up. A charged one sets a player's spawn in the Nether, which
+ * Kore doesn't do yet, and anywhere else it goes off instead, if [explodes],
+ * which the caller gives as the respawnBlocksExplode rule outside the Nether: it's gone, and a blast of power
  * 5 that starts fires goes off at its middle, breaking nothing if two or
  * more of its sides are water. Null for an empty anchor clicked with
  * anything but glowstone, which leaves the click to the item.

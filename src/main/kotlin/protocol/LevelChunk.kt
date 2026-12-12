@@ -7,6 +7,7 @@ import org.cloudburstmc.nbt.NbtMap
 import org.koremc.world.BlockPos
 import org.koremc.world.Chunk
 import org.koremc.world.ChunkPos
+import org.koremc.world.Dimension
 import org.koremc.world.MIN_Y
 import org.koremc.world.PalettedStorage
 
@@ -15,7 +16,6 @@ private const val NETWORK_CHUNK_PUBLISHER_UPDATE = 121
 internal const val SUB_CHUNK_REQUEST = 175
 private const val SUB_CHUNK = 174
 
-private const val OVERWORLD = 0
 
 /** The sub-chunk format in which each sub-chunk names its own height. */
 private const val SUB_CHUNK_VERSION = 9
@@ -38,21 +38,24 @@ private const val HEIGHTS_ALL_BELOW = 3
  * client then asks for the sub-chunks it wants of those with
  * [SubChunkRequest], each of which comes with what it needs to light it.
  */
-data class LevelChunk(val position: ChunkPos, val chunk: Chunk) : ServerPacket {
+data class LevelChunk(val position: ChunkPos, val chunk: Chunk, val dimension: Dimension = Dimension.OVERWORLD) : ServerPacket {
     override val id get() = LEVEL_CHUNK
 
     override fun encodeBody(out: ByteBuf) {
         out.writeVarInt(position.x)
         out.writeVarInt(position.z)
-        out.writeVarInt(OVERWORLD)
+        out.writeVarInt(dimension.id)
         out.writeVarUInt(0) // No sub-chunks here: the client asks for them
         out.writeBoolean(true)
-        out.writeVarInt(chunk.subChunks.size) // How many it asks for, from the bottom up
+        // How many it asks for, from the bottom of its dimension up.
+        out.writeVarInt((chunk.subChunks.size - dimension.firstSubChunk).coerceIn(0, dimension.subChunks))
         out.writeBoolean(false) // Blob cache
         out.writeVarUInt(0) // Blob hashes, which only the cache uses
 
+        // The biomes of the dimension's heights, from its bottom up.
         val payload = Unpooled.buffer()
-        chunk.biomes.forEachIndexed { i, biomes -> payload.writePalettedStorage(biomes, previous = chunk.biomes.getOrNull(i - 1)) }
+        val biomes = chunk.biomes.drop(dimension.firstSubChunk).take(dimension.subChunks)
+        biomes.forEachIndexed { i, storage -> payload.writePalettedStorage(storage, previous = biomes.getOrNull(i - 1)) }
         payload.writeByte(0) // Border blocks, an Education Edition feature
         out.writeVarUInt(payload.readableBytes())
         out.writeBytes(payload)
@@ -101,12 +104,12 @@ fun subChunkPayload(index: Int, blocks: PalettedStorage, liquid: PalettedStorage
 }
 
 /** The sub-chunks the client asked for, by their offsets from the sub-chunk at [x], [y] and [z], answered in [entries]. */
-class SubChunk(val x: Int, val y: Int, val z: Int, val entries: List<SubChunkEntry>) : ServerPacket {
+class SubChunk(val x: Int, val y: Int, val z: Int, val entries: List<SubChunkEntry>, val dimension: Dimension = Dimension.OVERWORLD) : ServerPacket {
     override val id get() = SUB_CHUNK
 
     override fun encodeBody(out: ByteBuf) {
         out.writeBoolean(false) // Blob cache
-        out.writeVarInt(OVERWORLD)
+        out.writeVarInt(dimension.id)
         out.writeIntLE(x)
         out.writeIntLE(y)
         out.writeIntLE(z)

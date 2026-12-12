@@ -1,5 +1,6 @@
 package org.koremc.storage
 
+import org.koremc.world.Dimension
 import io.netty.buffer.ByteBufOutputStream
 import io.netty.buffer.ByteBufUtil
 import io.netty.buffer.Unpooled
@@ -60,7 +61,11 @@ class WorldStorageTest {
     private val buttons = (0..1).map { pressed -> state("minecraft:stone_button", "button_pressed_bit" to pressed.toByte(), "facing_direction" to 1) }
     private val fence = state("minecraft:oak_fence")
     private val stillWater = state("minecraft:water", "liquid_depth" to 0)
-    private val blocks = BlockPalette(listOf(state(AIR), bedrock, dirt, grass, stone, chest, furnace, litFurnace, beacon, fence, stillWater) + buttons)
+    private val netherrack = state("minecraft:netherrack")
+    private val glowstone = state("minecraft:glowstone")
+    private val endStone = state("minecraft:end_stone")
+    private val obsidian = state("minecraft:obsidian")
+    private val blocks = BlockPalette(listOf(state(AIR), bedrock, dirt, grass, stone, chest, furnace, litFurnace, beacon, fence, stillWater) + buttons + listOf(netherrack, glowstone, endStone, obsidian))
     private val layers = FlatLayers(listOf(bedrock, dirt, dirt, grass))
 
     private val coal = ItemDefinition("minecraft:coal", 1, componentBased = false, ItemVersion.NONE)
@@ -83,6 +88,31 @@ class WorldStorageTest {
     // The ground's top, and a block above it, in chunk 0, 0 and in another a way off.
     private val here = BlockPos(5, -60, 5)
     private val there = BlockPos(100, -60, 100)
+
+    @Test
+    fun `the Nether and the End are made with their platforms, and keep what players change apart from the overworld`() {
+        open().use { storage ->
+            val nether = storage.regions.getValue(Dimension.NETHER).world
+            val end = storage.regions.getValue(Dimension.THE_END).world
+            assertEquals(glowstone, nether.stateAt(BlockPos(0, 0, 0)))
+            assertEquals(netherrack, nether.stateAt(BlockPos(16, 0, 16)))
+            assertEquals(obsidian, end.stateAt(BlockPos(0, 0, 0)))
+            assertEquals(endStone, end.stateAt(BlockPos(-16, 0, -16)))
+            assertEquals(BlockPos(0, 1, 0), nether.spawn)
+            nether[BlockPos(0, 0, 0)] = blocks.stateOf(AIR)
+            nether[BlockPos(5, 1, 5)] = stone
+            storage.save()
+        }
+        open().use { storage ->
+            val nether = storage.regions.getValue(Dimension.NETHER).world
+            // Its platform isn't made again, the block broken staying broken.
+            assertEquals(AIR, nether.stateAt(BlockPos(0, 0, 0))?.name)
+            assertEquals(stone, nether.stateAt(BlockPos(5, 1, 5)))
+            assertEquals(endStone, storage.regions.getValue(Dimension.THE_END).world.stateAt(BlockPos(1, 0, 1)))
+            // The overworld's the same there as ever.
+            assertEquals(AIR, storage.world.stateAt(BlockPos(5, 1, 5))?.name)
+        }
+    }
 
     @Test
     fun `a new world saves its settings and name as it's made, and opens again with the blocks players changed, and the same ground elsewhere`() {
