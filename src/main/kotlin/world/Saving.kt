@@ -126,6 +126,7 @@ internal fun FlatWorld.savedBlockEntity(pos: BlockPos): NbtMap? {
     }
     campfires[pos]?.let { data.putAll(it.data()) }
     trialSpawners[pos]?.let { return it.data().toBuilder().putInt("x", pos.x).putInt("y", pos.y).putInt("z", pos.z).build() }
+    mobSpawners[pos]?.let { return it.data().toBuilder().putInt("x", pos.x).putInt("y", pos.y).putInt("z", pos.z).build() }
     vaults[pos]?.let { return it.data().toBuilder().putInt("x", pos.x).putInt("y", pos.y).putInt("z", pos.z).build() }
     if (pos in comparators) data.putInt("OutputSignal", comparatorPower[pos] ?: 0)
     if (state.name == BEACON && "primary" !in data) data.putInt("primary", 0).putInt("secondary", 0)
@@ -171,6 +172,11 @@ internal fun FlatWorld.restoreBlockEntity(data: NbtMap, items: ItemStacks) {
                 items.fromNbt(saved)?.second?.let { shelf[slot] = SlotStack(it, newStackId()) }
             }
             setBlockEntity(pos, bookshelfData(data.getInt(LAST_SLOT, 0)))
+            return
+        }
+        "MobSpawner" -> if (state.name == MOB_SPAWNER) {
+            mobSpawners[pos] = MobSpawner.of(data)
+            setBlockEntity(pos, data)
             return
         }
         "TrialSpawner" -> if (state.name == TRIAL_SPAWNER) {

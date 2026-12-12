@@ -1,5 +1,10 @@
 package org.koremc
 
+import org.koremc.world.tickMobSpawners
+import org.koremc.world.mobSpawnerShown
+import org.koremc.world.setMobSpawnerMob
+import org.koremc.world.MobSpawnersDid
+import org.koremc.world.MOB_SPAWNER
 import org.cloudburstmc.nbt.NbtMap
 import org.cloudburstmc.nbt.NbtType
 import org.koremc.command.CommandSource
@@ -3449,8 +3454,8 @@ class Session(
             if (!use.repeated) useBed(use.position)
             return
         }
-        // A spawn egg sets a trial spawner's mob, whether or not the client foresaw it, as it does.
-        if (clicked?.name == TRIAL_SPAWNER) heldSpawnEgg(use)?.let { kind -> Face.of(use.face)?.let { return useSpawnEgg(use, it, kind) } }
+        // A spawn egg sets a trial or monster spawner's mob, whether or not the client foresaw it, as it does.
+        if (clicked?.name == TRIAL_SPAWNER || clicked?.name == MOB_SPAWNER) heldSpawnEgg(use)?.let { kind -> Face.of(use.face)?.let { return useSpawnEgg(use, it, kind) } }
         if (!use.predictedToWork) {
             // A spawn egg is the server's to use, whatever the client foresaw.
             heldSpawnEgg(use)?.let { kind -> Face.of(use.face)?.let { return useSpawnEgg(use, it, kind) } }
@@ -6759,6 +6764,14 @@ class Session(
         if (use.repeated || !world.features.mobs || !inReach(use.position)) return
         // Only survival and creative players hatch eggs, as in BDS, whatever CanPlaceOn says.
         if (gameMode != GameMode.SURVIVAL && gameMode != GameMode.CREATIVE) return
+        // A monster spawner clicked spawns that mob from now on, as BDS's does, in survival too.
+        if (world.stateAt(use.position)?.name == MOB_SPAWNER) {
+            if (world.setMobSpawnerMob(use.position, kind.entity)) {
+                world.mobSpawnerShown(use.position)?.let { shown -> viewers().showAround(listOf(use.position to BlockActorData(use.position, shown))) }
+                useUpHeld()
+            }
+            return
+        }
         // A trial spawner clicked spawns that mob from now on.
         if (world.stateAt(use.position)?.name == TRIAL_SPAWNER) {
             if (world.setTrialSpawnerMob(use.position, kind.entity)) {
@@ -8710,6 +8723,10 @@ internal fun Collection<Session>.tickMachines(game: GameData) {
         world.tickTrialSpawners(mapNotNull { it.trialPlayer() }, game.items, game.enchantments, game.random, trials)
         world.tickOminousItems(game.random, trials)
         showTrials(world, trials)
+        // Monster spawners count down near survival and adventure players, and spawn around them.
+        val spawners = MobSpawnersDid()
+        world.tickMobSpawners(mapNotNull { it.trialPlayer()?.eyes }, game.items, game.enchantments, game.random, spawners)
+        showMobSpawners(world, spawners)
     }
     // Vaults look for players and put out what they give whatever else runs.
     val did = VaultsDid()
@@ -8736,6 +8753,20 @@ internal fun Collection<Session>.showTrials(world: FlatWorld, did: TrialsDid) {
             did.events.map { (at, event, data) -> at.toBlockPos() to LevelEvent(event, at, data) },
     )
 }
+
+/** Shows everyone with the chunk what monster spawners did: the mobs they drew, their delays drawn again, and the smoke where a mob came. */
+internal fun Collection<Session>.showMobSpawners(world: FlatWorld, did: MobSpawnersDid) {
+    if (did.shown.isEmpty() && did.delays.isEmpty() && did.spawned.isEmpty()) return
+    showAround(
+        did.shown.mapNotNull { at -> world.mobSpawnerShown(at)?.let { at to BlockActorData(at, it) } } +
+            did.delays.map { at -> at to BlockEvent(at, MOB_SPAWNER_DELAY_EVENT, 0) } +
+            did.spawned.map { (at, data) -> at to LevelEvent(MOB_SPAWNED_EVENT, Vec3(at.x.toFloat(), at.y.toFloat(), at.z.toFloat()), data) },
+    )
+}
+
+/** The block event that tells clients a monster spawner's delay was drawn again, and the level event of the smoke where its mob came. */
+private const val MOB_SPAWNER_DELAY_EVENT = 1
+private const val MOB_SPAWNED_EVENT = 2004
 
 /** The players a vault may see: those playing, alive and not spectating, by who they are and where their eyes are. */
 internal fun Collection<Session>.vaultPlayers() = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }.map { it.vaultPlayer() }

@@ -481,6 +481,8 @@ class FlatWorld(
         if (state.name == BEACON) beacons.putIfAbsent(pos, 0)
         // A vault set down takes BDS's plain config, whatever its state says, as BDS's did.
         if (state.name == TRIAL_SPAWNER && pos !in trialSpawners) trialSpawners[pos] = TrialSpawner().also { setBlockEntity(pos, it.data()) }
+        // A monster spawner set down starts with BDS's defaults and no mob, until an egg gives it one.
+        if (state.name == MOB_SPAWNER && pos !in mobSpawners) mobSpawners[pos] = MobSpawner().also { setBlockEntity(pos, it.data()) }
         if (state.name == VAULT && pos !in vaults) vaults[pos] = Vault.plain(false).also { setBlockEntity(pos, it.data()) }
         if (state.isDaylightDetector) daylightDetectors += pos else daylightDetectors -= pos
         if (features.redstone) powerChanges += pos
@@ -501,6 +503,7 @@ class FlatWorld(
         brushing.remove(pos)
         vaults.remove(pos)
         trialSpawners.remove(pos)
+        mobSpawners.remove(pos)
         poweredOpen.remove(pos)
         torchToggles.remove(pos)
         redstoneDue.remove(pos)
@@ -610,6 +613,9 @@ class FlatWorld(
 
     /** Every trial spawner, by where it is, which its block entity keeps too. */
     internal val trialSpawners = HashMap<BlockPos, TrialSpawner>()
+
+    /** The monster spawners in the world, by where they are. */
+    internal val mobSpawners = HashMap<BlockPos, MobSpawner>()
 
     /** The items ominous trial spawners hang over their trials, until they fall. */
     val ominousItems = mutableListOf<OminousItem>()

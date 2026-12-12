@@ -486,11 +486,15 @@ internal fun brightness(light: Int, nether: Boolean): Float {
 }
 
 /** How much a mob would like to walk to a block, as its class has it: an animal loves grass and the light, a monster the dark. */
-fun GoalMob.walkTargetValue(cx: GoalContext, x: Int, y: Int, z: Int): Float {
+fun GoalMob.walkTargetValue(cx: GoalContext, x: Int, y: Int, z: Int): Float =
+    walkTargetValue(identifier, traits.fireImmune, cx.terrain, x, y, z, cx.world.nether)
+
+/** How much a mob of [identifier] would like to walk to a block of [terrain], as its class has it, before there's a mob of it. */
+internal fun walkTargetValue(identifier: String, fireImmune: Boolean, terrain: Terrain, x: Int, y: Int, z: Int, nether: Boolean): Float {
     val bare = identifier.removePrefix("minecraft:")
-    val under = cx.terrain.block(x, y - 1, z)
-    fun lit() = brightness(cx.terrain.light(x, y, z), cx.world.nether)
-    val magma = !traits.fireImmune && under?.magma == true
+    val under = terrain.block(x, y - 1, z)
+    fun lit() = brightness(terrain.light(x, y, z), nether)
+    val magma = !fireImmune && under?.magma == true
     return when (bare) {
         in ANIMALS -> when {
             under?.name == "minecraft:grass_block" -> 10f

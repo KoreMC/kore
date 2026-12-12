@@ -234,6 +234,11 @@ Each release, newest first, with the client version it's for. What's done since 
   keeps its config, and what it's rewarded is saved
 - The loot functions `set_potion`, `set_ominous_bottle_amplifier`, `set_armor_trim`, `enchant_randomly` and
   `enchant_book_for_trading`, which the game's chest, trial chamber and equipment tables use. Kore's data now has those tables
+- Monster spawners, as BDS's: one counts down while a survival or adventure player is within 16 blocks, then tries up to
+  four spots around it, spawning its mob as a natural one where its own spawn check passes (a monster wants the dark), with
+  smoke at the spawner, and waits 10 to 40 seconds again, drawing its next mob from its potentials. With six of its mob
+  already near it only waits. A spawn egg used on one sets its mob, in survival too, and spawners keep what they were saved
+  with, as BDS writes them back
 - A critical hit sounds critical, with Bedrock's own crit sound, and its sparks now show on mobs too, not only on players.
 - Armour sounds as it goes on however it's put on: moved into its slot in the inventory, or by a dispenser, not only used
   from the hand, as BDS's does
