@@ -37,7 +37,9 @@ interface PluginPlayer {
 
     /** Shows them [text]. */
     fun message(text: Text)
-    fun changeGameMode(mode: GameMode)
+
+    /** Puts them in [mode]. Returns whether it did: not if a plugin stopped it. */
+    fun changeGameMode(mode: GameMode): Boolean
     fun teleport(feet: Vec3, yaw: Float, pitch: Float)
 
     /** Runs the command [line] as them, as if they'd typed it, whatever they may run. */
@@ -179,6 +181,17 @@ interface PluginServer {
     fun moveToWorld(player: PluginPlayer, name: String): Boolean = throw IllegalArgumentException("There's no world called $name that the server plays")
 }
 
+/** An item as plugins see it: its [typeId], how many, and the name it was given, if any. */
+data class PluginItem(val typeId: String, val amount: Int, val nameTag: String? = null)
+
+/**
+ * A click on a block: the [face] clicked, as Script API's `Direction`
+ * names it, where on it, [faceLocation], from the block's lowest north-west
+ * corner, and whether it's the press of the button, [first], rather than
+ * the client trying again as it's held.
+ */
+data class BlockClick(val face: String, val faceLocation: Vec3, val first: Boolean)
+
 /**
  * What happens in the server that plugins hear of, as Script API's world
  * events: each `before` one can stop what it's about, by returning false,
@@ -214,6 +227,38 @@ interface ServerEvents {
     /** A player about to place [block] at [pos], where [replaced] is now. Returns whether they may. */
     fun placing(player: PluginPlayer, pos: BlockPos, block: String, replaced: String): Boolean = true
     fun placed(player: PluginPlayer, pos: BlockPos, block: String) {}
+
+    /** A player about to go from game mode [from] to [to]. Returns whether they may. */
+    fun changingGameMode(player: PluginPlayer, from: GameMode, to: GameMode): Boolean = true
+    fun changedGameMode(player: PluginPlayer, from: GameMode, to: GameMode) {}
+
+    /** A player about to click the block at [pos] with [item], or nothing, as [click] has it. Returns whether they may. */
+    fun interactingWithBlock(player: PluginPlayer, pos: BlockPos, click: BlockClick, item: PluginItem?): Boolean = true
+
+    /** A player who clicked the block at [pos], holding [before] as they did and [item] now. */
+    fun interactedWithBlock(player: PluginPlayer, pos: BlockPos, click: BlockClick, before: PluginItem?, item: PluginItem?) {}
+
+    /** A player about to use [item] in the air. Returns whether they may. */
+    fun usingItem(player: PluginPlayer, item: PluginItem): Boolean = true
+    fun usedItem(player: PluginPlayer, item: PluginItem) {}
+
+    /** A player who went from holding hotbar slot [from] to [to], which has [item], or nothing. */
+    fun selectedSlot(player: PluginPlayer, from: Int, to: Int, item: PluginItem?) {}
+
+    /** A player hurt by [damage], by [cause], as Script API names it, and by [by], if another player did it. */
+    fun hurt(player: PluginPlayer, damage: Float, cause: String, by: PluginPlayer?) {}
+
+    /** A player who died of [cause], as Script API names it, by [by], if another player did it. */
+    fun died(player: PluginPlayer, cause: String, by: PluginPlayer?) {}
+
+    /** A player who pushed the button at [pos]. */
+    fun pushedButton(player: PluginPlayer, pos: BlockPos) {}
+
+    /** A player who pulled the lever at [pos], [powered] now or not. */
+    fun pulledLever(player: PluginPlayer, pos: BlockPos, powered: Boolean) {}
+
+    /** The weather in the world [world] went from [from] to [to], each "Clear", "Rain" or "Thunder". */
+    fun weatherChanged(world: String, from: String, to: String) {}
 
     companion object {
         /** Nobody listening, as for a server without plugins. */

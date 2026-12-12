@@ -497,7 +497,8 @@ class Commands(
         val resolved = if (mode == GameMode.DEFAULT) config.gameMode else mode
         val modeName = "%gameMode.${resolved.name.lowercase()}"
         for (target in playersOrSelf("player")) {
-            target.changeGameMode(resolved)
+            // A plugin can keep someone in the mode they have.
+            if (!target.changeGameMode(resolved)) continue
             if (target === source.entity) {
                 success("commands.gamemode.success.self", modeName)
             } else {

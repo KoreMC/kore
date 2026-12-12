@@ -355,6 +355,56 @@
         }
     }
 
+    /**
+     * Some of an item, as Script API's `ItemStack`: what it is, how many, and its name, if it was given one.
+     * It's a copy, as Script API's are: changing it changes no one's items.
+     */
+    class ItemStack {
+        #type;
+        #amount = 1;
+        #nameTag;
+
+        constructor(itemType, amount = 1) {
+            const id = typeof itemType === "string" ? itemType : itemType instanceof ItemType ? itemType.id : undefined;
+            if (typeof id !== "string" || id === "") throw new TypeError("An ItemStack takes an item's name, or its ItemType");
+            this.#type = new ItemType(making, id.includes(":") ? id : `minecraft:${id}`);
+            this.amount = amount;
+        }
+
+        get type() {
+            return this.#type;
+        }
+
+        get typeId() {
+            return this.#type.id;
+        }
+
+        get amount() {
+            return this.#amount;
+        }
+
+        set amount(value) {
+            if (!Number.isInteger(value) || value < 1 || value > 255) throw new ArgumentOutOfBoundsError(`An item stack has 1 to 255 items, not ${value}`);
+            this.#amount = value;
+        }
+
+        get nameTag() {
+            return this.#nameTag;
+        }
+
+        set nameTag(value) {
+            if (value !== undefined && typeof value !== "string") throw new TypeError("An item's name is text, or undefined for none");
+            if (value !== undefined && value.length > 255) throw new ArgumentOutOfBoundsError("An item's name is at most 255 characters");
+            this.#nameTag = value === "" ? undefined : value;
+        }
+
+        clone() {
+            const copy = new ItemStack(this.#type, this.#amount);
+            copy.nameTag = this.#nameTag;
+            return copy;
+        }
+    }
+
     /** A kind of block, as Script API's: its type, by the game's name for it. */
     class BlockPermutation {
         constructor(key, typeId) {
@@ -986,6 +1036,12 @@
         if ("$blockType" in value) return new BlockType(making, value.$blockType);
         if ("$itemType" in value) return new ItemType(making, value.$itemType);
         if ("$entityType" in value) return new EntityType(making, value.$entityType);
+        if (value.$item) {
+            const item = new ItemStack(value.$item.typeId, value.$item.amount);
+            if (value.$item.nameTag !== undefined) item.nameTag = value.$item.nameTag;
+            return item;
+        }
+        if ("$dimension" in value) return overworld;
         // JSON a command was given, as it is.
         if ("$json" in value) return value.$json;
         const revived = {};
@@ -1017,8 +1073,11 @@
         }
     }
 
-    const BEFORE = ["chatSend", "playerBreakBlock", "playerLeave", "playerPlaceBlock"];
-    const AFTER = ["chatSend", "playerBreakBlock", "playerLeave", "playerLoad", "playerPlaceBlock", "playerSpawn"];
+    const BEFORE = ["chatSend", "itemUse", "playerBreakBlock", "playerGameModeChange", "playerInteractWithBlock", "playerLeave", "playerPlaceBlock"];
+    const AFTER = [
+        "buttonPush", "chatSend", "entityDie", "entityHurt", "itemUse", "leverAction", "playerBreakBlock", "playerGameModeChange",
+        "playerHotbarSelectedSlotChange", "playerInteractWithBlock", "playerLeave", "playerLoad", "playerPlaceBlock", "playerSpawn", "weatherChange",
+    ];
     function signals(names) {
         const all = {};
         for (const name of names) all[name] = new WorldEventSignal(making);
@@ -1030,6 +1089,14 @@
     // The world's scoreboard, as Script API's. Its display slots are the sidebar and below players'
     // names: the pause screen's list isn't shown since Mojang's new pause screen.
     const DisplaySlotId = Object.freeze({ BelowName: "BelowName", Sidebar: "Sidebar" });
+    const Direction = Object.freeze({ Down: "Down", East: "East", North: "North", South: "South", Up: "Up", West: "West" });
+    const WeatherType = Object.freeze({ Clear: "Clear", Rain: "Rain", Thunder: "Thunder" });
+    const EntityDamageCause = Object.freeze(Object.fromEntries([
+        "anvil", "blockExplosion", "campfire", "charging", "contact", "drowning", "entityAttack", "entityExplosion", "fall", "fallingBlock",
+        "fire", "fireTick", "fireworks", "flyIntoWall", "freezing", "lava", "lightning", "maceSmash", "magic", "magma", "none", "override",
+        "piston", "projectile", "ramAttack", "selfDestruct", "sonicBoom", "soulCampfire", "stalactite", "stalagmite", "starve", "suffocation",
+        "suicide", "temperature", "thorns", "void", "wither",
+    ].map((cause) => [cause, cause])));
     const ObjectiveSortOrder = Object.freeze({ Ascending: 0, Descending: 1 });
     const ScoreboardIdentityType = Object.freeze({ Entity: "Entity", FakePlayer: "FakePlayer", Player: "Player" });
 
@@ -1480,9 +1547,9 @@
     const core = Object.freeze({
         Difficulty, Experiment, FlatPreset, GameMode, Generator,
         CommandErrorReason, CommandParamType, CommandPermissionLevel, CommandSource, CommandStatus, EntityComponentTypes,
-        BossBarColor, DisplaySlotId, HudElement, HudVisibility, ObjectiveSortOrder, ScoreboardIdentityType,
+        BossBarColor, Direction, DisplaySlotId, EntityDamageCause, HudElement, HudVisibility, ObjectiveSortOrder, ScoreboardIdentityType, WeatherType,
         BossBar, EntityComponent, EntityFlightComponent, Scoreboard, ScoreboardIdentity, ScoreboardObjective, ScreenDisplay, Sidebar,
-        Block, BlockPermutation, BlockType, Dimension, EntityType, ItemType, Player, World, WorldEventSignal,
+        Block, BlockPermutation, BlockType, Dimension, EntityType, ItemStack, ItemType, Player, World, WorldEventSignal,
         CommandError, CommandRegistry,
         StartupBeforeEventSignal, StartupEvent, System, SystemBeforeEvents, WorldRegistry,
         ArgumentOutOfBoundsError, InvalidBossBarError, InvalidEntityError, InvalidSidebarError, LocationOutOfWorldBoundariesError,

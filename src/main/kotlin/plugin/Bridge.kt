@@ -14,6 +14,7 @@ import org.koremc.protocol.SetHud
 import org.koremc.protocol.Text
 import org.koremc.title
 import org.koremc.world.BlockPos
+import org.koremc.world.DamageCause
 import org.koremc.world.Display
 import org.koremc.world.DisplaySlot
 import org.koremc.world.Objective
@@ -347,3 +348,39 @@ internal class PluginOps(private val server: () -> PluginServer?) {
         }
     }
 }
+
+/** [item] as an event gives it, for an `ItemStack`. */
+internal fun itemRef(item: PluginItem): JsonObject = buildJsonObject {
+    putJsonObject("\$item") {
+        put("typeId", item.typeId)
+        put("amount", item.amount)
+        item.nameTag?.let { put("nameTag", it) }
+    }
+}
+
+/** The overworld, as an event's `dimension`: the one a plugin's blocks are in, so far. */
+internal val OVERWORLD: JsonObject = buildJsonObject { put("\$dimension", "minecraft:overworld") }
+
+/** What hurt someone, as Script API's `EntityDamageCause` names it. */
+internal val DamageCause.scriptName: String
+    get() = when (this) {
+        DamageCause.FALL -> "fall"
+        DamageCause.VOID -> "void"
+        DamageCause.LAVA -> "lava"
+        DamageCause.FIRE -> "fire"
+        DamageCause.BURNING -> "fireTick"
+        DamageCause.MAGMA -> "magma"
+        DamageCause.CACTUS, DamageCause.BERRY_BUSH -> "contact"
+        DamageCause.SUFFOCATION -> "suffocation"
+        DamageCause.DROWNING -> "drowning"
+        DamageCause.LIGHTNING -> "lightning"
+        DamageCause.ATTACK, DamageCause.MOB -> "entityAttack"
+        DamageCause.THORNS -> "thorns"
+        DamageCause.EXPLOSION -> "entityExplosion"
+        DamageCause.BLAST, DamageCause.BAD_RESPAWN_POINT -> "blockExplosion"
+        DamageCause.PROJECTILE, DamageCause.ARROW, DamageCause.TRIDENT -> "projectile"
+        DamageCause.MAGIC -> "magic"
+        DamageCause.FIREWORKS -> "fireworks"
+        DamageCause.WITHER -> "wither"
+        DamageCause.STARVATION -> "starve"
+    }

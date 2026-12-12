@@ -51,8 +51,9 @@ private class FakePlayer(override val entityId: Long, override val name: String)
         shown += text
     }
 
-    override fun changeGameMode(mode: GameMode) {
+    override fun changeGameMode(mode: GameMode): Boolean {
         gameMode = mode
+        return true
     }
 
     override fun teleport(feet: Vec3, yaw: Float, pitch: Float) {
@@ -1092,6 +1093,90 @@ class PluginApiTest {
         plugins.playerLoaded(steve)
 
         assertEquals(listOf("loaded Steve true"), told())
+    }
+
+    @Test
+    fun `plugins hear game mode changes, block clicks and item use, and their before events can stop them`() {
+        val plugins = load(
+            "rules" to """
+                import { world, Direction, GameMode, ItemStack } from '@kore-bds/core';
+                world.beforeEvents.playerGameModeChange.subscribe((event) => {
+                    if (event.toGameMode === GameMode.Creative && !event.player.isOperator()) event.cancel = true;
+                });
+                world.afterEvents.playerGameModeChange.subscribe(({ player, fromGameMode, toGameMode }) =>
+                    world.sendMessage(`${'$'}{player.name} ${'$'}{fromGameMode} to ${'$'}{toGameMode}`));
+                world.beforeEvents.playerInteractWithBlock.subscribe((event) => {
+                    if (event.block.typeId === 'minecraft:chest' && !event.player.hasTag('trusted')) event.cancel = true;
+                });
+                world.afterEvents.playerInteractWithBlock.subscribe(({ player, block, blockFace, faceLocation, beforeItemStack, itemStack, isFirstEvent }) =>
+                    world.sendMessage(`${'$'}{player.name} clicked ${'$'}{block.typeId} ${'$'}{blockFace === Direction.Up} ${'$'}{faceLocation.y} with ${'$'}{beforeItemStack?.typeId} x${'$'}{beforeItemStack?.amount}, now ${'$'}{itemStack?.amount}, first ${'$'}{isFirstEvent}`));
+                world.beforeEvents.itemUse.subscribe((event) => {
+                    if (event.itemStack.nameTag === 'Cursed') event.cancel = true;
+                });
+                world.afterEvents.itemUse.subscribe(({ source, itemStack }) => {
+                    const copy = itemStack.clone();
+                    copy.amount = 64;
+                    world.sendMessage(`${'$'}{source.name} used ${'$'}{itemStack.typeId} ${'$'}{itemStack.amount} ${'$'}{itemStack instanceof ItemStack} ${'$'}{copy.amount}`);
+                });
+            """.trimIndent(),
+        )
+
+        alex.isOperator = false
+        assertFalse(plugins.changingGameMode(alex, GameMode.SURVIVAL, GameMode.CREATIVE))
+        assertTrue(plugins.changingGameMode(steve, GameMode.SURVIVAL, GameMode.CREATIVE))
+        plugins.changedGameMode(steve, GameMode.SURVIVAL, GameMode.CREATIVE)
+        assertEquals("Steve Survival to Creative", told().last())
+
+        server.blocks[BlockPos(5, -60, 5)] = "minecraft:chest"
+        val click = BlockClick("Up", Vec3(0.5f, 1f, 0.5f), first = true)
+        assertFalse(plugins.interactingWithBlock(alex, BlockPos(5, -60, 5), click, null))
+        alex.addTag("trusted")
+        assertTrue(plugins.interactingWithBlock(alex, BlockPos(5, -60, 5), click, null))
+        plugins.interactedWithBlock(alex, BlockPos(5, -60, 5), click, PluginItem("minecraft:torch", 3), PluginItem("minecraft:torch", 2))
+        assertEquals("Alex clicked minecraft:chest true 1 with minecraft:torch x3, now 2, first true", told().last())
+
+        assertFalse(plugins.usingItem(steve, PluginItem("minecraft:apple", 1, "Cursed")))
+        assertTrue(plugins.usingItem(steve, PluginItem("minecraft:apple", 5)))
+        plugins.usedItem(steve, PluginItem("minecraft:apple", 5))
+        assertEquals("Steve used minecraft:apple 5 true 64", told().last())
+    }
+
+    @Test
+    fun `plugins hear hotbar slots, hurts and deaths, buttons, levers and the weather`() {
+        val plugins = load(
+            "watch" to """
+                import { world, EntityDamageCause, WeatherType } from '@kore-bds/core';
+                world.afterEvents.playerHotbarSelectedSlotChange.subscribe(({ player, previousSlotSelected, newSlotSelected, itemStack }) =>
+                    world.sendMessage(`${'$'}{player.name} slot ${'$'}{previousSlotSelected} to ${'$'}{newSlotSelected}, ${'$'}{itemStack?.typeId ?? 'empty'}`));
+                world.afterEvents.entityHurt.subscribe(({ hurtEntity, damage, damageSource }) =>
+                    world.sendMessage(`${'$'}{hurtEntity.name} hurt ${'$'}{damage} by ${'$'}{damageSource.cause} from ${'$'}{damageSource.damagingEntity?.name}`));
+                world.afterEvents.entityDie.subscribe(({ deadEntity, damageSource }) =>
+                    world.sendMessage(`${'$'}{deadEntity.name} died of ${'$'}{damageSource.cause === EntityDamageCause.fall ? 'falling' : damageSource.cause}`));
+                world.afterEvents.buttonPush.subscribe(({ source, block, dimension }) =>
+                    world.sendMessage(`${'$'}{source.name} pushed ${'$'}{block.typeId} in ${'$'}{dimension.id}`));
+                world.afterEvents.leverAction.subscribe(({ player, block, isPowered }) =>
+                    world.sendMessage(`${'$'}{player.name} pulled ${'$'}{block.x} ${'$'}{block.y} ${'$'}{block.z} ${'$'}{isPowered}`));
+                world.afterEvents.weatherChange.subscribe(({ previousWeather, newWeather, dimension }) =>
+                    world.sendMessage(`weather ${'$'}{previousWeather} to ${'$'}{newWeather === WeatherType.Thunder ? 'thunder' : newWeather} over ${'$'}{dimension.id}`));
+            """.trimIndent(),
+        )
+
+        plugins.selectedSlot(steve, 0, 4, PluginItem("minecraft:bow", 1))
+        plugins.selectedSlot(steve, 4, 5, null)
+        assertEquals(listOf("Steve slot 0 to 4, minecraft:bow", "Steve slot 4 to 5, empty"), told().takeLast(2))
+
+        plugins.hurt(alex, 3f, "entityAttack", steve)
+        plugins.hurt(steve, 20f, "fall", null)
+        plugins.died(steve, "fall", null)
+        assertEquals(listOf("Alex hurt 3 by entityAttack from Steve", "Steve hurt 20 by fall from undefined", "Steve died of falling"), told().takeLast(3))
+
+        server.blocks[BlockPos(1, -60, 1)] = "minecraft:stone_button"
+        plugins.pushedButton(alex, BlockPos(1, -60, 1))
+        plugins.pulledLever(alex, BlockPos(2, -60, 1), powered = true)
+        assertEquals(listOf("Alex pushed minecraft:stone_button in minecraft:overworld", "Alex pulled 2 -60 1 true"), told().takeLast(2))
+
+        plugins.weatherChanged("", "Clear", "Thunder")
+        assertEquals("weather Clear to thunder over minecraft:overworld", told().last())
     }
 
     @Test

@@ -22,6 +22,8 @@ import org.graalvm.polyglot.proxy.ProxyExecutable
 import org.graalvm.polyglot.proxy.ProxyObject
 import org.koremc.WorldOptions
 import org.koremc.parse
+import org.koremc.protocol.GameMode
+import org.koremc.title
 import org.koremc.world.BlockPos
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
@@ -536,6 +538,49 @@ class Plugins private constructor(
     override fun placed(player: PluginPlayer, pos: BlockPos, block: String) =
         after(player.worldName, "playerPlaceBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos))))
 
+    override fun changingGameMode(player: PluginPlayer, from: GameMode, to: GameMode) = before(player.worldName, "playerGameModeChange", gameModes(player, from, to))
+
+    override fun changedGameMode(player: PluginPlayer, from: GameMode, to: GameMode) = after(player.worldName, "playerGameModeChange", gameModes(player, from, to))
+
+    override fun interactingWithBlock(player: PluginPlayer, pos: BlockPos, click: BlockClick, item: PluginItem?) =
+        before(player.worldName, "playerInteractWithBlock", JsonObject(blockClick(player, pos, click) + listOfNotNull(item?.let { "itemStack" to itemRef(it) })))
+
+    override fun interactedWithBlock(player: PluginPlayer, pos: BlockPos, click: BlockClick, before: PluginItem?, item: PluginItem?) = after(
+        player.worldName, "playerInteractWithBlock",
+        JsonObject(blockClick(player, pos, click) + listOfNotNull(before?.let { "beforeItemStack" to itemRef(it) }, item?.let { "itemStack" to itemRef(it) })),
+    )
+
+    override fun usingItem(player: PluginPlayer, item: PluginItem) = before(player.worldName, "itemUse", JsonObject(mapOf("source" to playerRef(player), "itemStack" to itemRef(item))))
+
+    override fun usedItem(player: PluginPlayer, item: PluginItem) = after(player.worldName, "itemUse", JsonObject(mapOf("source" to playerRef(player), "itemStack" to itemRef(item))))
+
+    override fun selectedSlot(player: PluginPlayer, from: Int, to: Int, item: PluginItem?) = after(
+        player.worldName, "playerHotbarSelectedSlotChange",
+        JsonObject(
+            mapOf("player" to playerRef(player), "previousSlotSelected" to JsonPrimitive(from), "newSlotSelected" to JsonPrimitive(to)) +
+                listOfNotNull(item?.let { "itemStack" to itemRef(it) }),
+        ),
+    )
+
+    override fun hurt(player: PluginPlayer, damage: Float, cause: String, by: PluginPlayer?) = after(
+        player.worldName, "entityHurt",
+        JsonObject(mapOf("hurtEntity" to playerRef(player), "damage" to JsonPrimitive(damage), "damageSource" to damageSource(cause, by))),
+    )
+
+    override fun died(player: PluginPlayer, cause: String, by: PluginPlayer?) =
+        after(player.worldName, "entityDie", JsonObject(mapOf("deadEntity" to playerRef(player), "damageSource" to damageSource(cause, by))))
+
+    override fun pushedButton(player: PluginPlayer, pos: BlockPos) =
+        after(player.worldName, "buttonPush", JsonObject(mapOf("source" to playerRef(player), "block" to blockRef(pos), "dimension" to OVERWORLD)))
+
+    override fun pulledLever(player: PluginPlayer, pos: BlockPos, powered: Boolean) = after(
+        player.worldName, "leverAction",
+        JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos), "dimension" to OVERWORLD, "isPowered" to JsonPrimitive(powered))),
+    )
+
+    override fun weatherChanged(world: String, from: String, to: String) =
+        after(world, "weatherChange", JsonObject(mapOf("dimension" to OVERWORLD, "previousWeather" to JsonPrimitive(from), "newWeather" to JsonPrimitive(to))))
+
     /** Fires the before event [name] at each plugin of the world [world] in turn, each seeing whether those before cancelled it. Returns whether it goes ahead. */
     private fun before(world: String, name: String, payload: JsonObject): Boolean {
         val text = payload.toString()
@@ -548,6 +593,20 @@ class Plugins private constructor(
     }
 
     private fun idAndName(entityId: Long, name: String) = JsonObject(mapOf("playerId" to JsonPrimitive(entityId.toString()), "playerName" to JsonPrimitive(name)))
+
+    private fun gameModes(player: PluginPlayer, from: GameMode, to: GameMode) =
+        JsonObject(mapOf("player" to playerRef(player), "fromGameMode" to JsonPrimitive(from.title), "toGameMode" to JsonPrimitive(to.title)))
+
+    private fun blockClick(player: PluginPlayer, pos: BlockPos, click: BlockClick) = mapOf(
+        "player" to playerRef(player),
+        "block" to blockRef(pos),
+        "blockFace" to JsonPrimitive(click.face),
+        "faceLocation" to vectorOf(click.faceLocation),
+        "isFirstEvent" to JsonPrimitive(click.first),
+    )
+
+    private fun damageSource(cause: String, by: PluginPlayer?) =
+        JsonObject(mapOf("cause" to JsonPrimitive(cause)) + listOfNotNull(by?.let { "damagingEntity" to playerRef(it) }))
 
     private fun chat(player: PluginPlayer, message: String) = JsonObject(mapOf("sender" to playerRef(player), "message" to JsonPrimitive(message)))
 

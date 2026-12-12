@@ -996,6 +996,58 @@ export class EntityType {
 }
 
 /**
+ * Some of an item, as Script API's `ItemStack`: what it is, how many, and
+ * its name, if it was given one. Events give a copy of what a player held,
+ * so changing it changes no one's items.
+ */
+export class ItemStack {
+    /**
+     * @remarks
+     * Some of the item `itemType` names, `amount` of it.
+     *
+     * @param itemType
+     * The item, by its name, like `diamond` or `minecraft:diamond`, or its
+     * {@link ItemType}.
+     * @param amount
+     * How many, 1 to 255. One, if left out.
+     * @throws {@link ArgumentOutOfBoundsError}
+     * For an amount outside 1 to 255.
+     */
+    constructor(itemType: ItemType | string, amount?: number);
+    /**
+     * @remarks
+     * The kind of item it is.
+     */
+    readonly type: ItemType;
+    /**
+     * @remarks
+     * The game's name for the item, like `minecraft:diamond`.
+     */
+    readonly typeId: string;
+    /**
+     * @remarks
+     * How many, 1 to 255.
+     *
+     * @throws {@link ArgumentOutOfBoundsError}
+     * When set outside 1 to 255.
+     */
+    amount: number;
+    /**
+     * @remarks
+     * The name it was given, as on an anvil, or undefined for none.
+     *
+     * @throws {@link ArgumentOutOfBoundsError}
+     * When set longer than 255 characters.
+     */
+    nameTag?: string;
+    /**
+     * @remarks
+     * A copy of it.
+     */
+    clone(): ItemStack;
+}
+
+/**
  * A kind of block, as a block in the world is one of.
  */
 export class BlockPermutation {
@@ -1116,6 +1168,258 @@ export class Dimension {
      * Runs `commandString` as the server, as the console does.
      */
     runCommand(commandString: string): CommandResult;
+}
+
+/**
+ * The six ways a block faces, as a click on one says which face it was, by
+ * the same values as Script API's `Direction`.
+ */
+export enum Direction {
+    /**
+     * @remarks
+     * Its bottom.
+     */
+    Down = 'Down',
+    /**
+     * @remarks
+     * Its side facing east, towards positive x.
+     */
+    East = 'East',
+    /**
+     * @remarks
+     * Its side facing north, towards negative z.
+     */
+    North = 'North',
+    /**
+     * @remarks
+     * Its side facing south, towards positive z.
+     */
+    South = 'South',
+    /**
+     * @remarks
+     * Its top.
+     */
+    Up = 'Up',
+    /**
+     * @remarks
+     * Its side facing west, towards negative x.
+     */
+    West = 'West',
+}
+
+/**
+ * The world's weather, by the same values as Script API's `WeatherType`.
+ */
+export enum WeatherType {
+    /**
+     * @remarks
+     * No rain.
+     */
+    Clear = 'Clear',
+    /**
+     * @remarks
+     * Rain, or snow where it's cold.
+     */
+    Rain = 'Rain',
+    /**
+     * @remarks
+     * Rain with thunder and lightning.
+     */
+    Thunder = 'Thunder',
+}
+
+/**
+ * What hurt someone, by the same values as Script API's
+ * `EntityDamageCause`. Kore gives the ones its damage has; the rest are
+ * there for code shared with Script API.
+ */
+export enum EntityDamageCause {
+    /**
+     * @remarks
+     * A falling anvil.
+     */
+    anvil = 'anvil',
+    /**
+     * @remarks
+     * An explosion nobody set off, like TNT lit by redstone, or a respawn
+     * anchor used outside the Nether.
+     */
+    blockExplosion = 'blockExplosion',
+    /**
+     * @remarks
+     * Standing in a campfire.
+     */
+    campfire = 'campfire',
+    /**
+     * @remarks
+     * A charging attack.
+     */
+    charging = 'charging',
+    /**
+     * @remarks
+     * Touching something that pricks, like a cactus or a sweet berry bush.
+     */
+    contact = 'contact',
+    /**
+     * @remarks
+     * Running out of air under water.
+     */
+    drowning = 'drowning',
+    /**
+     * @remarks
+     * A hit from a player or a mob.
+     */
+    entityAttack = 'entityAttack',
+    /**
+     * @remarks
+     * An explosion something set off.
+     */
+    entityExplosion = 'entityExplosion',
+    /**
+     * @remarks
+     * Falling.
+     */
+    fall = 'fall',
+    /**
+     * @remarks
+     * A falling block.
+     */
+    fallingBlock = 'fallingBlock',
+    /**
+     * @remarks
+     * Standing in fire.
+     */
+    fire = 'fire',
+    /**
+     * @remarks
+     * Burning, after leaving the fire.
+     */
+    fireTick = 'fireTick',
+    /**
+     * @remarks
+     * A firework going off.
+     */
+    fireworks = 'fireworks',
+    /**
+     * @remarks
+     * Flying into a wall with elytra.
+     */
+    flyIntoWall = 'flyIntoWall',
+    /**
+     * @remarks
+     * Freezing in powder snow.
+     */
+    freezing = 'freezing',
+    /**
+     * @remarks
+     * Lava.
+     */
+    lava = 'lava',
+    /**
+     * @remarks
+     * A lightning bolt.
+     */
+    lightning = 'lightning',
+    /**
+     * @remarks
+     * A mace's smash attack.
+     */
+    maceSmash = 'maceSmash',
+    /**
+     * @remarks
+     * Magic, like a potion of harming.
+     */
+    magic = 'magic',
+    /**
+     * @remarks
+     * Standing on a magma block.
+     */
+    magma = 'magma',
+    /**
+     * @remarks
+     * Nothing in particular.
+     */
+    none = 'none',
+    /**
+     * @remarks
+     * Damage set straight, overriding the rest.
+     */
+    override = 'override',
+    /**
+     * @remarks
+     * Being crushed by a piston.
+     */
+    piston = 'piston',
+    /**
+     * @remarks
+     * Something thrown or shot, like an arrow, a trident or a snowball.
+     */
+    projectile = 'projectile',
+    /**
+     * @remarks
+     * A goat's ram.
+     */
+    ramAttack = 'ramAttack',
+    /**
+     * @remarks
+     * Being killed outright, as by `/kill`.
+     */
+    selfDestruct = 'selfDestruct',
+    /**
+     * @remarks
+     * A warden's sonic boom.
+     */
+    sonicBoom = 'sonicBoom',
+    /**
+     * @remarks
+     * Standing in a soul campfire.
+     */
+    soulCampfire = 'soulCampfire',
+    /**
+     * @remarks
+     * A falling stalactite.
+     */
+    stalactite = 'stalactite',
+    /**
+     * @remarks
+     * Landing on a stalagmite.
+     */
+    stalagmite = 'stalagmite',
+    /**
+     * @remarks
+     * Starving.
+     */
+    starve = 'starve',
+    /**
+     * @remarks
+     * Being stuck inside a block.
+     */
+    suffocation = 'suffocation',
+    /**
+     * @remarks
+     * Killing oneself.
+     */
+    suicide = 'suicide',
+    /**
+     * @remarks
+     * Being too hot or too cold, as a snow golem in a warm biome.
+     */
+    temperature = 'temperature',
+    /**
+     * @remarks
+     * A prick from the Thorns of armour that was hit.
+     */
+    thorns = 'thorns',
+    /**
+     * @remarks
+     * Falling out of the world.
+     */
+    void = 'void',
+    /**
+     * @remarks
+     * The Wither effect.
+     */
+    wither = 'wither',
 }
 
 /**
@@ -2496,6 +2800,327 @@ export interface PlayerLeaveAfterEvent {
 }
 
 /**
+ * What hurt someone.
+ */
+export interface EntityDamageSource {
+    /**
+     * @remarks
+     * What it was.
+     */
+    readonly cause: EntityDamageCause;
+    /**
+     * @remarks
+     * The player who did it, if it was one. Mobs aren't given, so far.
+     */
+    readonly damagingEntity?: Player;
+}
+
+/**
+ * A player who was hurt.
+ */
+export interface EntityHurtAfterEvent {
+    /**
+     * @remarks
+     * The player hurt. Only players, so far.
+     */
+    readonly hurtEntity: Player;
+    /**
+     * @remarks
+     * How much health they lost, in half hearts, after their armour.
+     */
+    readonly damage: number;
+    /**
+     * @remarks
+     * What hurt them.
+     */
+    readonly damageSource: EntityDamageSource;
+}
+
+/**
+ * A player who died.
+ */
+export interface EntityDieAfterEvent {
+    /**
+     * @remarks
+     * The player who died. Only players, so far.
+     */
+    readonly deadEntity: Player;
+    /**
+     * @remarks
+     * What killed them.
+     */
+    readonly damageSource: EntityDamageSource;
+}
+
+/**
+ * A player about to change game mode.
+ */
+export interface PlayerGameModeChangeBeforeEvent {
+    /**
+     * @remarks
+     * The player changing.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * The game mode they're in.
+     */
+    readonly fromGameMode: GameMode;
+    /**
+     * @remarks
+     * The game mode they'd go into.
+     */
+    readonly toGameMode: GameMode;
+    /**
+     * @remarks
+     * Set to keep them in the game mode they're in.
+     */
+    cancel: boolean;
+}
+
+/**
+ * A player who changed game mode.
+ */
+export interface PlayerGameModeChangeAfterEvent {
+    /**
+     * @remarks
+     * The player who changed.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * The game mode they were in.
+     */
+    readonly fromGameMode: GameMode;
+    /**
+     * @remarks
+     * The game mode they're in now.
+     */
+    readonly toGameMode: GameMode;
+}
+
+/**
+ * A player about to click a block with what they hold, or their hand.
+ */
+export interface PlayerInteractWithBlockBeforeEvent {
+    /**
+     * @remarks
+     * The player clicking.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * The block clicked.
+     */
+    readonly block: Block;
+    /**
+     * @remarks
+     * The face of it clicked.
+     */
+    readonly blockFace: Direction;
+    /**
+     * @remarks
+     * Where on the block it was clicked, from its lowest north-west corner,
+     * each of x, y and z 0 to 1.
+     */
+    readonly faceLocation: Vector3;
+    /**
+     * @remarks
+     * What they hold, or undefined for nothing.
+     */
+    readonly itemStack?: ItemStack;
+    /**
+     * @remarks
+     * Whether it's the press of the button. While it's held, the click
+     * comes again and again, with this false.
+     */
+    readonly isFirstEvent: boolean;
+    /**
+     * @remarks
+     * Set to keep it from doing anything: nothing's used or placed, and
+     * the player sees the block and their items as they were.
+     */
+    cancel: boolean;
+}
+
+/**
+ * A player who clicked a block with what they hold, or their hand.
+ */
+export interface PlayerInteractWithBlockAfterEvent {
+    /**
+     * @remarks
+     * The player who clicked.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * The block clicked.
+     */
+    readonly block: Block;
+    /**
+     * @remarks
+     * The face of it clicked.
+     */
+    readonly blockFace: Direction;
+    /**
+     * @remarks
+     * Where on the block it was clicked, from its lowest north-west corner,
+     * each of x, y and z 0 to 1.
+     */
+    readonly faceLocation: Vector3;
+    /**
+     * @remarks
+     * What they held as they clicked, or undefined for nothing.
+     */
+    readonly beforeItemStack?: ItemStack;
+    /**
+     * @remarks
+     * What they hold now, which the click may have used up or changed, or
+     * undefined for nothing.
+     */
+    readonly itemStack?: ItemStack;
+    /**
+     * @remarks
+     * Whether it was the press of the button, rather than the click coming
+     * again as it's held.
+     */
+    readonly isFirstEvent: boolean;
+}
+
+/**
+ * A player about to use what they hold in the air.
+ */
+export interface ItemUseBeforeEvent {
+    /**
+     * @remarks
+     * The player using it.
+     */
+    readonly source: Player;
+    /**
+     * @remarks
+     * What they're using.
+     */
+    readonly itemStack: ItemStack;
+    /**
+     * @remarks
+     * Set to keep it from being used: nothing's eaten, thrown, drawn or put
+     * on, and the player sees their items as they were.
+     */
+    cancel: boolean;
+}
+
+/**
+ * A player who used what they hold in the air.
+ */
+export interface ItemUseAfterEvent {
+    /**
+     * @remarks
+     * The player who used it.
+     */
+    readonly source: Player;
+    /**
+     * @remarks
+     * What they used, as it was.
+     */
+    readonly itemStack: ItemStack;
+}
+
+/**
+ * A player who picked another hotbar slot to hold.
+ */
+export interface PlayerHotbarSelectedSlotChangeAfterEvent {
+    /**
+     * @remarks
+     * The player.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * The slot they held, 0 to 8.
+     */
+    readonly previousSlotSelected: number;
+    /**
+     * @remarks
+     * The slot they hold now, 0 to 8.
+     */
+    readonly newSlotSelected: number;
+    /**
+     * @remarks
+     * What's in it, or undefined for nothing.
+     */
+    readonly itemStack?: ItemStack;
+}
+
+/**
+ * A player who pushed a button.
+ */
+export interface ButtonPushAfterEvent {
+    /**
+     * @remarks
+     * The player who pushed it.
+     */
+    readonly source: Player;
+    /**
+     * @remarks
+     * The button.
+     */
+    readonly block: Block;
+    /**
+     * @remarks
+     * The dimension it's in.
+     */
+    readonly dimension: Dimension;
+}
+
+/**
+ * A player who pulled a lever.
+ */
+export interface LeverActionAfterEvent {
+    /**
+     * @remarks
+     * The player who pulled it.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * The lever.
+     */
+    readonly block: Block;
+    /**
+     * @remarks
+     * The dimension it's in.
+     */
+    readonly dimension: Dimension;
+    /**
+     * @remarks
+     * Whether it's on now, powering what it's wired to.
+     */
+    readonly isPowered: boolean;
+}
+
+/**
+ * The world's weather, which changed.
+ */
+export interface WeatherChangeAfterEvent {
+    /**
+     * @remarks
+     * The dimension whose weather it is. Every dimension of a world shares
+     * its overworld's weather.
+     */
+    readonly dimension: Dimension;
+    /**
+     * @remarks
+     * The weather it was.
+     */
+    readonly previousWeather: WeatherType;
+    /**
+     * @remarks
+     * The weather it is now.
+     */
+    readonly newWeather: WeatherType;
+}
+
+/**
  * The events that fire before something happens, which can stop it.
  */
 export class WorldBeforeEvents {
@@ -2508,10 +3133,39 @@ export class WorldBeforeEvents {
     readonly chatSend: WorldEventSignal<ChatSendBeforeEvent>;
     /**
      * @remarks
+     * A player about to use what they hold in the air: eat it, throw it,
+     * draw it, or put it on. Set `cancel` to keep it from being used.
+     */
+    readonly itemUse: WorldEventSignal<ItemUseBeforeEvent>;
+    /**
+     * @remarks
      * A player about to break a block, before it breaks.
      * Set `cancel` to keep it whole: the player sees it put back.
      */
     readonly playerBreakBlock: WorldEventSignal<PlayerBreakBlockBeforeEvent>;
+    /**
+     * @remarks
+     * A player about to change game mode, by a command or a plugin.
+     * Set `cancel` to keep them in the one they're in.
+     */
+    readonly playerGameModeChange: WorldEventSignal<PlayerGameModeChangeBeforeEvent>;
+    /**
+     * @remarks
+     * A player about to click a block: to use it, like a door or a chest,
+     * to use what they hold on it, or to place a block against it. It
+     * comes again and again while the button's held. Set `cancel` to keep
+     * the click from doing anything.
+     *
+     * @example
+     * ```ts
+     * world.beforeEvents.playerInteractWithBlock.subscribe((event) => {
+     *     if (event.block.typeId === 'minecraft:chest' && !event.player.hasTag('trusted')) {
+     *         event.cancel = true;
+     *     }
+     * });
+     * ```
+     */
+    readonly playerInteractWithBlock: WorldEventSignal<PlayerInteractWithBlockBeforeEvent>;
     /**
      * @remarks
      * A player about to leave the game, while they can still be reached.
@@ -2533,15 +3187,66 @@ export class WorldAfterEvents {
     private constructor();
     /**
      * @remarks
+     * A player pushed a button in.
+     */
+    readonly buttonPush: WorldEventSignal<ButtonPushAfterEvent>;
+    /**
+     * @remarks
      * A player sent a chat message, and everyone in the game has it.
      */
     readonly chatSend: WorldEventSignal<ChatSendAfterEvent>;
+    /**
+     * @remarks
+     * A player died, of whatever `damageSource` says. Only players, so far.
+     *
+     * @example
+     * ```ts
+     * world.afterEvents.entityDie.subscribe(({ deadEntity, damageSource }) => {
+     *     const killer = damageSource.damagingEntity;
+     *     if (killer) killer.sendMessage(`You took down ${deadEntity.name}!`);
+     * });
+     * ```
+     */
+    readonly entityDie: WorldEventSignal<EntityDieAfterEvent>;
+    /**
+     * @remarks
+     * A player was hurt, and lost `damage` health. It comes before
+     * `entityDie`, for the hurt that kills them. Only players, so far.
+     */
+    readonly entityHurt: WorldEventSignal<EntityHurtAfterEvent>;
+    /**
+     * @remarks
+     * A player used what they hold in the air: ate it, threw it, drew it,
+     * or put it on.
+     */
+    readonly itemUse: WorldEventSignal<ItemUseAfterEvent>;
+    /**
+     * @remarks
+     * A player pulled a lever, on or off, as `isPowered` says.
+     */
+    readonly leverAction: WorldEventSignal<LeverActionAfterEvent>;
     /**
      * @remarks
      * A player broke a block. Where it was is air now, and
      * `brokenBlockPermutation` says what it was.
      */
     readonly playerBreakBlock: WorldEventSignal<PlayerBreakBlockAfterEvent>;
+    /**
+     * @remarks
+     * A player changed game mode, and their client has it.
+     */
+    readonly playerGameModeChange: WorldEventSignal<PlayerGameModeChangeAfterEvent>;
+    /**
+     * @remarks
+     * A player picked another hotbar slot to hold, by scrolling, a key, or
+     * picking a block.
+     */
+    readonly playerHotbarSelectedSlotChange: WorldEventSignal<PlayerHotbarSelectedSlotChangeAfterEvent>;
+    /**
+     * @remarks
+     * A player clicked a block, and what the click does is done.
+     */
+    readonly playerInteractWithBlock: WorldEventSignal<PlayerInteractWithBlockAfterEvent>;
     /**
      * @remarks
      * A player left the game. Only their ID and name are left.
@@ -2573,6 +3278,11 @@ export class WorldAfterEvents {
      * `initialSpawn` is true, or as they respawned.
      */
     readonly playerSpawn: WorldEventSignal<PlayerSpawnAfterEvent>;
+    /**
+     * @remarks
+     * The world's weather changed, by its own cycle or `/weather`.
+     */
+    readonly weatherChange: WorldEventSignal<WeatherChangeAfterEvent>;
 }
 
 /**

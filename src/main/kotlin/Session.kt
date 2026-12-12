@@ -116,8 +116,11 @@ import org.koremc.plugin.PluginControl
 import org.koremc.plugin.JOIN_TIMEOUT_TICKS
 import org.koremc.plugin.JoinGate
 import org.koremc.plugin.NOT_ALLOWED_TO_JOIN
+import org.koremc.plugin.BlockClick
+import org.koremc.plugin.PluginItem
 import org.koremc.plugin.PluginPlayer
 import org.koremc.plugin.ServerEvents
+import org.koremc.plugin.scriptName
 import org.koremc.plugin.PluginServer
 import org.koremc.protocol.ItemUseOnEntity
 import org.koremc.protocol.MAIN_HAND
@@ -539,6 +542,7 @@ import org.koremc.world.fireworkDisplay
 import org.koremc.world.fireworkFuse
 import org.koremc.world.fireworkStars
 import org.koremc.world.furnaceKind
+import org.koremc.world.givesPower
 import org.koremc.world.goesOnLectern
 import org.koremc.world.grown
 import org.koremc.world.harvests
@@ -1736,9 +1740,16 @@ class Session(
     /** The items the client has been shown, by entity ID. */
     private val shownItems = HashSet<Long>()
 
-    /** The hotbar slot the player holds, as the client last said. */
+    /** The hotbar slot the player holds, as the client last said. Plugins hear of it changing, in the game. */
     var heldSlot = 0
-        private set
+        private set(value) {
+            val was = field
+            field = value
+            if (value != was && isInGame) events.selectedSlot(this, was, value, pluginItem(inventory.items[value]?.stack))
+        }
+
+    /** [stack] as plugins see it. */
+    private fun pluginItem(stack: ItemStack?) = stack?.let { PluginItem(it.item.name, it.count, it.customName) }
 
     /** The block a survival player is breaking, from the client tick they started, and how many ticks it takes. */
     private var breaking: Breaking? = null
@@ -2832,21 +2843,24 @@ class Session(
         val changed = mutableListOf<Int>()
         when {
             found != null && found < HOTBAR_SIZE -> heldSlot = found
+            // The slot's filled before it's held, for plugins to see what's in it.
             found != null -> {
-                heldSlot = hotbarSlotForPick()
-                items[heldSlot] = items[found].also { items[found] = items[heldSlot] }
-                changed += listOf(heldSlot, found)
+                val slot = hotbarSlotForPick()
+                items[slot] = items[found].also { items[found] = items[slot] }
+                changed += listOf(slot, found)
+                heldSlot = slot
             }
             !creative -> return
             else -> {
-                heldSlot = hotbarSlotForPick()
+                val slot = hotbarSlotForPick()
                 val free = (0 until items.size).firstOrNull { items[it] == null }
-                if (items[heldSlot] != null && free != null) {
-                    items[free] = items[heldSlot]
+                if (items[slot] != null && free != null) {
+                    items[free] = items[slot]
                     changed += free
                 }
-                items[heldSlot] = SlotStack(picked, inventory.newStackId())
-                changed += heldSlot
+                items[slot] = SlotStack(picked, inventory.newStackId())
+                changed += slot
+                heldSlot = slot
             }
         }
         send(*changed.map(::slotOf).toTypedArray(), ShowEquipment(entityId, items[heldSlot]?.stack, heldSlot))
@@ -2966,6 +2980,15 @@ class Session(
         holdUsedSlot(use.hotbarSlot)
         val held = hand[handSlot]?.takeIf { (offhandInUse || use.hotbarSlot == heldSlot) && it.stack.item.runtimeId == use.heldItem } ?: return
         if (gameMode == GameMode.SPECTATOR) return
+        // Plugins hear of it, and can stop it: the client's shown the items it may have used, or worn, as they are.
+        val item = PluginItem(held.stack.item.name, held.stack.count, held.stack.customName)
+        if (!events.usingItem(this, item)) return showAllItems()
+        useHeld(held, tick, legacyRequestId)
+        events.usedItem(this, item)
+    }
+
+    /** What the player holds, [held], used in the air, as [useInAir] has it. */
+    private fun useHeld(held: SlotStack, tick: Long?, legacyRequestId: Int) {
         if (boostMount(held.stack.item.name)) return
         armourSlotFor(held.stack.item.name)?.let { return putOn(it, held, legacyRequestId) }
         held.stack.item.food?.let { return eatFrom(held, it, tick ?: aliveTicks.toLong()) }
@@ -3616,7 +3639,28 @@ class Session(
         return held.name.endsWith("_head") || held.name.endsWith("_skull")
     }
 
+    /**
+     * A click on a block, which plugins hear of, and can stop: the block,
+     * and the one beside it something would go in, are shown as they are,
+     * and the player's items, which the client may have used. Clicks on no
+     * face, and a spectator's, they don't hear of.
+     */
     private fun onClick(use: ItemUse) {
+        val face = Face.of(use.face)
+        if (face == null || dead || gameMode == GameMode.SPECTATOR) return clickBlock(use)
+        val click = BlockClick(face.name.lowercase().replaceFirstChar(Char::uppercase), use.clickPosition, first = !use.repeated)
+        val before = pluginItem(heldStack?.takeIf { it.item.runtimeId == use.heldItem })
+        if (!events.interactingWithBlock(this, use.position, click, before)) {
+            val beside = use.position.side(face)
+            send(UpdateBlock(use.position, world.blockAt(use.position)), UpdateBlock(beside, world.blockAt(beside)))
+            showAllItems()
+            return
+        }
+        clickBlock(use)
+        events.interactedWithBlock(this, use.position, click, before, pluginItem(heldStack))
+    }
+
+    private fun clickBlock(use: ItemUse) {
         val clicked = world.stateAt(use.position)
         // A fence clicked ties the player's leads to it.
         if (clicked != null && takesLead(clicked.name) && world.features.mobs && !dead && gameMode != GameMode.SPECTATOR && tieLeads(use.position)) {
@@ -3957,6 +4001,13 @@ class Session(
             val updates = used.changed.map { UpdateBlock(it, world.blockAt(it)) }
             val sound = used.sound?.let { LevelSoundEvent(it, pos.centre, used.soundData) }
             showAround(pos, *(updates + listOfNotNull(sound)).toTypedArray())
+            // Plugins hear of a lever pulled, or a button pushed in.
+            world.stateAt(pos)?.let { now ->
+                when {
+                    now.name == "minecraft:lever" -> events.pulledLever(this, pos, now.givesPower)
+                    now.name.endsWith("button") -> events.pushedButton(this, pos)
+                }
+            }
         }
         log.debug("{} used {} at {}", player?.displayName, world.stateAt(pos)?.name, pos)
     }
@@ -6128,8 +6179,11 @@ class Session(
     /**
      * Puts the player in [mode]. The client changes what its player can do,
      * and everyone hears of it, which changes how they see the player.
+     * Plugins can stop a change to another mode. Returns whether it did.
      */
-    override fun changeGameMode(mode: GameMode) {
+    override fun changeGameMode(mode: GameMode): Boolean {
+        val was = gameMode
+        if (mode != was && !events.changingGameMode(this, was, mode)) return false
         gameMode = mode
         if (mode != GameMode.SURVIVAL) stopBreaking()
         // What a plugin let them do, or not, was for the game mode they had.
@@ -6138,6 +6192,8 @@ class Session(
         send(SetPlayerGameType(mode), abilities())
         everyone().filter { it.isInGame }.forEach { it.send(UpdatePlayerGameType(mode, entityId)) }
         log.info("{} is now in {} mode", name, mode.name.lowercase())
+        if (mode != was) events.changedGameMode(this, was, mode)
+        return true
     }
 
     /**
@@ -6813,10 +6869,12 @@ class Session(
         sendHealth()
         if (fresh) viewers().filter { it.isInGame }.forEach { it.showHurt(entityId, cause) }
         log.debug("{} was hurt by {} of {}, down to {}", name, damage, cause.name.lowercase(), vitals.health)
+        events.hurt(this, damage, cause.scriptName, by)
         if (!vitals.isDead) return true
         // The void takes a player whatever they hold.
         if (!cause.void && useTotem()) return true
         die(cause.message, killer = by?.name ?: killer, weapon = weapon?.customName)
+        events.died(this, cause.scriptName, by)
         return true
     }
 
@@ -7753,7 +7811,10 @@ class Session(
     /** Kills the player, as `/kill` does, unless they're in creative, where nothing can. Returns whether they died. */
     fun kill(): Boolean {
         if (gameMode == GameMode.CREATIVE) return false
-        if (!dead) die(DIED)
+        if (!dead) {
+            die(DIED)
+            events.died(this, "selfDestruct", null)
+        }
         return true
     }
 
@@ -9751,9 +9812,18 @@ class Sessions(
         for (home in worlds.values) sessions.values.inWorld(home).syncMaps(home.world)
         // Everyone's been shown where the water inside blocks changed.
         allWorlds().forEach { world -> world.liquidChanges.clear() }
+        // Plugins hear of each world's weather changing, by its cycle or a command.
+        for ((name, home) in worlds) {
+            val now = home.world.weather.let { if (it.thundering) "Thunder" else if (it.raining) "Rain" else "Clear" }
+            val was = weathers.put(name, now)
+            if (was != null && was != now) events.weatherChanged(name, was, now)
+        }
         // Plugins' timers run last, seeing the tick done.
         events.tick()
     }
+
+    /** Each world's weather, by its name, as plugins last heard of it. */
+    private val weathers = HashMap<String, String>()
 
     /**
      * What a plugin in the world [home] is the overworld of reaches: its

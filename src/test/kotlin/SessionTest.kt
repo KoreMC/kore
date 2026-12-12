@@ -35,6 +35,8 @@ import org.koremc.auth.XUID
 import org.koremc.auth.ecKeyPair
 import org.koremc.inventory.HOTBAR_SIZE
 import org.koremc.inventory.SlotStack
+import org.koremc.plugin.BlockClick
+import org.koremc.plugin.PluginItem
 import org.koremc.plugin.PluginPlayer
 import org.koremc.plugin.ServerEvents
 import org.koremc.protocol.ARMOUR_WINDOW
@@ -971,6 +973,51 @@ class SessionTest {
             ),
             heard,
         )
+    }
+
+    @Test
+    fun `plugins hear game mode changes, clicks, levers, hotbar slots, hurts and deaths, and can stop a change or a click`() {
+        val heard = mutableListOf<String>()
+        var allowed = false
+        events = object : ServerEvents {
+            override fun changingGameMode(player: PluginPlayer, from: GameMode, to: GameMode) = allowed.also { heard += "changing $from to $to" }
+            override fun changedGameMode(player: PluginPlayer, from: GameMode, to: GameMode) { heard += "changed $from to $to" }
+            override fun interactingWithBlock(player: PluginPlayer, pos: BlockPos, click: BlockClick, item: PluginItem?) =
+                allowed.also { heard += "clicking $pos ${click.face} ${click.faceLocation.y} ${click.first} ${item?.typeId}" }
+            override fun interactedWithBlock(player: PluginPlayer, pos: BlockPos, click: BlockClick, before: PluginItem?, item: PluginItem?) { heard += "clicked $pos" }
+            override fun pulledLever(player: PluginPlayer, pos: BlockPos, powered: Boolean) { heard += "lever $pos $powered" }
+            override fun selectedSlot(player: PluginPlayer, from: Int, to: Int, item: PluginItem?) { heard += "slot $from to $to" }
+            override fun hurt(player: PluginPlayer, damage: Float, cause: String, by: PluginPlayer?) { heard += "hurt $damage $cause" }
+            override fun died(player: PluginPlayer, cause: String, by: PluginPlayer?) { heard += "died $cause" }
+        }
+        spawn()
+
+        assertFalse(session.changeGameMode(GameMode.CREATIVE))
+        assertEquals(GameMode.SURVIVAL, session.gameMode)
+        val lever = BlockPos(1, -63, 0)
+        world[lever] = levers[0]
+        receivedPackets()
+        clientSends(placeBlock(against = lever, face = 1, slot = 0, held = 0))
+        assertEquals(levers[0], world.stateAt(lever), "a plugin stopped the click")
+        assertTrue(receivedPackets().any { it.contentEquals(UpdateBlock(lever, levers[0].networkId).encode()) }, "the client sees the lever as it was")
+
+        allowed = true
+        clientSends(placeBlock(against = lever, face = 1, slot = 0, held = 0))
+        assertEquals(levers[1], world.stateAt(lever))
+        clientSends(mobEquipment(slot = 4))
+        session.hurt(4f, DamageCause.FALL)
+        session.kill()
+        assertEquals(
+            listOf(
+                "changing SURVIVAL to CREATIVE", "clicking $lever Up 1.0 true null",
+                "clicking $lever Up 1.0 true null", "lever $lever true", "clicked $lever",
+                "slot 0 to 4", "hurt 4.0 fall", "died selfDestruct",
+            ),
+            heard,
+        )
+        heard.clear()
+        assertTrue(session.changeGameMode(GameMode.CREATIVE))
+        assertEquals(listOf("changing SURVIVAL to CREATIVE", "changed SURVIVAL to CREATIVE"), heard)
     }
 
     @Test

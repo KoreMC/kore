@@ -102,8 +102,29 @@ world.beforeEvents.playerBreakBlock.subscribe((event) => {
 | `playerLeave` | `player` | `playerId`, `playerName` |
 | `playerSpawn` | | `player`, `initialSpawn` |
 | `playerLoad` | | `player` |
+| `playerGameModeChange` | `player`, `fromGameMode`, `toGameMode`, `cancel` | `player`, `fromGameMode`, `toGameMode` |
+| `playerInteractWithBlock` | `player`, `block`, `blockFace`, `faceLocation`, `itemStack`, `isFirstEvent`, `cancel` | `player`, `block`, `blockFace`, `faceLocation`, `beforeItemStack`, `itemStack`, `isFirstEvent` |
+| `itemUse` | `source`, `itemStack`, `cancel` | `source`, `itemStack` |
+| `playerHotbarSelectedSlotChange` | | `player`, `previousSlotSelected`, `newSlotSelected`, `itemStack` |
+| `entityHurt` | | `hurtEntity`, `damage`, `damageSource` |
+| `entityDie` | | `deadEntity`, `damageSource` |
+| `buttonPush` | | `source`, `block`, `dimension` |
+| `leverAction` | | `player`, `block`, `dimension`, `isPowered` |
+| `weatherChange` | | `dimension`, `previousWeather`, `newWeather` |
 
 `playerLoad` comes last as a player joins, after `playerSpawn`, once their loading screen has closed: the moment for what they should see or feel, like a welcome or flight.
+
+`entityHurt` and `entityDie` are for players only, so far: a `damageSource` names its `cause`, and the player who did it as `damagingEntity`. Items come as an `ItemStack`, a copy of what the player held, with its `typeId`, `amount` and `nameTag`.
+
+```ts
+world.beforeEvents.playerInteractWithBlock.subscribe((event) => {
+	if (event.block.typeId === 'minecraft:chest' && !event.player.hasTag('trusted')) event.cancel = true;
+});
+
+world.afterEvents.entityDie.subscribe(({ deadEntity, damageSource }) => {
+	damageSource.damagingEntity?.sendMessage(`You took down ${deadEntity.name}!`);
+});
+```
 
 With several plugins, each sees a before event cancelled by one before it, and can set `cancel` back to `false`.
 
