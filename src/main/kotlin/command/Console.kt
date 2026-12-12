@@ -1,5 +1,6 @@
 package org.koremc.command
 
+import org.koremc.GameData
 import ch.qos.logback.classic.Level
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.AppenderBase
@@ -21,9 +22,11 @@ private val log = LoggerFactory.getLogger("Console")
 
 /**
  * The server console, which runs commands as the server's owner, from the
- * world's spawn. What it types goes to every command as `Server`.
+ * world's spawn. What it types goes to every command as `Server`. A
+ * plugin's commands run in its own world, [home] the game of its overworld;
+ * the console's run in the world players join.
  */
-class ConsoleSource(override val origin: Vec3) : CommandSource {
+class ConsoleSource(override val origin: Vec3, val home: GameData? = null) : CommandSource {
     override val name get() = "Server"
     override val permission get() = CommandPermission.OWNER
     override val yaw get() = 0f

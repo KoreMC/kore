@@ -290,6 +290,10 @@ class Commands(
                 home = source.home ?: home
                 game = home.inside(source.dimension) ?: home
             }
+            is ConsoleSource -> source.home?.let {
+                home = it.overworld
+                game = home
+            }
             else -> (source.entity as? Session)?.let {
                 home = it.home
                 game = home.inside(it.world)
@@ -335,7 +339,7 @@ class Commands(
                 if (node.callback == null) return
                 val params = valuesHere + node.optional
                 overloads += Overload(here + node.optional.map { optional(it.name, paramType(it, registered)) }, permission, cheat) {
-                    val answer = plugins.runCommand(registered, path, originOf(source), JsonArray(params.map { argument(it) }))
+                    val answer = plugins.runCommand(registered, path, originOf(source), JsonArray(params.map { argument(it) }), home.name.ifEmpty { config.level })
                     when {
                         !answer.success -> error(answer.message?.ifBlank { null } ?: "/${registered.name} failed")
                         answer.message.isNullOrEmpty() -> successes++

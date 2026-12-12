@@ -1962,7 +1962,8 @@ class Session(
                 playerPermissions = permissionLevel,
                 worldSpawn = spawn,
                 dimension = world.dimension.id,
-                worldName = config.level,
+                // The server's name, not its world's: the client keeps what it's sent here, which a move to another world can't change.
+                worldName = config.name,
                 serverVersion = config.version,
                 baseGameVersion = gameVersion.baseGameVersion,
                 blockDefinitions = game.blockDefinitions,
@@ -6054,7 +6055,7 @@ class Session(
         showSavedEffects()
         log.info("{} joined the game", player?.displayName)
         showScoreboard()
-        everyone().filter { it !== this }.forEach { it.scoreHolderCame(this) }
+        everyone().filter { it !== this && it.home === home }.forEach { it.scoreHolderCame(this) }
         announceJoin()
         events.playerSpawned(this, initial = true)
         loaded()
@@ -6549,7 +6550,10 @@ class Session(
         if (state != State.IN_GAME || dead || travelling || target === home) return false
         if (everyone().count { it.isInGame && it.home === target } >= target.maxPlayers) return false
         val from = worldName
+        val left = home
         val clientDimension = world.dimension
+        // The plugins of the world left hear them go, and those of the world they go to, them arrive.
+        events.playerLeaving(this)
         if (window != null) closeWindow(reply = true, byServer = true)
         wake()
         leaveVehicle(land = false)
@@ -6586,6 +6590,11 @@ class Session(
         tagNamesChanged()
         if (world.dimension == clientDimension) hop() else enterDimension()
         log.info("{} moved from {} to {}", identity.displayName, from, worldName)
+        // Those in the world left stop seeing their scores, and those in the world they go to start.
+        everyone().filter { it !== this && it.home === left }.forEach { it.scoreHolderWent(this) }
+        everyone().filter { it !== this && it.home === home }.forEach { it.scoreHolderCame(this) }
+        events.playerLeft(entityId, identity.displayName, from)
+        events.playerSpawned(this, initial = true)
         return true
     }
 
@@ -8223,10 +8232,10 @@ class Session(
         }
         game.players.save(identity.uuid, savedData())
         state = State.CLOSED
-        everyone().forEach { it.scoreHolderWent(this) }
+        everyone().filter { it.home === home }.forEach { it.scoreHolderWent(this) }
         // One fewer online, the share that must sleep may be fewer too.
         viewers().showSleepers(world)
-        events.playerLeft(entityId, identity.displayName)
+        events.playerLeft(entityId, identity.displayName, worldName)
         if (!announce) return log.debug("{} left as the server stopped", identity.displayName)
         log.info("{} left the game", identity.displayName)
         tellEveryone(Text(Text.TRANSLATION, LEFT, parameters = listOf(identity.displayName), needsTranslation = true))
@@ -9746,12 +9755,61 @@ class Sessions(
         events.tick()
     }
 
-    override val players: List<PluginPlayer> get() = sessions.values.filter { it.isInGame }
+    /**
+     * What a plugin in the world [home] is the overworld of reaches: its
+     * players, blocks and scoreboard, and commands run in it. Moving players
+     * between worlds reaches every world.
+     */
+    private inner class WorldServer(private val home: GameData) : PluginServer {
+        private val inGame get() = sessions.values.filter { it.isInGame }.inWorld(home)
+
+        /** Commands a plugin runs run from the middle of its world's spawn, as the console's do. */
+        private val console = ConsoleSource(home.world.spawn.let { Vec3(it.x + 0.5f, it.y.toFloat(), it.z + 0.5f) }, home)
+
+        override val players: List<PluginPlayer> get() = inGame
+
+        override val scoreboard: Scoreboard get() = home.world.scoreboard
+
+        override val worldNames: List<String> get() = worlds.keys.toList()
+
+        override fun moveToWorld(player: PluginPlayer, name: String): Boolean {
+            val target = worlds[name] ?: throw IllegalArgumentException("There's no world called $name that the server plays")
+            return (player as Session).moveToWorld(target)
+        }
+
+        override fun tellEveryone(text: Text) = inGame.forEach { it.message(text) }
+
+        override fun runCommand(line: String) = commands.run(console, line)
+
+        override fun blockAt(pos: BlockPos): String? = home.world.stateAt(pos)?.name
+
+        override fun setBlock(pos: BlockPos, name: String) {
+            require(pos.y in MIN_Y..MAX_Y) { "${pos.x}, ${pos.y}, ${pos.z} is outside the world" }
+            val state = home.world.blocks.defaultOf(name) ?: throw IllegalArgumentException("There's no block called $name")
+            val changes = home.world.fill(BlockBox(pos, pos), state).changes
+            // As /setblock shows its change: to everyone with the chunk, what broke with it dropping, and any window on it closing.
+            inGame.showAround(home.world.packetsFor(changes))
+            changes.broken.forEach { (at, broken) -> home.dropBroken(at, broken, harvested = true) }
+            val changed = (changes.broken.keys + changes.reshaped).toSet()
+            sessions.values.forEach { it.containerBroke(changed) }
+        }
+    }
+
+    /** What plugins reach of each world, by its name. */
+    private val worldServers = worlds.mapValues { (_, home) -> WorldServer(home) }
+
+    /** What plugins in the world called [name] reach, or the world players join, for a name the server doesn't play. */
+    fun pluginServer(name: String): PluginServer = worldServers[name] ?: worldServers.values.first()
+
+    // As Sessions itself, what plugins reach is the world players join.
+    private val firstServer get() = worldServers.values.first()
+
+    override val players: List<PluginPlayer> get() = firstServer.players
 
     /** Every dimension of every world. */
     private fun allWorlds() = worlds.values.flatMap { it.worlds.values }
 
-    override val scoreboard: Scoreboard get() = game.world.scoreboard
+    override val scoreboard: Scoreboard get() = firstServer.scoreboard
 
     init {
         // Players see what changes on their world's scoreboard as it does.
@@ -9766,29 +9824,17 @@ class Sessions(
         }
     }
 
-    override val worldNames: List<String> get() = worlds.keys.toList()
+    override val worldNames: List<String> get() = firstServer.worldNames
 
-    override fun moveToWorld(player: PluginPlayer, name: String): Boolean {
-        val target = worlds[name] ?: throw IllegalArgumentException("There's no world called $name that the server plays")
-        return (player as Session).moveToWorld(target)
-    }
+    override fun moveToWorld(player: PluginPlayer, name: String) = firstServer.moveToWorld(player, name)
 
-    override fun tellEveryone(text: Text) = sessions.values.filter { it.isInGame }.forEach { it.message(text) }
+    override fun tellEveryone(text: Text) = firstServer.tellEveryone(text)
 
-    override fun runCommand(line: String) = commands.run(console, line)
+    override fun runCommand(line: String) = firstServer.runCommand(line)
 
-    override fun blockAt(pos: BlockPos): String? = game.world.stateAt(pos)?.name
+    override fun blockAt(pos: BlockPos) = firstServer.blockAt(pos)
 
-    override fun setBlock(pos: BlockPos, name: String) {
-        require(pos.y in MIN_Y..MAX_Y) { "${pos.x}, ${pos.y}, ${pos.z} is outside the world" }
-        val state = game.world.blocks.defaultOf(name) ?: throw IllegalArgumentException("There's no block called $name")
-        val changes = game.world.fill(BlockBox(pos, pos), state).changes
-        // As /setblock shows its change: to everyone with the chunk, what broke with it dropping, and any window on it closing.
-        sessions.values.filter { it.isInGame }.inWorld(game).showAround(game.world.packetsFor(changes))
-        changes.broken.forEach { (at, broken) -> game.dropBroken(at, broken, harvested = true) }
-        val changed = (changes.broken.keys + changes.reshaped).toSet()
-        sessions.values.forEach { it.containerBroke(changed) }
-    }
+    override fun setBlock(pos: BlockPos, name: String) = firstServer.setBlock(pos, name)
 
     fun connect(connection: NetherNetConnection) {
         sessions[connection] = Session(

@@ -1519,7 +1519,7 @@ class PlayersTest {
             override fun chatting(player: PluginPlayer, message: String) = (message != "secret").also { heard += "chatting $message" }
             override fun chatted(player: PluginPlayer, message: String) { heard += "chatted $message" }
             override fun playerLeaving(player: PluginPlayer) { heard += "leaving ${player.name}" }
-            override fun playerLeft(entityId: Long, name: String) { heard += "left $entityId $name" }
+            override fun playerLeft(entityId: Long, name: String, world: String) { heard += "left $entityId $name" }
         }
         val steve = Client(1, "Steve", "1111")
         val alex = Client(2, "Alex", "2222")

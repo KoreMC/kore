@@ -49,9 +49,10 @@ interface PluginControl {
     /**
      * Runs [command]'s callback, for the subcommand the words of [path]
      * pick, as whoever ran it, [origin], with [arguments], as plugins are
-     * given them. A command a reload changed or took out only says so.
+     * given them, by the copy of its plugin in the [world] it runs in. A
+     * command a reload changed or took out only says so.
      */
-    fun runCommand(command: PluginCommand, path: List<String>, origin: JsonObject, arguments: JsonArray): CommandAnswer =
+    fun runCommand(command: PluginCommand, path: List<String>, origin: JsonObject, arguments: JsonArray, world: String = ""): CommandAnswer =
         CommandAnswer(false, "/${command.name}'s plugin isn't running")
 
     companion object {

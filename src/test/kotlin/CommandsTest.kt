@@ -1161,7 +1161,7 @@ class CommandsTest {
 
         override fun reload(id: String?) = emptyList<Reload>()
 
-        override fun runCommand(command: PluginCommand, path: List<String>, origin: JsonObject, arguments: JsonArray): CommandAnswer {
+        override fun runCommand(command: PluginCommand, path: List<String>, origin: JsonObject, arguments: JsonArray, world: String): CommandAnswer {
             ran += command.name to path
             this.arguments += arguments
             origins += origin

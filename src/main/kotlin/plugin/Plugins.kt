@@ -163,6 +163,15 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
     private var server: PluginServer? = null
     private val ops = PluginOps { server }
 
+    /** The world this copy of the plugin runs in, each world running its own; none before the worlds are set, as the server starts. */
+    var world: String? = null
+
+    /** The commands this copy registered, whose callbacks are its own. */
+    var commands: List<PluginCommand> = emptyList()
+
+    /** What its log lines go by: its name, and the world, for a copy in any but the one players join. */
+    var label = manifest.name
+
     /** Throws [message] as a JavaScript error, so the plugin can catch it, from code the plugin called. */
     private val thrower = context.eval("js", "(message) => { throw new Error(message); }")
 
@@ -191,10 +200,10 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
 
     /** Logs what the plugin logged at [level], by its name. */
     private fun log(level: String, text: String) = when (level) {
-        "error" -> logger.error("[{}] {}", manifest.name, text)
-        "warn" -> logger.warn("[{}] {}", manifest.name, text)
-        "debug" -> logger.debug("[{}] {}", manifest.name, text)
-        else -> logger.info("[{}] {}", manifest.name, text)
+        "error" -> logger.error("[{}] {}", label, text)
+        "warn" -> logger.warn("[{}] {}", label, text)
+        "debug" -> logger.debug("[{}] {}", label, text)
+        else -> logger.info("[{}] {}", label, text)
     }
 
     /** Runs the plugin's main file, which subscribes to what it wants. */
@@ -434,14 +443,29 @@ class Plugins private constructor(
     /** Whether a script engine's started, which it only does for a plugin. */
     internal val engineStarted get() = engine != null
 
-    override val manifests: List<PluginManifest> get() = running.map { it.manifest }
+    override val manifests: List<PluginManifest> get() = running.map { it.manifest }.distinctBy { it.id }
 
-    /** The world open, once it is, which plugins reach, those reloaded too. */
-    private var server: PluginServer? = null
+    /** What plugins reach of each world, by its name, once the worlds are open, which those reloaded reach too. */
+    private var serverOf: ((String) -> PluginServer)? = null
 
-    /** Which plugins the world played runs, by their IDs, and its name. */
-    private var runs: (String) -> Boolean = { true }
-    private var world = ""
+    /**
+     * The worlds the server plays, the one players join first, each with
+     * which plugins it runs, by their IDs. None till they're set, as the
+     * server starts, when every plugin runs once, hearing everything.
+     */
+    private var worlds: Map<String, (String) -> Boolean>? = null
+
+    /** The world players join, where they're at the door. */
+    private val firstWorld get() = worlds?.keys?.first()
+
+    /** Whether some world runs the plugin [id]. */
+    private fun runsAnywhere(id: String) = worlds?.values?.any { it(id) } ?: true
+
+    /** The worlds that run the plugin [id], in order, or none but the one copy, before the worlds are set. */
+    private fun worldsRunning(id: String): List<String?> = worlds?.filterValues { it(id) }?.keys?.toList() ?: listOf(null)
+
+    /** The copies of plugins in the world [name]: every plugin, before the worlds are set. */
+    private fun inWorld(name: String?) = running.filter { it.world == null || it.world == name }
 
     /** The ticks so far, which a plugin reloaded counts on from. */
     private var ticks = 0L
@@ -465,14 +489,18 @@ class Plugins private constructor(
         }
     }
 
-    /** Lets every plugin reach [server], the world now open. */
-    fun attach(server: PluginServer) {
-        this.server = server
-        running.forEach { it.attach(server) }
+    /** Lets every plugin reach [server], the world now open, as a test with one world has it. */
+    fun attach(server: PluginServer) = attach { server }
+
+    /** Lets each copy of a plugin reach its own world, as [serverOf] has it by the world's name, now the worlds are open. */
+    fun attach(serverOf: (String) -> PluginServer) {
+        this.serverOf = serverOf
+        running.forEach { it.attach(serverOf(it.world.orEmpty())) }
     }
 
+    /** Players at the door are heard of by the plugins of the world they'll join. */
     override fun playerJoining(gate: JoinGate) {
-        inPlugins { running.toList().forEach { it.join(gate) } }
+        inPlugins { inWorld(firstWorld).forEach { it.join(gate) } }
     }
 
     override fun tick() {
@@ -480,42 +508,43 @@ class Plugins private constructor(
         inPlugins { running.toList().forEach(Plugin::tick) }
     }
 
+    // What a player does is heard of by the plugins of the world they're in.
     override fun playerSpawned(player: PluginPlayer, initial: Boolean) =
-        after("playerSpawn", JsonObject(mapOf("player" to playerRef(player), "initialSpawn" to JsonPrimitive(initial))))
+        after(player.worldName, "playerSpawn", JsonObject(mapOf("player" to playerRef(player), "initialSpawn" to JsonPrimitive(initial))))
 
-    override fun playerLoaded(player: PluginPlayer) = after("playerLoad", JsonObject(mapOf("player" to playerRef(player))))
+    override fun playerLoaded(player: PluginPlayer) = after(player.worldName, "playerLoad", JsonObject(mapOf("player" to playerRef(player))))
 
     override fun playerLeaving(player: PluginPlayer) {
-        before("playerLeave", JsonObject(mapOf("player" to playerRef(player))))
+        before(player.worldName, "playerLeave", JsonObject(mapOf("player" to playerRef(player))))
     }
 
-    override fun playerLeft(entityId: Long, name: String) = after("playerLeave", idAndName(entityId, name))
+    override fun playerLeft(entityId: Long, name: String, world: String) = after(world, "playerLeave", idAndName(entityId, name))
 
-    override fun chatting(player: PluginPlayer, message: String) = before("chatSend", chat(player, message))
+    override fun chatting(player: PluginPlayer, message: String) = before(player.worldName, "chatSend", chat(player, message))
 
-    override fun chatted(player: PluginPlayer, message: String) = after("chatSend", chat(player, message))
+    override fun chatted(player: PluginPlayer, message: String) = after(player.worldName, "chatSend", chat(player, message))
 
     override fun breaking(player: PluginPlayer, pos: BlockPos, block: String) =
-        before("playerBreakBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos))))
+        before(player.worldName, "playerBreakBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos))))
 
     override fun broke(player: PluginPlayer, pos: BlockPos, block: String) =
-        after("playerBreakBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos), "brokenBlockPermutation" to permutationRef(block))))
+        after(player.worldName, "playerBreakBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos), "brokenBlockPermutation" to permutationRef(block))))
 
     override fun placing(player: PluginPlayer, pos: BlockPos, block: String, replaced: String) =
-        before("playerPlaceBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos), "permutationToPlace" to permutationRef(block))))
+        before(player.worldName, "playerPlaceBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos), "permutationToPlace" to permutationRef(block))))
 
     override fun placed(player: PluginPlayer, pos: BlockPos, block: String) =
-        after("playerPlaceBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos))))
+        after(player.worldName, "playerPlaceBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos))))
 
-    /** Fires the before event [name] at each plugin in turn, each seeing whether those before cancelled it. Returns whether it goes ahead. */
-    private fun before(name: String, payload: JsonObject): Boolean {
+    /** Fires the before event [name] at each plugin of the world [world] in turn, each seeing whether those before cancelled it. Returns whether it goes ahead. */
+    private fun before(world: String, name: String, payload: JsonObject): Boolean {
         val text = payload.toString()
-        return inPlugins { !running.toList().fold(false) { cancelled, plugin -> plugin.fire(name, before = true, text, cancelled) } }
+        return inPlugins { !inWorld(world).fold(false) { cancelled, plugin -> plugin.fire(name, before = true, text, cancelled) } }
     }
 
-    private fun after(name: String, payload: JsonObject) {
+    private fun after(world: String, name: String, payload: JsonObject) {
         val text = payload.toString()
-        inPlugins { running.toList().forEach { it.fire(name, before = false, text) } }
+        inPlugins { inWorld(world).forEach { it.fire(name, before = false, text) } }
     }
 
     private fun idAndName(entityId: Long, name: String) = JsonObject(mapOf("playerId" to JsonPrimitive(entityId.toString()), "playerName" to JsonPrimitive(name)))
@@ -529,12 +558,17 @@ class Plugins private constructor(
             commands = event.commandRegistry.registered
             live.clear()
             commands.forEach { live[it.name] = it }
+            running.forEach { plugin -> plugin.commands = commands.filter { it.plugin == plugin.manifest.id } }
         }
     }
 
-    override fun runCommand(command: PluginCommand, path: List<String>, origin: JsonObject, arguments: JsonArray): CommandAnswer {
-        val plugin = running.find { it.manifest.id == command.plugin } ?: return CommandAnswer(false, "/${command.name}'s plugin, ${command.plugin}, isn't running")
-        val now = live[command.name]?.takeIf { it.plugin == command.plugin }
+    override fun runCommand(command: PluginCommand, path: List<String>, origin: JsonObject, arguments: JsonArray, world: String): CommandAnswer {
+        // The copy in the world the command runs in runs it.
+        val plugin = inWorld(world).find { it.manifest.id == command.plugin } ?: return CommandAnswer(
+            false,
+            if (running.any { it.manifest.id == command.plugin }) "/${command.name}'s plugin, ${command.plugin}, doesn't run in $world" else "/${command.name}'s plugin, ${command.plugin}, isn't running",
+        )
+        val now = plugin.commands.find { it.name == command.name }
             ?: return CommandAnswer(false, "/${command.name} was taken out of ${plugin.manifest.name} as it reloaded: restart the server to see it go")
         if (!now.sameAs(command)) return CommandAnswer(false, "/${command.name} changed as ${plugin.manifest.name} reloaded: restart the server to use it")
         val callback = now.root.at(path)?.callback ?: return CommandAnswer(false, "/${command.name} has nothing to run there")
@@ -559,30 +593,71 @@ class Plugins private constructor(
         }
         live.entries.removeIf { it.value.plugin == plugin.manifest.id }
         registry.registered.forEach { live[it.name] = it }
+        plugin.commands = registry.registered
         return changes(commands.filter { it.plugin == plugin.manifest.id }, registry.registered)
     }
 
-    /** Stops the plugins [runs] says don't run, by their IDs, as the world played names those that do. A reload keeps to them too. */
-    fun keepOnly(runs: (String) -> Boolean, world: String) {
-        this.runs = runs
-        this.world = world
-        val stopped = running.filter { !runs(it.manifest.id) }
-        stopped.forEach { plugin ->
+    /**
+     * Runs the plugins in [worlds], the worlds the server plays, the one
+     * players join first, each with which plugins it runs, by their IDs:
+     * each world runs a copy of its own of each, as Basalt's worlds run
+     * engines of their own. The world players join keeps the copies the
+     * server started with, of those it runs; every other world starts its
+     * own, which hear the startup event again, its worlds let be, for their
+     * commands' callbacks. A plugin no world runs stops, and its commands go.
+     */
+    fun runIn(worlds: Map<String, (String) -> Boolean>) {
+        require(worlds.isNotEmpty()) { "Plugins run in a world at least" }
+        this.worlds = worlds
+        val first = worlds.keys.first()
+        val started = running.toList()
+        running.clear()
+        for (plugin in started) {
+            if (worlds.getValue(first)(plugin.manifest.id)) {
+                plugin.world = first
+                running += plugin
+                continue
+            }
             plugin.close()
-            log.info("Stopped {}: the world \"{}\" doesn't run it", plugin.manifest.name, world)
+            if (!runsAnywhere(plugin.manifest.id)) log.info("Stopped {}: no world runs it", plugin.manifest.name)
         }
-        running -= stopped.toSet()
-        // Their commands aren't the world's either.
-        commands = commands.filter { command -> stopped.none { it.manifest.id == command.plugin } }
-        live.entries.removeIf { entry -> stopped.any { it.manifest.id == entry.value.plugin } }
+        for ((world, runsHere) in worlds.entries.drop(1)) {
+            for (plugin in started.filter { runsHere(it.manifest.id) }) {
+                try {
+                    val copy = start(plugin.manifest, plugin.folder, world)
+                    copy.commands = registeredBy(copy)
+                    running += copy
+                } catch (e: PluginException) {
+                    log.error("{}, in {}", e.message, world)
+                }
+            }
+        }
+        // Their commands aren't any world's either.
+        commands = commands.filter { runsAnywhere(it.plugin) }
+        live.entries.removeIf { !runsAnywhere(it.value.plugin) }
     }
 
-    /** Starts the plugin [manifest] describes, from [folder], reaching the world if it's open. */
-    private fun start(manifest: PluginManifest, folder: Path): Plugin {
+    /** The startup event, fired at [copy], a plugin started for another world, which registers the commands it runs, its worlds let be. */
+    private fun registeredBy(copy: Plugin): List<PluginCommand> {
+        val registry = CommandRegistry()
+        val worlds = WorldRegistry(ignoring = true)
+        try {
+            inPlugins { copy.startup(worlds, registry) }
+        } finally {
+            worlds.close()
+            registry.close()
+        }
+        return registry.registered
+    }
+
+    /** Starts the plugin [manifest] describes, from [folder], in [world], reaching it if it's open. */
+    private fun start(manifest: PluginManifest, folder: Path, world: String? = null): Plugin {
         val engine = engine ?: newEngine().also { engine = it }
         val compiler = compiler ?: PluginCompiler(engine).also { compiler = it }
         val plugin = Plugin(manifest, folder, engine, compiler, ticks)
-        server?.let(plugin::attach)
+        plugin.world = world
+        if (world != null && world != firstWorld) plugin.label = "${manifest.name} in $world"
+        serverOf?.let { plugin.attach(it(world.orEmpty())) }
         try {
             inPlugins { plugin.start() }
         } catch (e: PluginException) {
@@ -602,41 +677,51 @@ class Plugins private constructor(
         if (wanted != null && found.none { wants(byFolder[it.folder], it.manifest) } && running.none { it.manifest.id == wanted }) {
             throw PluginException("There's no plugin called \"$wanted\" in ${directory.fileName}")
         }
-        if (wanted != null && found.any { it.manifest?.id == wanted } && !runs(wanted)) {
-            throw PluginException("The world \"$world\" doesn't run $wanted: its config.json names the plugins it runs")
+        if (wanted != null && found.any { it.manifest?.id == wanted } && !runsAnywhere(wanted)) {
+            throw PluginException("No world runs $wanted: a world's config.json names the plugins it runs")
         }
 
         val outcomes = mutableListOf<Reload>()
         val next = mutableListOf<Plugin>()
         for (each in found) {
-            val old = byFolder[each.folder]
+            // Every world's copy of it, the first standing for them all.
+            val olds = running.filter { it.folder == each.folder }
+            val old = olds.firstOrNull()
             val manifest = each.manifest
             if (!wants(old, manifest)) {
-                old?.let(next::add)
+                next += olds
                 continue
             }
             when {
                 manifest == null -> {
-                    old?.let(next::add)
+                    next += olds
                     val (shownId, shownName) = old?.manifest?.let { it.id to it.name } ?: (each.folder.name to each.folder.name)
                     outcomes += Reload(shownId, shownName, old?.manifest?.version.orEmpty(), Reload.Outcome.FAILED, each.problem.orEmpty())
                 }
-                // One the world doesn't run, that was running, stops as the rest are seen to.
-                !runs(manifest.id) -> Unit
+                // One no world runs, that was running, stops as the rest are seen to.
+                !runsAnywhere(manifest.id) -> Unit
                 else -> try {
-                    val plugin = start(manifest, each.folder)
-                    next += plugin
-                    // The old copy's commands go with it, unless the new one has them.
+                    // A copy for each world that runs it, all or none.
+                    val copies = mutableListOf<Plugin>()
+                    try {
+                        for (world in worldsRunning(manifest.id)) copies += start(manifest, each.folder, world)
+                    } catch (e: PluginException) {
+                        copies.forEach(Plugin::close)
+                        throw e
+                    }
+                    next += copies
+                    // The old copies' commands go with them, unless the new ones have them.
                     if (old != null && old.manifest.id != manifest.id) live.entries.removeIf { it.value.plugin == old.manifest.id }
-                    val changed = restart(plugin)
+                    val changed = copies.map(::restart).first()
                     outcomes += Reload(manifest.id, manifest.name, manifest.version, if (old != null) Reload.Outcome.RELOADED else Reload.Outcome.LOADED, changes = changed)
                 } catch (e: PluginException) {
-                    old?.let(next::add)
+                    next += olds
                     outcomes += Reload(manifest.id, manifest.name, manifest.version, Reload.Outcome.FAILED, e.message.orEmpty())
                 }
             }
         }
-        // Those whose folders have gone, or whose world doesn't run them now, stop; any other not reloaded carries on.
+        // Those whose folders have gone, or that no world runs now, stop, said once for all their copies; any other not reloaded carries on.
+        val stopped = HashSet<Path>()
         for (plugin in running) {
             val replaced = plugin !in next && next.any { it.folder == plugin.folder }
             when {
@@ -645,8 +730,8 @@ class Plugins private constructor(
                 wants(plugin, null) -> {
                     plugin.close()
                     live.entries.removeIf { it.value.plugin == plugin.manifest.id }
-                    val why = if (found.any { it.folder == plugin.folder }) "the world \"$world\" doesn't run it" else "its folder is gone"
-                    outcomes += Reload(plugin.manifest.id, plugin.manifest.name, plugin.manifest.version, Reload.Outcome.STOPPED, why)
+                    val why = if (found.any { it.folder == plugin.folder }) "no world runs it" else "its folder is gone"
+                    if (stopped.add(plugin.folder)) outcomes += Reload(plugin.manifest.id, plugin.manifest.name, plugin.manifest.version, Reload.Outcome.STOPPED, why)
                 }
                 else -> next += plugin
             }

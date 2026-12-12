@@ -37,7 +37,7 @@ private class FakePlayer(override val entityId: Long, override val name: String)
 
     override fun addTag(tag: String) = tags.add(tag)
 
-    override val worldName = "Bedrock level"
+    override var worldName = "Bedrock level"
 
     /** Where they were sent, by address and port. */
     val transferred = mutableListOf<Pair<String, Int>>()
@@ -408,15 +408,58 @@ class PluginApiTest {
     }
 
     @Test
-    fun `a reload keeps to the plugins the world runs`() {
+    fun `a reload keeps to the plugins the worlds run`() {
         val plugins = load("kept" to echo("kept"), "other" to echo("other"))
-        plugins.keepOnly({ it == "kept" }, "Lobby")
+        plugins.runIn(mapOf("Lobby" to { it == "kept" }))
         write("kept", echo("kept again"))
 
         assertEquals(listOf(Reload("kept", "kept", "1.0.0", Reload.Outcome.RELOADED)), plugins.reload())
         assertEquals(listOf("kept"), plugins.manifests.map { it.id })
         val refused = runCatching { plugins.reload("other") }.exceptionOrNull()
-        assertTrue(refused is PluginException && "Lobby" in refused.message!!, "$refused")
+        assertTrue(refused is PluginException && "No world runs other" in refused.message!!, "$refused")
+    }
+
+    @Test
+    fun `each world runs its own copy of the plugins it names, which hears and reaches only that world`() {
+        val arena = FakeServer(mutableListOf())
+        val counter = """
+            import { system, world } from '@kore-bds/core';
+            let heard = 0;
+            system.beforeEvents.startup.subscribe(({ commandRegistry }) => {
+                commandRegistry.registerCommand({ name: 'kore:count', description: 'Counts' }, () => ({ message: 'heard ' + heard }));
+            });
+            world.afterEvents.chatSend.subscribe(({ sender }) => {
+                heard++;
+                world.sendMessage(sender.name + ' ' + heard + ' of ' + world.getPlayers().map((p) => p.name).join(','));
+            });
+        """.trimIndent()
+        val plugins = load("both" to counter, "lobby" to echo("lobby"), "nowhere" to echo("nowhere"))
+        startUp(plugins)
+        plugins.runIn(linkedMapOf("Bedrock level" to { id: String -> id != "nowhere" }, "arena" to { id: String -> id == "both" }))
+        plugins.attach { name -> if (name == "arena") arena else server }
+        alex.worldName = "arena"
+        server.players.remove(alex)
+        arena.players += alex
+        fun count(world: String) = plugins.runCommand(plugins.commands.single(), emptyList(), JsonObject(mapOf("sourceType" to JsonPrimitive("Server"))), JsonArray(emptyList()), world).message
+
+        plugins.chatted(steve, "hi")
+        plugins.chatted(alex, "hi")
+        plugins.chatted(steve, "again")
+
+        assertEquals(listOf("Steve 1 of Steve", "lobby", "Steve 2 of Steve", "lobby"), told())
+        assertEquals(listOf("Alex 1 of Alex"), arena.told.map { it.message })
+        assertEquals("heard 2", count("Bedrock level"))
+        assertEquals("heard 1", count("arena"))
+        assertEquals(listOf("both", "lobby"), plugins.manifests.map { it.id })
+        assertEquals(listOf("kore:count"), plugins.commands.map { it.name }, "the commands of a plugin no world runs go")
+
+        // A reload starts every world's copy afresh, said once.
+        assertEquals(listOf(Reload("both", "both", "0.0.0", Reload.Outcome.RELOADED)), plugins.reload("both"))
+        plugins.chatted(alex, "back")
+        assertEquals(listOf("Alex 1 of Alex", "Alex 1 of Alex"), arena.told.map { it.message })
+        assertEquals("heard 0", count("Bedrock level"))
+        val refused = runCatching { plugins.reload("nowhere") }.exceptionOrNull()
+        assertTrue(refused is PluginException && "No world runs nowhere" in refused.message!!, "$refused")
     }
 
     @Test

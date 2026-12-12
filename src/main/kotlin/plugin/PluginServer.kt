@@ -199,7 +199,9 @@ interface ServerEvents {
     /** A player who joined has finished loading: their loading screen has closed, and they see and play in the world. */
     fun playerLoaded(player: PluginPlayer) {}
     fun playerLeaving(player: PluginPlayer) {}
-    fun playerLeft(entityId: Long, name: String) {}
+
+    /** A player, by their [entityId] and [name], left the [world], for another or the server. */
+    fun playerLeft(entityId: Long, name: String, world: String = "") {}
 
     /** A player about to say [message] in chat. Returns whether they may. */
     fun chatting(player: PluginPlayer, message: String): Boolean = true

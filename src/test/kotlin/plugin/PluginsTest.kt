@@ -189,11 +189,11 @@ class PluginsTest {
     }
 
     @Test
-    fun `plugins the world played doesn't name stop`() {
+    fun `plugins no world played names stop`() {
         plugin("kept", files = mapOf("src/index.ts" to "export {};"))
         plugin("dropped", files = mapOf("src/index.ts" to "export {};"))
         startUp()
-        loaded!!.keepOnly(WorldConfig(plugins = listOf("kept"))::runsPlugin, "Bedrock level")
+        loaded!!.runIn(mapOf("Bedrock level" to WorldConfig(plugins = listOf("kept"))::runsPlugin))
         assertEquals(listOf("kept"), loaded!!.all.map { it.manifest.id })
         assertNull(loaded!!.all.find { it.manifest.id == "dropped" })
     }

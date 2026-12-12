@@ -417,7 +417,22 @@ class SessionTest {
 
     @Test
     fun `a player moved to another world is saved in the one they leave, and arrives as they left the new one, by a dimension between`() {
+        val heard = mutableListOf<String>()
+        events = object : ServerEvents {
+            override fun playerLeaving(player: PluginPlayer) {
+                heard += "leaving ${player.worldName}"
+            }
+
+            override fun playerLeft(entityId: Long, name: String, world: String) {
+                heard += "left $world"
+            }
+
+            override fun playerSpawned(player: PluginPlayer, initial: Boolean) {
+                heard += "spawned ${player.worldName} $initial"
+            }
+        }
         spawn()
+        heard.clear()
         session.give(ItemStack(apple))
         val arenaSaves = HashMap<UUID, NbtMap>()
         val arena = otherWorld("arena", arenaSaves)
@@ -436,6 +451,7 @@ class SessionTest {
         assertEquals(listOf("minecraft:iron_sword"), session.inventory.items.contents().mapNotNull { it?.stack?.item?.name })
         assertNear(Vec3(3.5f, -63f, 3.5f), session.feet)
         assertEquals(known, session.uniqueId, "the client knows them by the one it does")
+        assertEquals(listOf("leaving Bedrock level", "left Bedrock level", "spawned arena true"), heard, "the plugins of each world hear of it")
         // Both worlds' overworlds, so the client goes by the Nether first, and into the overworld once it's acked.
         val there = Vec3(3.5f, -61.38f, 3.5f)
         val packets = receivedPackets().map { it.toList() }
@@ -586,6 +602,8 @@ class SessionTest {
         assertEquals(0x0B, startGame[0].toInt())
         assertEquals(0x0E, startGame[1].toInt()) // Entity ID 7, zigzagged
         assertTrue("minecraft:white_wool_stairs" in startGame.decodeToString()) // The block definitions are in there
+        // The server's name, not the world's, which no packet can change once a player moves to another.
+        assertTrue(config.name in startGame.decodeToString() && config.level !in startGame.decodeToString())
         val climates = EnumProperty("minecraft:climate_variant", listOf("temperate", "warm", "cold"))
         assertContentEquals(SyncActorProperty("minecraft:egg", listOf(climates)).encode(), properties)
         // A cow, pig and chicken have their climate variant too, and their voices.

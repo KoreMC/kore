@@ -111,8 +111,6 @@ fun main() {
         exitProcess(1)
     }
     val world = configs.getValue(config.level)
-    // The world players join names the plugins that run, in its config.json: the rest stop.
-    plugins.keepOnly(world::runsPlugin, config.level)
     val storages = LinkedHashMap<String, WorldStorage>()
     for ((name, settingsOf) in configs) {
         val directory = config.worldsDirectory.resolve(name)
@@ -156,6 +154,8 @@ fun main() {
         val from = configs.getValue(name).playersFrom ?: return storages.getValue(name)
         return storages[from] ?: storages.getValue(name).also { log.warn("{} keeps its own players: playersFrom names {}, which isn't a world the server plays", name, from) }
     }
+    // Each world played runs its own copy of each plugin its config.json names; one no world runs stops.
+    plugins.runIn(storages.keys.associateWith { name -> configs.getValue(name)::runsPlugin })
     // Built once, on start, so no player's login pays to encode the definitions.
     // Each world takes as many players as the server does, or fewer, if its config.json says so.
     val games = storages.mapValues { (name, opened) ->
@@ -184,7 +184,7 @@ fun main() {
         others = games - config.level,
     )
     // From here, plugins reach the world: its players, its blocks and commands.
-    plugins.attach(sessions)
+    plugins.attach(sessions::pluginServer)
 
     // Saves the world one last time, on the sessions' thread as it always is, and tells everyone still on that the
     // server closed, then closes the world, however the server stops. It goes first, as closing the gameplay server
