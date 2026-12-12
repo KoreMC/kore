@@ -168,7 +168,10 @@ import org.koremc.protocol.SetTitle
 import org.koremc.protocol.ToastRequestPacket
 import org.koremc.protocol.UpdateAbilities
 import org.koremc.protocol.abilitiesFor
+import org.koremc.world.Display
+import org.koremc.world.DisplaySlot
 import org.koremc.world.PLAYER_WALK_SPEED
+import org.koremc.world.Participant
 
 private const val PROTOCOL = 2259
 
@@ -2550,6 +2553,39 @@ class SessionTest {
         session.setSidebar(null)
         assertEquals(listOf(removed), receivedPackets().map { it.toList() })
         assertNull(session.sidebar)
+    }
+
+    @Test
+    fun `the world's scoreboard shows its slots and online players' scores by their entities, and gives way to a plugin's sidebar`() {
+        spawn()
+        val board = world.scoreboard
+        val kills = board.addObjective("kills", "Kills")!!
+        board.setScore(kills, Participant.Player(session.uniqueId), 5)
+        board.setScore(kills, Participant.Fake("Herobrine"), 10)
+        board.setScore(kills, Participant.Player(12345), 1)
+        board.setDisplay(DisplaySlot.SIDEBAR, Display(kills, ascending = false))
+        board.setDisplay(DisplaySlot.LIST, Display(kills, ascending = false))
+        fun display(objective: String, title: String, sort: Int) = SetDisplayObjectivePacket("sidebar", objective, title, "dummy", sort).encode().toList()
+        fun scores(vararg entries: ScoreEntry) = SetScore(entries.toList()).encode().toList()
+        val shown = listOf(display("kills", "Kills", 1), scores(ScoreEntry.Player(1, "kills", 5, 7), ScoreEntry.FakePlayer(2, "kills", 10, "Herobrine")))
+
+        session.showScoreboard()
+        assertEquals(shown, receivedPackets().map { it.toList() }, "only the sidebar, not the pause screen's list, and no offline player's score")
+
+        session.scoreChanged(kills, 2, 11)
+        session.scoreChanged(kills, 2, null)
+        assertEquals(
+            listOf(scores(ScoreEntry.FakePlayer(2, "kills", 11, "Herobrine")), scores(ScoreEntry.Remove(2, "kills"))),
+            receivedPackets().map { it.toList() },
+        )
+
+        session.setSidebar(Sidebar("Mine", emptyList()))
+        assertEquals(listOf(display("kore_sidebar", "Mine", 0), RemoveObjectivePacket("kills").encode().toList()), receivedPackets().map { it.toList() })
+        session.scoreChanged(kills, 2, 12)
+        assertEquals(emptyList(), receivedPackets(), "the world's sidebar isn't the player's while a plugin shows them their own")
+
+        session.setSidebar(null)
+        assertEquals(listOf(RemoveObjectivePacket("kore_sidebar").encode().toList()) + shown, receivedPackets().map { it.toList() })
     }
 
     @Test

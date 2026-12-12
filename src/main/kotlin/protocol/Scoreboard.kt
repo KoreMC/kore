@@ -21,6 +21,7 @@ data class SetScore(val entries: List<ScoreEntry>) : ServerPacket {
             when (entry) {
                 // Only off this objective, which is optional, so it's there: with none, off every one.
                 is ScoreEntry.Remove -> out.writeBoolean(true).writeString(entry.objective)
+                is ScoreEntry.Player -> out.writeString(entry.objective).writeIntLE(entry.score).writeVarLong(entry.entityId)
                 is ScoreEntry.FakePlayer -> out.writeString(entry.objective).writeIntLE(entry.score).writeString(entry.name)
             }
         }
@@ -40,6 +41,11 @@ sealed interface ScoreEntry {
     /** Takes [scoreboardId]'s score off [objective]. */
     data class Remove(override val scoreboardId: Long, override val objective: String) : ScoreEntry {
         override val kind get() = 0
+    }
+
+    /** Sets the score of the player whose entity, to the client, is [entityId], on [objective]. */
+    data class Player(override val scoreboardId: Long, override val objective: String, val score: Int, val entityId: Long) : ScoreEntry {
+        override val kind get() = 1
     }
 
     /** Sets the score of a holder that's only a [name], not a player or an entity, on [objective]. */

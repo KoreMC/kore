@@ -108,3 +108,6 @@ internal fun mapKey(id: Long): ByteArray = "map_$id".toByteArray()
 
 /** What every map's key starts with. */
 internal val MAP_PREFIX = "map_".toByteArray()
+
+/** The key the world's scoreboard is saved under, as BDS saves it. */
+internal val SCOREBOARD_KEY = "scoreboard".toByteArray()

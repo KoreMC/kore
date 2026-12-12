@@ -14,6 +14,10 @@ import org.koremc.protocol.SetHud
 import org.koremc.protocol.Text
 import org.koremc.title
 import org.koremc.world.BlockPos
+import org.koremc.world.Display
+import org.koremc.world.DisplaySlot
+import org.koremc.world.Objective
+import org.koremc.world.Participant
 import org.koremc.world.Vec3
 
 // How the server and plugins talk, after Basalt's scripts: the server writes what an event is about
@@ -22,6 +26,15 @@ import org.koremc.world.Vec3
 // back into the server by name, with plain values, through [PluginOps].
 
 /** A player as plugins are given them. */
+/** What's shown of an objective to plugins. */
+private fun objectiveRef(objective: Objective) = buildJsonObject {
+    put("id", objective.name)
+    put("displayName", objective.displayName)
+}
+
+/** Script API's `ScoreboardIdentityType`, by a participant's type. */
+private val IDENTITY_TYPES = mapOf(1 to "Player", 2 to "Entity", 3 to "FakePlayer")
+
 internal fun playerRef(player: PluginPlayer): JsonObject = buildJsonObject {
     putJsonObject("\$player") {
         put("id", player.entityId.toString())
@@ -84,7 +97,85 @@ internal class PluginOps(private val server: () -> PluginServer?) {
             if (list.arraySize > Sidebar.MAX_LINES) throw CallFailure("ArgumentOutOfBoundsError", "A sidebar has at most ${Sidebar.MAX_LINES} lines, not ${list.arraySize}")
             return (0 until list.arraySize).map { line -> list.getArrayElement(line).takeIf { it.isString }?.asString() ?: throw IllegalArgumentException("A sidebar's lines are plain text") }
         }
+        val board = server.scoreboard
+        fun objective(at: Int) = board.objective(text(at)) ?: throw IllegalArgumentException("The objective ${text(at)} has been removed")
+        // A participant comes as a pair: a player by their ID, a scoreboard identity by its own, or a fake player's name.
+        fun participant(at: Int): Participant {
+            val pair = args.getOrNull(at)?.takeIf { it.hasArrayElements() && it.arraySize == 2L } ?: throw IllegalArgumentException("$op needs a participant")
+            val of = pair.getArrayElement(1)
+            return when (pair.getArrayElement(0).asString()) {
+                "player" -> of.asString().toLongOrNull()?.let(server::player)?.let { Participant.Player(it.uniqueId) }
+                    ?: throw CallFailure("InvalidEntityError", "The player is no longer in the game")
+                "identity" -> board.participant(of.asLong()) ?: throw IllegalArgumentException("The scoreboard identity ${of.asLong()} is no longer valid")
+                else -> Participant.Fake(of.asString())
+            }
+        }
+        fun score(at: Int) = number(at).let { if (it.isFinite() && it >= Int.MIN_VALUE && it <= Int.MAX_VALUE) it.toInt() else throw CallFailure("ArgumentOutOfBoundsError", "A score is a whole number that fits in 32 bits, not $it") }
+        fun slot(at: Int) = when (text(at)) {
+            "Sidebar" -> DisplaySlot.SIDEBAR
+            "BelowName" -> DisplaySlot.BELOW_NAME
+            else -> throw IllegalArgumentException("${text(at)} isn't a DisplaySlotId")
+        }
+        fun identity(id: Long) = buildJsonObject {
+            val holder = board.participant(id)
+            val online = (holder as? Participant.Player)?.let { player -> server.players.find { it.uniqueId == player.uniqueId } }
+            put("id", id)
+            put("type", IDENTITY_TYPES[holder?.type])
+            put(
+                "displayName",
+                when (holder) {
+                    is Participant.Fake -> holder.name
+                    is Participant.Entity -> holder.uniqueId.toString()
+                    // As BDS names an offline player's score.
+                    else -> online?.name ?: "Player Offline"
+                },
+            )
+            online?.let { put("player", playerRef(it)) }
+        }
         return when (op) {
+            "scoreboard.addObjective" -> {
+                val id = text(0).takeIf { it.isNotEmpty() } ?: throw IllegalArgumentException("An objective's ID isn't empty")
+                val shown = args.getOrNull(1)?.takeIf { it.isString }?.asString() ?: id
+                objectiveRef(board.addObjective(id, shown) ?: throw IllegalArgumentException("There's already an objective called $id"))
+            }
+            "scoreboard.removeObjective" -> JsonPrimitive(board.removeObjective(text(0)))
+            "scoreboard.objective" -> board.objective(text(0))?.let(::objectiveRef) ?: JsonNull
+            "scoreboard.objectives" -> JsonArray(board.all.map(::objectiveRef))
+            "scoreboard.display" -> board.display(slot(0))?.let { shown ->
+                buildJsonObject {
+                    put("objective", objectiveRef(shown.objective))
+                    put("sortOrder", if (shown.ascending) 0 else 1)
+                }
+            } ?: JsonNull
+            "scoreboard.setDisplay" -> {
+                val slot = slot(0)
+                val shown = args.getOrNull(1)?.takeIf { it.isString }?.let { Display(objective(1), ascending = number(2) == 0.0) }
+                board.setDisplay(slot, shown)?.let { objectiveRef(it.objective) } ?: JsonNull
+            }
+            "scoreboard.participants" -> {
+                val of = args.getOrNull(0)?.takeIf { it.isString }?.let { objective(0) }
+                JsonArray(board.participants(of).map(::identity))
+            }
+            "scoreboard.score" -> board.score(objective(0), participant(1))?.let(::JsonPrimitive) ?: JsonNull
+            "scoreboard.scores" -> JsonArray(
+                objective(0).scores.map { (id, score) ->
+                    buildJsonObject {
+                        put("participant", identity(id))
+                        put("score", score)
+                    }
+                },
+            )
+            "scoreboard.setScore" -> board.setScore(objective(0), participant(1), score(2)).let { JsonNull }
+            // Past the most a score can be, it wraps, as BDS's do.
+            "scoreboard.addScore" -> {
+                val objective = objective(0)
+                val holder = participant(1)
+                val now = (board.score(objective, holder) ?: 0) + score(2)
+                board.setScore(objective, holder, now)
+                JsonPrimitive(now)
+            }
+            "scoreboard.removeParticipant" -> JsonPrimitive(board.removeScore(objective(0), participant(1)))
+            "player.scoreboardIdentity" -> board.idOf(Participant.Player(player().uniqueId))?.let(::identity) ?: JsonNull
             "world.players" -> JsonArray(server.players.map(::playerRef))
             "world.sendMessage" -> server.tellEveryone(message(0, 1)).let { JsonNull }
             "world.runCommand" -> JsonPrimitive(server.runCommand(text(0)).successes)

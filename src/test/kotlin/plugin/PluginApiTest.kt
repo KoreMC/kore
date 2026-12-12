@@ -19,10 +19,12 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import org.koremc.plugin.ScreenText
 import org.koremc.plugin.TitleTimes
+import org.koremc.world.Scoreboard
 
 /** A player as a plugin test has them: what's shown them, and what's done to them, kept. */
 private class FakePlayer(override val entityId: Long, override val name: String) : PluginPlayer {
     override val xuid = "x$entityId"
+    override val uniqueId = entityId * 100
     override var feet = Vec3(1.5f, -60f, 2.5f)
     override var yaw = 90f
     override var pitch = 10f
@@ -113,6 +115,7 @@ private class FakePlayer(override val entityId: Long, override val name: String)
 /** A server as a plugin test has it: a few players, and a little world of blocks. */
 private class FakeServer(override val players: MutableList<PluginPlayer>) : PluginServer {
     val blocks = HashMap<BlockPos, String>()
+    override val scoreboard = Scoreboard()
     val told = mutableListOf<Text>()
     val ran = mutableListOf<String>()
 
@@ -845,6 +848,48 @@ class PluginApiTest {
             ),
             steve.screen,
         )
+    }
+
+    @Test
+    fun `world scoreboard keeps objectives and scores of players and fake players, shows them in its two slots, and takes them away`() {
+        val plugins = load(
+            "scores" to """
+                import { world, DisplaySlotId, ObjectiveSortOrder, ScoreboardIdentityType, ScoreboardObjective } from '@kore-bds/core';
+                const caught = (attempt) => { try { attempt(); return 'none'; } catch (e) { return e.constructor.name; } };
+                world.afterEvents.playerSpawn.subscribe(({ player }) => {
+                    const board = world.scoreboard;
+                    const said = [player.scoreboardIdentity === undefined];
+                    const kills = board.addObjective('kills', '§cKills');
+                    said.push(kills instanceof ScoreboardObjective, kills.id, kills.displayName, board.addObjective('deaths').displayName, caught(() => board.addObjective('kills')));
+                    kills.setScore(player, 3);
+                    said.push(kills.addScore(player, 2.7), kills.addScore('Herobrine', 10), kills.getScore(player), kills.getScore('nobody') === undefined, kills.hasParticipant('Herobrine'));
+                    said.push(kills.getScores().map(({ participant, score }) => participant.displayName + '=' + score + ':' + participant.type).join(','));
+                    const me = player.scoreboardIdentity;
+                    said.push(me.type === ScoreboardIdentityType.Player, me.getEntity()?.name, kills.getScore(me), me.isValid);
+                    said.push(board.setObjectiveAtDisplaySlot(DisplaySlotId.Sidebar, { objective: kills }) === undefined);
+                    const shown = board.getObjectiveAtDisplaySlot(DisplaySlotId.Sidebar);
+                    said.push(shown.objective.id, shown.sortOrder === ObjectiveSortOrder.Descending);
+                    said.push(board.setObjectiveAtDisplaySlot(DisplaySlotId.Sidebar, { objective: board.getObjective('deaths'), sortOrder: ObjectiveSortOrder.Ascending }).id);
+                    said.push(caught(() => board.setObjectiveAtDisplaySlot('List', { objective: kills })), caught(() => kills.setScore(player, Infinity)), caught(() => kills.setScore(42, 1)));
+                    said.push(board.clearObjectiveAtDisplaySlot(DisplaySlotId.Sidebar).id, board.getObjectiveAtDisplaySlot(DisplaySlotId.Sidebar) === undefined);
+                    said.push(board.getParticipants().length, kills.removeParticipant('Herobrine'), kills.removeParticipant('Herobrine'), board.getParticipants().length);
+                    said.push(board.getObjectives().map((objective) => objective.id).join('+'));
+                    said.push(board.removeObjective(kills), kills.isValid, caught(() => kills.setScore(player, 1)), board.removeObjective('kills'), me.isValid);
+                    world.sendMessage(said.join(' '));
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+
+        assertEquals(
+            listOf(
+                "true true kills §cKills deaths Error 5 10 5 true true Steve=5:Player,Herobrine=10:FakePlayer true Steve 5 true " +
+                    "true kills true kills TypeError TypeError TypeError deaths true 2 true false 1 kills+deaths true false Error false false",
+            ),
+            told(),
+        )
+        assertEquals(setOf("deaths"), server.scoreboard.all.map { it.name }.toSet())
     }
 
     @Test

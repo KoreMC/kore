@@ -45,6 +45,7 @@ import java.util.UUID
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
 import kotlin.random.Random
+import org.koremc.world.Scoreboard
 
 private val log = LoggerFactory.getLogger(WorldStorage::class.java)
 
@@ -200,6 +201,10 @@ class WorldStorage private constructor(
             for (map in world.maps.all) if (map.unsaved) {
                 set(mapKey(map.id), write(mapData(map)))
                 map.unsaved = false
+            }
+            if (world.scoreboard.unsaved) {
+                set(SCOREBOARD_KEY, write(world.scoreboard.toNbt()))
+                world.scoreboard.unsaved = false
             }
         }
         world.unsaved.clear()
@@ -370,6 +375,11 @@ class WorldStorage private constructor(
             }
             for ((_, value) in storage.db.startingWith(MAP_PREFIX)) {
                 runCatching { mapFrom(readAll(value).first()) }.getOrNull()?.let(storage.world.maps::add)
+            }
+            storage.db[SCOREBOARD_KEY]?.let { saved ->
+                runCatching { Scoreboard.fromNbt(readAll(saved).first()) }
+                    .onSuccess { storage.world.scoreboard = it }
+                    .onFailure { log.warn("Couldn't read the world's scoreboard, so it starts empty", it) }
             }
             log.info("{} the world \"{}\" in {}", if (existing) "Opened" else "Made", levelDat.name, directory)
             if (!existing) {

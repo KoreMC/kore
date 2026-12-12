@@ -574,6 +574,9 @@ class FlatWorld(
     /** The maps players have drawn. */
     val maps = Maps()
 
+    /** The world's scoreboard, as it was saved, or a new one. */
+    var scoreboard = Scoreboard()
+
     /** The arms of the pistons that have moved, or are moving, by where the pistons are. */
     internal val pistonArms = HashMap<BlockPos, PistonArm>()
 

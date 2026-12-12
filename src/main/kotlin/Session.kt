@@ -681,6 +681,11 @@ import org.koremc.world.ArmourTaker
 import org.koremc.world.tickBells
 import org.koremc.world.ringBell
 import org.koremc.world.BELL_BLOCK
+import org.koremc.world.DisplaySlot
+import org.koremc.world.Objective
+import org.koremc.world.Participant
+import org.koremc.world.Scoreboard
+import org.koremc.world.ScoreboardListener
 
 private val log = LoggerFactory.getLogger(Session::class.java)
 
@@ -1133,6 +1138,10 @@ private const val BAR_OVERLAY = 0
 
 /** Plugins' sidebars' objective, which only its player is sent, in the sidebar, with the only criteria Bedrock has. */
 private const val SIDEBAR = "kore_sidebar"
+
+/** How an objective's scores run where it's shown: lowest, or highest, first. */
+private const val SORT_ASCENDING = 0
+private const val SORT_DESCENDING = 1
 
 /** Where sidebars' lines' scoreboard IDs count up from. */
 private const val FIRST_LINE_ID = 1L shl 40
@@ -1740,6 +1749,7 @@ class Session(
         }
         this.player = player
         game.players.load(player.uuid)?.let(::restoreFrom)
+        if (uniqueId == 0L || uniqueId == -1L) uniqueId = Random.nextLong()
         login = request
         skin = skinFrom(request.clientData, config.version)
 
@@ -5692,6 +5702,8 @@ class Session(
         showSavedItems()
         showSavedEffects()
         log.info("{} joined the game", player?.displayName)
+        showScoreboard()
+        viewers().filter { it !== this }.forEach { it.scoreHolderCame(this) }
         announceJoin()
         events.playerSpawned(this, initial = true)
         loaded()
@@ -5915,9 +5927,15 @@ class Session(
                 sidebarSent = false
                 sidebarIds.clear()
                 tell(RemoveObjectivePacket(SIDEBAR))
+                // The world's sidebar shows again.
+                showScoreboard()
             }
             // A new title is a new objective: the client can't rename one.
-            shown == null || shown.title != sidebar.title -> showSidebar(sidebar, again = shown != null)
+            shown == null || shown.title != sidebar.title -> {
+                showSidebar(sidebar, again = shown != null)
+                // In place of the world's sidebar.
+                if (shown == null) showScoreboard()
+            }
             else -> changeLines(shown.lines, sidebar.lines)
         }
     }
@@ -5972,6 +5990,67 @@ class Session(
             while (!seen.add(name)) name += "§" + HIDDEN_CODES[code++ % HIDDEN_CODES.length]
             name
         }
+    }
+
+    /** The player's unique ID, which lasts between sessions, as BDS saves a player's: what the world's scoreboard knows them by. */
+    override var uniqueId = 0L
+        private set
+
+    /** The world's objectives the client has been sent, as it's shown each somewhere. */
+    private val shownObjectives = mutableSetOf<String>()
+
+    /**
+     * Sends the client what the world's scoreboard shows, and its scores,
+     * in place of what it was sent before: the pause screen's list isn't
+     * shown since Mojang's new pause screen, and the sidebar isn't while a
+     * plugin shows them a sidebar of their own.
+     */
+    internal fun showScoreboard() {
+        if (!isInGame) return
+        val board = world.scoreboard
+        val packets = mutableListOf<ServerPacket>()
+        shownObjectives.forEach { packets += RemoveObjectivePacket(it) }
+        shownObjectives.clear()
+        for (slot in DisplaySlot.entries) {
+            if (slot == DisplaySlot.LIST || slot == DisplaySlot.SIDEBAR && sidebar != null) continue
+            val (objective, ascending) = board.display(slot) ?: continue
+            packets += SetDisplayObjectivePacket(slot.wire, objective.name, objective.displayName, objective.criteria, if (ascending) SORT_ASCENDING else SORT_DESCENDING)
+            if (shownObjectives.add(objective.name)) {
+                val scores = objective.scores.mapNotNull { (id, score) -> scoreEntry(objective, id, score) }
+                if (scores.isNotEmpty()) packets += SetScore(scores)
+            }
+        }
+        if (packets.isNotEmpty()) tell(*packets.toTypedArray())
+    }
+
+    /** The score of [id] on [objective] as the client takes it: a fake player's by name, an online player's by their entity, and nobody else's. */
+    private fun scoreEntry(objective: Objective, id: Long, score: Int): ScoreEntry? = when (val holder = world.scoreboard.participant(id)) {
+        is Participant.Fake -> ScoreEntry.FakePlayer(id, objective.name, score, holder.name)
+        is Participant.Player -> viewers().find { it.isInGame && it.uniqueId == holder.uniqueId }?.let { ScoreEntry.Player(id, objective.name, score, it.entityId) }
+        else -> null
+    }
+
+    /** The score of [id] on [objective] is now [score], or none: the client hears if it's shown the objective. */
+    internal fun scoreChanged(objective: Objective, id: Long, score: Int?) {
+        if (objective.name !in shownObjectives) return
+        val entry = if (score == null) ScoreEntry.Remove(id, objective.name) else scoreEntry(objective, id, score) ?: return
+        tell(SetScore(listOf(entry)))
+    }
+
+    /** [other] came into the game: their scores on what the client's shown appear. */
+    private fun scoreHolderCame(other: Session) {
+        val id = world.scoreboard.idOf(Participant.Player(other.uniqueId)) ?: return
+        val scores = shownObjectives.mapNotNull { name ->
+            world.scoreboard.objective(name)?.let { objective -> objective.scores[id]?.let { ScoreEntry.Player(id, name, it, other.entityId) } }
+        }
+        if (scores.isNotEmpty()) tell(SetScore(scores))
+    }
+
+    /** [other] left: their scores on what the client's shown go, as an offline player's aren't shown. */
+    private fun scoreHolderWent(other: Session) {
+        val id = world.scoreboard.idOf(Participant.Player(other.uniqueId)) ?: return
+        val scores = shownObjectives.filter { name -> world.scoreboard.objective(name)?.scores?.containsKey(id) == true }.map { ScoreEntry.Remove(id, it) }
+        if (scores.isNotEmpty()) tell(SetScore(scores))
     }
 
     override fun setHudVisibility(hide: Boolean, elements: List<Int>) {
@@ -7192,6 +7271,7 @@ class Session(
         fun listed(container: Container) = (0 until container.size).map { slot -> container[slot]?.let { ItemStacks.nbtOf(it.stack, slot) } ?: EMPTY_SLOT }
         return NbtMap.builder()
             .putString("identifier", "minecraft:player")
+            .putLong("UniqueID", uniqueId)
             .putList("Pos", NbtType.FLOAT, listOf(position.x, position.y, position.z))
             .putList("Rotation", NbtType.FLOAT, listOf(yaw, pitch))
             .putInt("PlayerGameMode", gameMode.id)
@@ -7254,6 +7334,7 @@ class Session(
      * the first time.
      */
     private fun restoreFrom(data: NbtMap) {
+        uniqueId = data.getLong("UniqueID", 0)
         data.getList("Pos", NbtType.FLOAT, emptyList()).takeIf { it.size == 3 }?.let { Vec3(it[0], it[1], it[2]) }?.takeIf { it.isPlausible() }?.let {
             position = it
             viewCentre = it.toBlockPos().chunk
@@ -7353,6 +7434,7 @@ class Session(
         }
         game.players.save(identity.uuid, savedData())
         state = State.CLOSED
+        viewers().forEach { it.scoreHolderWent(this) }
         // One fewer online, the share that must sleep may be fewer too.
         viewers().showSleepers(world)
         events.playerLeft(entityId, identity.displayName)
@@ -8758,6 +8840,17 @@ class Sessions(
     }
 
     override val players: List<PluginPlayer> get() = sessions.values.filter { it.isInGame }
+
+    override val scoreboard: Scoreboard get() = game.world.scoreboard
+
+    init {
+        // Players see what changes on the world's scoreboard as it does.
+        game.world.scoreboard.listener = object : ScoreboardListener {
+            override fun displaysChanged() = sessions.values.forEach { it.showScoreboard() }
+
+            override fun scoreChanged(objective: Objective, id: Long, score: Int?) = sessions.values.forEach { it.scoreChanged(objective, id, score) }
+        }
+    }
 
     override fun tellEveryone(text: Text) = sessions.values.filter { it.isInGame }.forEach { it.message(text) }
 

@@ -4,6 +4,7 @@ import org.koremc.command.CommandResult
 import org.koremc.protocol.GameMode
 import org.koremc.protocol.Text
 import org.koremc.world.BlockPos
+import org.koremc.world.Scoreboard
 import org.koremc.world.Vec3
 
 /**
@@ -93,6 +94,9 @@ interface PluginPlayer {
      */
     fun setBossBar(id: String, bar: BossBar?)
 
+    /** Their unique ID, which lasts between sessions: what the world's scoreboard knows them by. */
+    val uniqueId: Long
+
     /** The sidebar a plugin shows them, if any. */
     val sidebar: Sidebar?
 
@@ -147,6 +151,9 @@ interface PluginServer {
      * for a block the game hasn't got, or a spot outside the world.
      */
     fun setBlock(pos: BlockPos, name: String)
+
+    /** The world's scoreboard, whose changes the server shows players as they're made. */
+    val scoreboard: Scoreboard
 }
 
 /**

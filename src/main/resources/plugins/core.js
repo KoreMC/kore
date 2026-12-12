@@ -870,6 +870,12 @@
         }
 
         /** Whether they're an operator, by the server's permissions.json. */
+        /** Who they are on the world's scoreboard, or undefined if they've never held a score. */
+        get scoreboardIdentity() {
+            const wire = call("player.scoreboardIdentity", this.#id);
+            return wire ? identityOf(wire) : undefined;
+        }
+
         isOperator() {
             return call("player.isOperator", this.#id);
         }
@@ -986,11 +992,179 @@
     const worldBefore = signals(BEFORE);
     const worldAfter = signals(AFTER);
 
+    // The world's scoreboard, as Script API's. Its display slots are the sidebar and below players'
+    // names: the pause screen's list isn't shown since Mojang's new pause screen.
+    const DisplaySlotId = Object.freeze({ BelowName: "BelowName", Sidebar: "Sidebar" });
+    const ObjectiveSortOrder = Object.freeze({ Ascending: 0, Descending: 1 });
+    const ScoreboardIdentityType = Object.freeze({ Entity: "Entity", FakePlayer: "FakePlayer", Player: "Player" });
+
+    /** Who holds scores: a player, an entity, or a fake player, only a name. */
+    class ScoreboardIdentity {
+        #id;
+        #type;
+        #displayName;
+        #player;
+
+        constructor(key, wire) {
+            made(key);
+            this.#id = wire.id;
+            this.#type = wire.type;
+            this.#displayName = wire.displayName;
+            this.#player = wire.player ? revive(wire.player) : undefined;
+        }
+
+        get id() {
+            return this.#id;
+        }
+
+        get type() {
+            return this.#type;
+        }
+
+        get displayName() {
+            return this.#displayName;
+        }
+
+        /** Whether they still hold a score on any objective. */
+        get isValid() {
+            return call("scoreboard.participants", null).some((identity) => identity.id === this.#id);
+        }
+
+        /** The player they are, if they're in the game. */
+        getEntity() {
+            return this.#player?.isValid ? this.#player : undefined;
+        }
+    }
+
+    const identityOf = (wire) => new ScoreboardIdentity(making, wire);
+
+    /** A score's holder as the server takes it: a player by their ID, an identity by its own, or a fake player by name. */
+    function participantOf(participant) {
+        if (participant instanceof Player) return ["player", participant.id];
+        if (participant instanceof ScoreboardIdentity) return ["identity", participant.id];
+        if (typeof participant === "string") return ["fake", participant];
+        throw new TypeError("A participant is a player, a ScoreboardIdentity, or a fake player's name");
+    }
+
+    function scoreOf(score) {
+        if (typeof score !== "number" || !Number.isFinite(score)) throw new TypeError("A score is a number");
+        return Math.trunc(score);
+    }
+
+    class ScoreboardObjective {
+        #id;
+        #displayName;
+
+        constructor(key, wire) {
+            made(key);
+            this.#id = wire.id;
+            this.#displayName = wire.displayName;
+        }
+
+        get id() {
+            return this.#id;
+        }
+
+        get displayName() {
+            return this.#displayName;
+        }
+
+        get isValid() {
+            return call("scoreboard.objective", this.#id) !== null;
+        }
+
+        addScore(participant, scoreToAdd) {
+            return call("scoreboard.addScore", this.#id, participantOf(participant), scoreOf(scoreToAdd));
+        }
+
+        setScore(participant, score) {
+            call("scoreboard.setScore", this.#id, participantOf(participant), scoreOf(score));
+        }
+
+        getScore(participant) {
+            return call("scoreboard.score", this.#id, participantOf(participant)) ?? undefined;
+        }
+
+        getScores() {
+            return call("scoreboard.scores", this.#id).map(({ participant, score }) => Object.freeze({ participant: identityOf(participant), score }));
+        }
+
+        getParticipants() {
+            return call("scoreboard.participants", this.#id).map(identityOf);
+        }
+
+        hasParticipant(participant) {
+            return this.getScore(participant) !== undefined;
+        }
+
+        removeParticipant(participant) {
+            return call("scoreboard.removeParticipant", this.#id, participantOf(participant));
+        }
+    }
+
+    const objectiveOf = (wire) => (wire ? new ScoreboardObjective(making, wire) : undefined);
+    const objectiveId = (objective) => (objective instanceof ScoreboardObjective ? objective.id : objective);
+
+    function slotOf(displaySlotId) {
+        if (!Object.values(DisplaySlotId).includes(displaySlotId)) throw new TypeError(`${String(displaySlotId)} isn't a DisplaySlotId`);
+        return displaySlotId;
+    }
+
+    class Scoreboard {
+        constructor(key) {
+            made(key);
+        }
+
+        addObjective(objectiveId, displayName) {
+            if (typeof objectiveId !== "string") throw new TypeError("An objective's ID is text");
+            if (displayName !== undefined && typeof displayName !== "string") throw new TypeError("An objective's display name is text");
+            return objectiveOf(call("scoreboard.addObjective", objectiveId, displayName ?? null));
+        }
+
+        removeObjective(objective) {
+            const id = objectiveId(objective);
+            if (typeof id !== "string") throw new TypeError("removeObjective takes an objective or its ID");
+            return call("scoreboard.removeObjective", id);
+        }
+
+        getObjective(objectiveId) {
+            return objectiveOf(call("scoreboard.objective", String(objectiveId)));
+        }
+
+        getObjectives() {
+            return call("scoreboard.objectives").map(objectiveOf);
+        }
+
+        getObjectiveAtDisplaySlot(displaySlotId) {
+            const shown = call("scoreboard.display", slotOf(displaySlotId));
+            return shown ? Object.freeze({ objective: objectiveOf(shown.objective), sortOrder: shown.sortOrder }) : undefined;
+        }
+
+        /** Shows an objective in a slot, highest scores first unless it's told otherwise, and gives what was shown there. */
+        setObjectiveAtDisplaySlot(displaySlotId, objectiveDisplaySetting) {
+            const { objective, sortOrder = ObjectiveSortOrder.Descending } = objectiveDisplaySetting ?? {};
+            if (!(objective instanceof ScoreboardObjective)) throw new TypeError("setObjectiveAtDisplaySlot needs { objective }");
+            if (sortOrder !== ObjectiveSortOrder.Ascending && sortOrder !== ObjectiveSortOrder.Descending) throw new TypeError(`${String(sortOrder)} isn't an ObjectiveSortOrder`);
+            return objectiveOf(call("scoreboard.setDisplay", slotOf(displaySlotId), objective.id, sortOrder));
+        }
+
+        clearObjectiveAtDisplaySlot(displaySlotId) {
+            return objectiveOf(call("scoreboard.setDisplay", slotOf(displaySlotId), null, ObjectiveSortOrder.Descending));
+        }
+
+        getParticipants() {
+            return call("scoreboard.participants", null).map(identityOf);
+        }
+    }
+
+    const scoreboard = new Scoreboard(making);
+
     class World {
         constructor(key) {
             made(key);
             this.beforeEvents = worldBefore;
             this.afterEvents = worldAfter;
+            this.scoreboard = scoreboard;
             Object.freeze(this);
         }
 
@@ -1249,8 +1423,8 @@
     const core = Object.freeze({
         Difficulty, Experiment, FlatPreset, GameMode, Generator,
         CommandErrorReason, CommandParamType, CommandPermissionLevel, CommandSource, CommandStatus, EntityComponentTypes,
-        BossBarColor, HudElement, HudVisibility,
-        BossBar, EntityComponent, EntityFlightComponent, ScreenDisplay, Sidebar,
+        BossBarColor, DisplaySlotId, HudElement, HudVisibility, ObjectiveSortOrder, ScoreboardIdentityType,
+        BossBar, EntityComponent, EntityFlightComponent, Scoreboard, ScoreboardIdentity, ScoreboardObjective, ScreenDisplay, Sidebar,
         Block, BlockPermutation, BlockType, Dimension, EntityType, ItemType, Player, World, WorldEventSignal,
         CommandError, CommandRegistry,
         StartupBeforeEventSignal, StartupEvent, System, SystemBeforeEvents, WorldRegistry,
