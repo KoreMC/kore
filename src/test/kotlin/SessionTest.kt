@@ -1,5 +1,6 @@
 package org.koremc
 
+import org.koremc.world.trialSpawnerShown
 import org.koremc.registry.withCustomName
 import org.koremc.protocol.StringItem
 import org.koremc.world.savedMob
@@ -299,7 +300,8 @@ class SessionTest {
     private val furnace = state("minecraft:furnace", "minecraft:cardinal_direction" to "north")
     /** A rail running north and south. */
     private val railNorthSouth = state("minecraft:rail", "rail_direction" to 0)
-    private val palette = BlockPalette(listOf(air, stone, planks, torch, sand, sign, grass, farmland, dirt, wheat, frame, poppy, jukebox, noteBlock, fire, zombieHead, furnace, railNorthSouth) + pots + cauldrons + levers + buttons + doors + fences + water + cakes + candleCakes)
+    private val trialSpawners = (0..5).flatMap { phase -> (0..1).map { state("minecraft:trial_spawner", "ominous" to it.toByte(), "trial_spawner_state" to phase) } }
+    private val palette = BlockPalette(listOf(air, stone, planks, torch, sand, sign, grass, farmland, dirt, wheat, frame, poppy, jukebox, noteBlock, fire, zombieHead, furnace, railNorthSouth) + pots + cauldrons + levers + buttons + doors + fences + water + cakes + candleCakes + trialSpawners)
     private val world = FlatWorld(palette, listOf(stone))
     private val creative = CreativeInventory(
         listOf(CreativeGroup(CreativeCategory.CONSTRUCTION, "", icon = null)),
@@ -1161,6 +1163,21 @@ class SessionTest {
         assertEquals(Vec3(1.5f, -63f, 0.5f), cow.position)
         session.syncMobs()
         assertTrue(receivedPackets().any { it.contentEquals(addMob(cow).encode()) })
+    }
+
+    @Test
+    fun `a spawn egg used on a trial spawner sets its mob, as the client foresaw, and hatches nothing`() {
+        spawn()
+        val at = BlockPos(1, -63, 0)
+        world[at] = trialSpawners.first()
+        session.give(ItemStack(cowEgg, 2))
+        sent.clear()
+
+        clientSends(placeBlock(against = at, face = 1, slot = 0, held = COW_EGG_ITEM))
+        assertEquals("minecraft:cow", world.trialSpawners[at]?.spawnData?.type)
+        assertTrue(world.mobs.isEmpty())
+        assertEquals(1, session.heldStack?.count, "the egg's used")
+        assertTrue(receivedPackets().any { it.contentEquals(BlockActorData(at, world.trialSpawnerShown(at)!!).encode()) }, "the client sees its mob")
     }
 
     @Test

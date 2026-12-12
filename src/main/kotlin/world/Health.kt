@@ -55,7 +55,7 @@ enum class DamageCause(
     // An explosion nobody set off, as TNT lit by redstone.
     BLAST(11, "death.attack.explosion", armour = true),
     // A respawn anchor going off outside the Nether, which the message blames on the game's design, as BDS's does.
-    BAD_RESPAWN_POINT(11, "death.attack.badRespawnPoint.message", armour = true),
+    BAD_RESPAWN_POINT(11, "death.attack.explosion.by.bed", armour = true),
     // Something another player threw or shot, which the message names them for.
     PROJECTILE(3, "death.attack.thrown", armour = true),
     ARROW(3, "death.attack.arrow", armour = true),

@@ -798,9 +798,6 @@ private const val INTERACT_SWING = "interact"
 private const val OMINOUS_ITEM_WIDTH = 0.6f
 private const val OMINOUS_ITEM_HEIGHT = 1.8f
 
-/** What a respawn anchor's death message blames, as BDS's names it: "[Intentional Game Design]". */
-private const val BAD_RESPAWN_POINT_LINK = "%death.attack.badRespawnPoint.link"
-
 /** How often the brush's sound plays, at most, for one player brushing. */
 private const val BRUSH_SOUND_TICKS = 8
 
@@ -3440,6 +3437,8 @@ class Session(
             if (!use.repeated) useBed(use.position)
             return
         }
+        // A spawn egg sets a trial spawner's mob, whether or not the client foresaw it, as it does.
+        if (clicked?.name == TRIAL_SPAWNER) heldSpawnEgg(use)?.let { kind -> Face.of(use.face)?.let { return useSpawnEgg(use, it, kind) } }
         if (!use.predictedToWork) {
             // A spawn egg is the server's to use, whatever the client foresaw.
             heldSpawnEgg(use)?.let { kind -> Face.of(use.face)?.let { return useSpawnEgg(use, it, kind) } }
@@ -5406,7 +5405,7 @@ class Session(
             when {
                 killer != null || lighter != null -> hurt(damage, DamageCause.EXPLOSION, by = lighter.takeIf { by == null }, killer = killer)
                 // A block going off, a respawn anchor's, is the game's design, as BDS's message puts it.
-                blast.byBlock -> hurt(damage, DamageCause.BAD_RESPAWN_POINT, killer = BAD_RESPAWN_POINT_LINK)
+                blast.byBlock -> hurt(damage, DamageCause.BAD_RESPAWN_POINT)
                 else -> hurt(damage, DamageCause.BLAST)
             }
         }

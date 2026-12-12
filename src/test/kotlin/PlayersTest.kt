@@ -1300,7 +1300,7 @@ class PlayersTest {
         alex.session.vitals.health = 1f
         alex.session.blownUpBy(Blast(alex.session.feet, ANCHOR_BLAST, fire = true, breaks = true, byBlock = true), null)
         assertTrue(alex.session.dead)
-        val anchored = Text(Text.TRANSLATION, "%death.attack.badRespawnPoint.message", parameters = listOf("Alex", "%death.attack.badRespawnPoint.link"), needsTranslation = true)
+        val anchored = Text(Text.TRANSLATION, "%death.attack.explosion.by.bed", parameters = listOf("Alex"), needsTranslation = true)
         assertTrue(steve.received().any { it.contentEquals(anchored.encode()) })
 
         steve.session.vitals.health = 1f
