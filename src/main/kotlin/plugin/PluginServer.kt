@@ -29,6 +29,12 @@ interface PluginPlayer {
     /** Gives them [tag], which every client then completes `/tag`'s names from. Returns whether they hadn't it. */
     fun addTag(tag: String): Boolean
 
+    /** The name of the world they're in. */
+    val worldName: String get() = ""
+
+    /** Sends them to the server at [address] and [port], as `/transfer` does. */
+    fun transfer(address: String, port: Int) {}
+
     /** Shows them [text]. */
     fun message(text: Text)
     fun changeGameMode(mode: GameMode)
@@ -159,6 +165,18 @@ interface PluginServer {
 
     /** The world's scoreboard, whose changes the server shows players as they're made. */
     val scoreboard: Scoreboard
+
+    /** The names of the worlds the server plays, the one players join first. */
+    val worldNames: List<String> get() = emptyList()
+
+    /**
+     * Moves [player] to the world called [name], which they arrive in as
+     * they left it, or new to it. Returns whether they're on their way: not
+     * if they're in it already, dead, partway through another move or a
+     * change of dimension, or it's full. Throws [IllegalArgumentException]
+     * for a world the server doesn't play.
+     */
+    fun moveToWorld(player: PluginPlayer, name: String): Boolean = throw IllegalArgumentException("There's no world called $name that the server plays")
 }
 
 /**

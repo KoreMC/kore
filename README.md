@@ -92,10 +92,11 @@ Kore writes three kinds of settings file on first run:
   | `flatPreset` | The flat preset, by the game's name for it, like `Classic Flat` or `The Void`. |
   | `biome` | The biome, like `minecraft:cherry_grove`. Left out, the preset's. |
   | `experiments` | The game's experiments the world has on, by their level.dat names, like `gametest`. Kore plays `offhand_parity`: players use their off-hand's item and swap hands with a key. Others only reach the client. |
-  | `plugins` | The plugins that run in the world, by ID. Empty, every plugin does. |
+  | `plugins` | The plugins that run in the world, by ID. Empty, every plugin does. So far only the list of the world players join counts. |
+  | `playersFrom` | Another world whose save keeps this world's players, so the two share each player's inventory and all. Left out, the world keeps its own. |
   | `features` | The game's systems Kore runs in the world, each `true` or `false`: `redstone`, `liquids`, `fallingBlocks`, `growth`, `machines`, `damage`, `hunger`, `food`, `combat`, `projectiles` and `mobs`. |
 
-  The seed, generator, flat preset and biome only matter when the world is first made. Kore plays the world named by `level-name` in `server.properties`.
+  The seed, generator, flat preset and biome only matter when the world is first made. Kore plays the world named by `level-name` in `server.properties`, which players join, and every world a plugin registers as the server starts. A world no longer registered stays in its folder, unplayed. Players move between worlds by a plugin's `server.transferPlayer(player, { world })`, or the console's `transfer <player> <world>`, and each world keeps its own copy of them: they arrive as they last left it, or new to it, at its spawn.
 
 Who may play is kept as the dedicated server keeps it, so its files carry over as they are:
 

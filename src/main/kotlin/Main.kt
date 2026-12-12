@@ -100,52 +100,73 @@ fun main() {
     val items = ItemStacks(vanilla.items, vanilla.creative, vanilla.blocks)
     // Plugins register their worlds, with the settings each starts with, before any is opened.
     val registered = system.beforeEvents.startup.fire().worldRegistry.registered
-    val worldDirectory = config.worldsDirectory.resolve(config.level)
-    val world = try {
-        // A world registered besides the one played gets its config.json now, ready for when Kore plays it.
-        for ((name, options) in registered) if (name != config.level) worldConfigIn(config.worldsDirectory.resolve(name), WorldConfig.defaultsOf(config), options)
-        worldConfigIn(worldDirectory, WorldConfig.defaultsOf(config), registered[config.level], config.forceGameMode)
+    // Every world registered is played, besides level-name's, which players join. One no longer registered stays in its folder, unplayed.
+    val names = listOf(config.level) + registered.keys.filter { it != config.level }
+    val configs = try {
+        names.associateWith { name ->
+            worldConfigIn(config.worldsDirectory.resolve(name), WorldConfig.defaultsOf(config), registered[name], forceGameMode = name == config.level && config.forceGameMode)
+        }
     } catch (e: IllegalStateException) {
         log.error(e.message)
         exitProcess(1)
     }
-    // A world's config.json can name the plugins that run in it: the rest stop.
+    val world = configs.getValue(config.level)
+    // The world players join names the plugins that run, in its config.json: the rest stop.
     plugins.keepOnly(world::runsPlugin, config.level)
-    registered.keys.filter { it != config.level }.takeIf { it.isNotEmpty() }?.let {
-        log.info("Plugins registered {} too: Kore plays only {}, the level-name in {}, so far", it.joinToString(), config.level, SERVER_PROPERTIES)
+    val storages = LinkedHashMap<String, WorldStorage>()
+    for ((name, settingsOf) in configs) {
+        val directory = config.worldsDirectory.resolve(name)
+        val settings = WorldSettings(
+            settingsOf.gameMode, settingsOf.difficulty, config.allowCheats, settingsOf.seed ?: Random.nextLong(), config.version, config.protocol,
+            // The world's config.json has the last word on its game mode.
+            forceGameMode = true, levelType = settingsOf.generator.levelType, experiments = settingsOf.experiments,
+        )
+        val storage = try {
+            WorldStorage.open(
+                directory, name, settingsOf.layers(vanilla.blocks), vanilla.blocks, items, settings, vanilla.traits, vanilla.biomes, vanilla.entitiesWith(settingsOf.experiments),
+                vanilla.loot, vanilla.itemTags, sharesIdsWith = storages.values.firstOrNull()?.world,
+            )
+        } catch (e: Exception) {
+            log.error("Couldn't open the world in {}", directory.toAbsolutePath(), e)
+            // Without the world players join, there's no server; another world is left out.
+            if (name == config.level) exitProcess(1) else continue
+        }
+        // A world made before keeps its own seed, which its config.json says from then on.
+        if (settingsOf.seed != storage.settings.seed) saveWorldConfig(directory, settingsOf.copy(seed = storage.settings.seed))
+        storage.world.features = settingsOf.features
+        storage.world.difficulty = settingsOf.difficulty
+        storage.regions.values.forEach {
+            it.world.enchantments = vanilla.enchantments
+            it.world.trades = vanilla.trades
+        }
+        settingsOf.features.off.takeIf { it.isNotEmpty() }?.let { log.info("Running {} without {}, as {} switches them off", name, it.joinToString(), directory.resolve(WORLD_CONFIG)) }
+        storages[name] = storage
     }
-    val settings = WorldSettings(
-        world.gameMode, world.difficulty, config.allowCheats, world.seed ?: Random.nextLong(), config.version, config.protocol,
-        // The world's config.json has the last word on its game mode.
-        forceGameMode = true, levelType = world.generator.levelType, experiments = world.experiments,
-    )
-    val storage = try {
-        WorldStorage.open(worldDirectory, config.level, world.layers(vanilla.blocks), vanilla.blocks, items, settings, vanilla.traits, vanilla.biomes, vanilla.entitiesWith(world.experiments), vanilla.loot, vanilla.itemTags)
-    } catch (e: Exception) {
-        log.error("Couldn't open the world in {}", worldDirectory.toAbsolutePath(), e)
-        exitProcess(1)
-    }
-    // A world made before keeps its own seed, which its config.json says from then on.
-    if (world.seed != storage.settings.seed) saveWorldConfig(worldDirectory, world.copy(seed = storage.settings.seed))
+    val storage = storages.getValue(config.level)
     val running = config.copy(
         gameMode = world.gameMode, difficulty = world.difficulty, seed = storage.settings.seed, levelType = world.generator.levelType,
         features = world.features, experiments = world.experiments,
     )
-    storage.world.features = world.features
-    storage.world.difficulty = world.difficulty
-    storage.regions.values.forEach {
-        it.world.enchantments = vanilla.enchantments
-        it.world.trades = vanilla.trades
-    }
-    world.features.off.takeIf { it.isNotEmpty() }?.let { log.info("Running without {}, as {} switches them off", it.joinToString(), worldDirectory.resolve(WORLD_CONFIG)) }
     // One thread carries every client's UDP traffic and runs every session, so the world needs no locks.
     val loop = NioEventLoopGroup(1)
     // Completes when the server should stop: when `/stop` runs, or the signaling server closes.
     val stopping = CompletableFuture<Unit>()
+    // Each world keeps its own players, but one whose config.json names another world's save, which it shares.
+    fun playersOf(name: String): WorldStorage {
+        val from = configs.getValue(name).playersFrom ?: return storages.getValue(name)
+        return storages[from] ?: storages.getValue(name).also { log.warn("{} keeps its own players: playersFrom names {}, which isn't a world the server plays", name, from) }
+    }
     // Built once, on start, so no player's login pays to encode the definitions.
-    // The world takes as many players as the server does, or fewer, if its config.json says so.
-    val game = GameData.of(vanilla, storage.world, items, players = storage, maxPlayers = minOf(config.maxPlayers, world.maxPlayers ?: config.maxPlayers), others = storage.others)
-    storage.regions.values.forEach { it.world.drops = game.drops }
+    // Each world takes as many players as the server does, or fewer, if its config.json says so.
+    val games = storages.mapValues { (name, opened) ->
+        val settingsOf = configs.getValue(name)
+        GameData.of(
+            vanilla, opened.world, items, players = playersOf(name), maxPlayers = minOf(config.maxPlayers, settingsOf.maxPlayers ?: config.maxPlayers), others = opened.others,
+            name = name, gameMode = settingsOf.gameMode,
+        ).also { game -> opened.regions.values.forEach { it.world.drops = game.drops } }
+    }
+    val game = games.getValue(config.level)
+    if (games.size > 1) log.info("Playing {}, which players join, and {}, which they can be moved to", config.level, games.keys.drop(1).joinToString())
     // The allowlist needs players signed in, as the game's dedicated server has it, or anyone could join by a listed name.
     if (config.allowList && !config.onlineMode) log.warn("allow-list is on, but online-mode is off, so the allowlist stays off: without sign-in anyone could join by a listed name")
     val allowlist = Allowlist(config.allowlistFile, config.allowList && config.onlineMode, config.onlineMode) { on ->
@@ -153,12 +174,14 @@ fun main() {
     }.also { it.writeIfMissing() }
     val sessions = Sessions(
         running, game, LoginAuthenticator(auth.verifier, config.onlineMode), loop.next(),
-        stop = { stopping.complete(Unit) }, saveWorld = storage::save, events = plugins, plugins = plugins, allowlist = allowlist,
+        stop = { stopping.complete(Unit) }, saveWorld = { storages.values.forEach(WorldStorage::save) }, events = plugins, plugins = plugins, allowlist = allowlist,
+        // Every world's files are held for a backup together.
         backup = object : Backup {
-            override fun hold() = storage.hold()
-            override fun resume() = storage.resume()
-            override fun files() = storage.heldFiles()
+            override fun hold() = storages.values.map { it.hold() }.any { it }
+            override fun resume() = storages.values.map { it.resume() }.any { it }
+            override fun files() = storages.values.mapNotNull { it.heldFiles() }.takeIf { it.isNotEmpty() }?.flatten()
         },
+        others = games - config.level,
     )
     // From here, plugins reach the world: its players, its blocks and commands.
     plugins.attach(sessions)
@@ -170,7 +193,7 @@ fun main() {
     fun closeWorld() {
         if (!closed.compareAndSet(false, true)) return
         runCatching { loop.submit(sessions::shutDown).get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.onFailure { log.error("Couldn't save the world as the server stopped", it) }
-        storage.close()
+        storages.values.forEach(WorldStorage::close)
         // Plugins run on the sessions' thread, so they close there, between ticks, if it's still going.
         runCatching { loop.submit(plugins::close).get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.onFailure { plugins.close() }
         log.info("Saved the world")

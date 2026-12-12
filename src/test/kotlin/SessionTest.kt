@@ -2,6 +2,12 @@ package org.koremc
 
 import org.koremc.command.Allowlist
 import org.koremc.command.Commands
+import kotlin.test.assertSame
+import org.koremc.protocol.CommandMessage
+import org.cloudburstmc.nbt.NbtType
+import org.koremc.protocol.ChangeDimension
+import org.koremc.storage.PlayerSaves
+import java.util.UUID
 import org.koremc.protocol.readVarInt
 import org.koremc.protocol.readVarULong
 import org.koremc.world.Dimension
@@ -390,6 +396,86 @@ class SessionTest {
 
     /** The client's side of batching, which switches on compression when NetworkSettings arrives. */
     private val batches = BatchCodec()
+
+    /** Another world the server plays, called [name], whose players are kept in [saves], or the first world's, its overworld numbering its entities as the first's does. */
+    private fun otherWorld(name: String, saves: MutableMap<UUID, NbtMap>?): GameData {
+        val overworld = FlatWorld(palette, listOf(stone, stone), spawn = BlockPos(8, -62, 8), ids = world)
+        val players = saves?.let {
+            object : PlayerSaves {
+                override fun load(player: UUID) = it[player]
+
+                override fun save(player: UUID, data: NbtMap) {
+                    it[player] = data
+                }
+            }
+        } ?: game.players
+        return GameData(
+            overworld, listOf(itemRegistry, biomes), blockDefinitions, creative, mining, game.drops, game.items, players = players,
+            others = mapOf(Dimension.NETHER to FlatWorld(palette, listOf(air), dimension = Dimension.NETHER, home = overworld)), name = name, gameMode = GameMode.CREATIVE,
+        )
+    }
+
+    @Test
+    fun `a player moved to another world is saved in the one they leave, and arrives as they left the new one, by a dimension between`() {
+        spawn()
+        session.give(ItemStack(apple))
+        val arenaSaves = HashMap<UUID, NbtMap>()
+        val arena = otherWorld("arena", arenaSaves)
+        val uuid = session.player!!.uuid
+        arenaSaves[uuid] = NbtMap.builder()
+            .putString("KoreWorld", "arena").putList("Pos", NbtType.FLOAT, listOf(3.5f, -61.38f, 3.5f)).putInt("DimensionId", 0)
+            .putInt("PlayerGameMode", GameMode.ADVENTURE.id).putList("Inventory", NbtType.COMPOUND, listOf(ItemStacks.nbtOf(ItemStack(sword), 0)))
+            .putLong("UniqueID", 12345)
+            .build()
+        val known = session.uniqueId
+
+        assertTrue(session.moveToWorld(arena))
+        assertSame(arena, session.home)
+        assertEquals("arena", session.worldName)
+        assertEquals(GameMode.ADVENTURE, session.gameMode)
+        assertEquals(listOf("minecraft:iron_sword"), session.inventory.items.contents().mapNotNull { it?.stack?.item?.name })
+        assertNear(Vec3(3.5f, -63f, 3.5f), session.feet)
+        assertEquals(known, session.uniqueId, "the client knows them by the one it does")
+        // Both worlds' overworlds, so the client goes by the Nether first, and into the overworld once it's acked.
+        val there = Vec3(3.5f, -61.38f, 3.5f)
+        val packets = receivedPackets().map { it.toList() }
+        assertTrue(ChangeDimension(Dimension.NETHER.id, there, false, 0).encode().toList() in packets)
+        assertFalse(ChangeDimension(Dimension.OVERWORLD.id, there, false, 1).encode().toList() in packets)
+        assertFalse(session.moveToWorld(game), "not partway through a move")
+        clientSends(playerAction(CHANGE_DIMENSION_ACK, BlockPos(0, 0, 0)))
+        session.tickPortal()
+        assertTrue(receivedPackets().any { it.contentEquals(ChangeDimension(Dimension.OVERWORLD.id, there, false, 1).encode()) })
+        clientSends(playerAction(CHANGE_DIMENSION_ACK, BlockPos(0, 0, 0)))
+        session.tickPortal()
+        assertFalse(session.moveToWorld(arena), "not to the world they're in")
+
+        // Back in the first world, which never saved them, they're new to it, and the arena has them as they left it.
+        assertTrue(session.moveToWorld(game))
+        assertEquals("arena", arenaSaves.getValue(uuid).getString("KoreWorld"))
+        assertEquals("minecraft:iron_sword", arenaSaves.getValue(uuid).getList("Inventory", NbtType.COMPOUND).first().getString("Name"))
+        assertTrue(session.inventory.items.contents().all { it == null })
+        assertEquals(config.gameMode, session.gameMode)
+        assertNear(world.spawn.let { Vec3(it.x + 0.5f, it.y.toFloat(), it.z + 0.5f) }, session.feet)
+    }
+
+    @Test
+    fun `a world that keeps its players in the same save as another has them as they are, at its spawn, and transfer moves them there by name`() {
+        spawn()
+        session.give(ItemStack(apple))
+        val lobby = otherWorld("lobby", saves = null)
+        val commands = Commands(config, game, { listOf(session) }, allowlist = allowlist, worlds = mapOf(config.level to game, "lobby" to lobby))
+        val console = org.koremc.command.ConsoleSource(Vec3(0f, 0f, 0f))
+
+        assertEquals(listOf(CommandMessage("commands.transferserver.world", true, listOf(session.name, "lobby"))), commands.run(console, "transfer ${session.name} lobby").messages)
+        assertSame(lobby, session.home)
+        assertEquals(listOf("minecraft:apple"), session.inventory.items.contents().mapNotNull { it?.stack?.item?.name })
+        assertNear(Vec3(8.5f, -62f, 8.5f), session.feet)
+        assertEquals(
+            listOf(CommandMessage("commands.transferserver.world.failed", false, listOf(session.name, "lobby"))),
+            commands.run(console, "transfer ${session.name} lobby").messages,
+            "not while they're on their way",
+        )
+    }
 
     @Test
     fun `an end portal takes a player to the End's platform behind a loading screen, and they're told it's done the tick after`() {
@@ -2889,6 +2975,12 @@ class SessionTest {
 
     /** Every packet sent since the last look, in order, across however many batches carried them. */
     private fun receivedPackets() = sent.flatMap { batches.decode(it) }.also { sent.clear() }
+
+    /** That [actual] is [expected], give or take what floats lose. */
+    private fun assertNear(expected: Vec3, actual: Vec3) {
+        val near = kotlin.math.abs(expected.x - actual.x) < 0.01f && kotlin.math.abs(expected.y - actual.y) < 0.01f && kotlin.math.abs(expected.z - actual.z) < 0.01f
+        assertTrue(near, "expected $expected, but was $actual")
+    }
 
     /** Spawns the player into a view two chunks wide, and forgets what was sent on the way. */
     private fun spawn() {

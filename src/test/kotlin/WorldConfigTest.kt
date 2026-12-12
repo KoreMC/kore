@@ -67,10 +67,20 @@ class WorldConfigTest {
     }
 
     @Test
+    fun `a world keeps its players in another world's save when it says so, which it writes only then`() {
+        val config = worldConfigIn(directory, WorldConfig(), WorldOptions(playersFrom = "Bedrock level"))
+
+        assertEquals("Bedrock level", config.playersFrom)
+        assertTrue("\"playersFrom\": \"Bedrock level\"" in file.readText())
+        assertEquals(config, worldConfigIn(directory, WorldConfig()))
+        assertFalse("playersFrom" in WorldConfig().toJson().toString(), "its own, when it doesn't")
+    }
+
+    @Test
     fun `a mistake in the file stops Kore, saying what's wrong, and leaves the file as it was`() {
         for (wrong in listOf(
             """{ "gameMode": "hardcore" }""", """{ "difficulty": 3 }""", """{ "biome": "minecraft:moon" }""", """{ "maxPlayers": 0 }""",
-            """{ "flatPreset": "the void" }""", """{ "generator": "Amplified" }""", """{ "plugins": "lobby" }""", """{ "colour": "blue" }""",
+            """{ "flatPreset": "the void" }""", """{ "generator": "Amplified" }""", """{ "plugins": "lobby" }""", """{ "colour": "blue" }""", """{ "playersFrom": " " }""",
         )) {
             file.writeText(wrong)
             assertFailsWith<IllegalStateException>(wrong) { worldConfigIn(directory, WorldConfig()) }

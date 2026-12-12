@@ -87,6 +87,7 @@ data class WorldOptions(
     val experiments: List<String>? = null,
     val plugins: List<String>? = null,
     val features: Features? = null,
+    val playersFrom: String? = null,
 ) {
     init {
         require(gameMode != GameMode.DEFAULT) { "a world's game mode can't be the world's own" }
@@ -96,7 +97,7 @@ data class WorldOptions(
 
     companion object {
         /** The settings a world has, by the names config.json and `registerWorld` give them. */
-        val KEYS = listOf("gameMode", "difficulty", "maxPlayers", "seed", "generator", "flatPreset", "biome", "experiments", "plugins", "features")
+        val KEYS = listOf("gameMode", "difficulty", "maxPlayers", "seed", "generator", "flatPreset", "biome", "experiments", "plugins", "features", "playersFrom")
 
         /**
          * What [json] says of a world, as config.json and `registerWorld`
@@ -151,7 +152,8 @@ data class WorldOptions(
                     wrong("features", "must each be true or false")
                 }
             }
-            return WorldOptions(gameMode, difficulty, maxPlayers, seed, generator, preset, biome, texts("experiments"), texts("plugins"), switched)
+            val playersFrom = text("playersFrom")?.also { if (it.isBlank()) wrong("playersFrom", "must name a world, not be empty") }
+            return WorldOptions(gameMode, difficulty, maxPlayers, seed, generator, preset, biome, texts("experiments"), texts("plugins"), switched, playersFrom)
         }
     }
 }
@@ -163,8 +165,10 @@ data class WorldOptions(
  * terrain is made, [generator], of which [flatPreset], and the [biome] it's
  * in, or null for its preset's. The game's [experiments] it has on, by the
  * names level.dat gives them, the [plugins] that run in it, by their IDs,
- * or every plugin, for none, and the game's systems Kore runs in it,
- * [features].
+ * or every plugin, for none, the game's systems Kore runs in it,
+ * [features], and the world whose save its players are kept in,
+ * [playersFrom], or null for its own: worlds that keep them in one save
+ * share each player's inventory and all.
  */
 data class WorldConfig(
     val gameMode: GameMode = GameMode.SURVIVAL,
@@ -177,6 +181,7 @@ data class WorldConfig(
     val experiments: List<String> = emptyList(),
     val plugins: List<String> = emptyList(),
     val features: Features = Features(),
+    val playersFrom: String? = null,
 ) {
     /** Whether the plugin [id] runs in this world. */
     fun runsPlugin(id: String) = plugins.isEmpty() || id in plugins
@@ -196,7 +201,7 @@ data class WorldConfig(
     fun with(options: WorldOptions) = WorldConfig(
         options.gameMode ?: gameMode, options.difficulty ?: difficulty, options.maxPlayers ?: maxPlayers, options.seed ?: seed,
         options.generator ?: generator, options.flatPreset ?: flatPreset, options.biome ?: biome, options.experiments ?: experiments,
-        options.plugins ?: plugins, options.features ?: features,
+        options.plugins ?: plugins, options.features ?: features, options.playersFrom ?: playersFrom,
     )
 
     /** These settings as config.json has them, in order, those left to the server left out. */
@@ -213,6 +218,7 @@ data class WorldConfig(
             put("experiments", JsonArray(experiments.map(::JsonPrimitive)))
             put("plugins", JsonArray(plugins.map(::JsonPrimitive)))
             put("features", settingsJson.encodeToJsonElement(Features.serializer(), features))
+            playersFrom?.let { put("playersFrom", JsonPrimitive(it)) }
         },
     )
 
@@ -225,7 +231,7 @@ data class WorldConfig(
 
         /**
          * What [json], from [file], says, each setting left out kept as
-         * [base] has it, and the most players and biome cleared by null. A
+         * [base] has it, and the most players, biome and players' world cleared by null. A
          * setting Kore can't read, or one it doesn't know, is an error, so
          * that a mistake in the file isn't lost.
          */
@@ -239,6 +245,7 @@ data class WorldConfig(
             return read.copy(
                 maxPlayers = if (json["maxPlayers"] == JsonNull) null else read.maxPlayers,
                 biome = if (json["biome"] == JsonNull) null else read.biome,
+                playersFrom = if (json["playersFrom"] == JsonNull) null else read.playersFrom,
             )
         }
     }

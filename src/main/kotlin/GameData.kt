@@ -1,5 +1,6 @@
 package org.koremc
 
+import org.koremc.protocol.GameMode
 import org.koremc.protocol.BiomeDefinitionList
 import org.koremc.protocol.BlockDefinitions
 import org.koremc.protocol.CraftingData
@@ -61,7 +62,17 @@ class GameData(
     others: Map<Dimension, FlatWorld> = emptyMap(),
     /** The game as the overworld has it, for the game as another dimension has it, which [inside] makes. */
     private val home: GameData? = null,
+    /** The name of the world's folder, which plugins and `/transfer` move players to it by. */
+    name: String = "",
+    /** The game mode players new to the world start in, or null for server.properties'. */
+    gameMode: GameMode? = null,
 ) {
+    /** The name of the world's folder, which plugins and `/transfer` move players to it by. */
+    val name: String = home?.name ?: name
+
+    /** The game mode players new to the world start in, or null for server.properties'. */
+    val gameMode: GameMode? = home?.gameMode ?: gameMode
+
     /** Every dimension's world, the overworld first. */
     val worlds: Map<Dimension, FlatWorld> = home?.worlds ?: (mapOf(Dimension.OVERWORLD to world) + others)
 
@@ -104,6 +115,8 @@ class GameData(
             maxPlayers: Int = ServerConfig().maxPlayers,
             /** The Nether and the End. */
             others: Map<Dimension, FlatWorld> = emptyMap(),
+            name: String = "",
+            gameMode: GameMode? = null,
         ) = GameData(
             world = world,
             definitions = listOf(ItemRegistry(vanilla.items), BiomeDefinitionList(vanilla.biomes), CreativeContent(vanilla.creative), CraftingData(vanilla.recipes)),
@@ -119,6 +132,8 @@ class GameData(
             maxPlayers = maxPlayers,
             voxelShapes = VoxelShapes(vanilla.voxelShapes),
             others = others,
+            name = name,
+            gameMode = gameMode,
         )
     }
 }

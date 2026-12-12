@@ -189,6 +189,10 @@ internal class PluginOps(private val server: () -> PluginServer?) {
                 JsonNull
             }
             "player.isOperator" -> JsonPrimitive(player().isOperator)
+            "player.world" -> JsonPrimitive(player().worldName)
+            "player.transfer" -> player().transfer(text(1), number(2).toInt()).let { JsonNull }
+            "server.worlds" -> JsonArray(server.worldNames.map(::JsonPrimitive))
+            "server.moveToWorld" -> JsonPrimitive(server.moveToWorld(player(), text(1)))
             "player.addTag" -> JsonPrimitive(player().addTag(text(1)))
             "player.removeTag" -> JsonPrimitive(player().tags.remove(text(1)))
             "player.hasTag" -> JsonPrimitive(text(1) in player().tags)

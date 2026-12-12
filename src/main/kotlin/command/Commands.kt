@@ -160,6 +160,10 @@ private const val SOUND_BESIDE = 2f
 /** The port `/transfer` sends a player to when it isn't given one: the game's own. */
 private const val DEFAULT_PORT = 19132
 
+/** Kore's own: `/transfer` moved a player to another world the server plays, or couldn't. */
+private const val MOVED = "commands.transferserver.world"
+private const val CANT_MOVE = "commands.transferserver.world.failed"
+
 private val COMMAND_ONLY_ITEMS = listOf(
     "command_block", "chain_command_block", "repeating_command_block", "command_block_minecart", "structure_block",
     "structure_void", "jigsaw", "barrier", "border_block", "allow", "deny", "frosted_ice", "ender_dragon_spawn_egg",
@@ -185,9 +189,14 @@ class Commands(
     val allowlist: Allowlist = Allowlist(onlineMode = config.onlineMode),
     /** The world's files, which `save hold` keeps still for a backup to copy. */
     private val backup: Backup = Backup.NONE,
+    /** Every world the server plays, by name, which `/transfer` moves players to. */
+    private val worlds: Map<String, GameData> = emptyMap(),
 ) {
-    /** The game as the overworld has it. */
-    private val home = home.overworld
+    /** The game as the overworld of the world players join has it, where the console runs commands. */
+    private val firstWorld = home.overworld
+
+    /** The game as the overworld of the world the command runs in has it. */
+    private var home = firstWorld
 
     /** The game as the dimension the command runs in has it: the player's running it, or the overworld. */
     private var game = this.home
@@ -197,8 +206,11 @@ class Commands(
     /** The world's scoreboard, which `/scoreboard` changes. */
     private val board get() = world.scoreboard
 
-    /** The players in the game. */
-    private val players get() = sessions().filter { it.isInGame }
+    /** The players in the world the command runs in, which selectors pick from. */
+    private val players get() = sessions().filter { it.isInGame && it.home === home }
+
+    /** Every player in the game, in any world. */
+    private val everyone get() = sessions().filter { it.isInGame }
 
     private val gameModes = EnumType("GameMode", listOf("default", "creative", "spectator", "survival", "adventure", "d", "c", "s", "a"))
     private val booleans = EnumType("Boolean", listOf("true", "false"))
@@ -269,17 +281,25 @@ class Commands(
     /** Runs [line] for [source]. */
     fun run(source: CommandSource, line: String): CommandResult = within(source) { map.run(source, line) }
 
-    /** Does [work] in the dimension [source] is in: the one `/execute` took it to, or a player's own. */
+    /** Does [work] in the world and dimension [source] is in: the one `/execute` took it to, or a player's own. */
     private fun <T> within(source: CommandSource, work: () -> T): T {
         val before = game
-        game = when (source) {
-            is ExecuteSource -> home.inside(source.dimension) ?: home
-            else -> (source.entity as? Session)?.let { home.inside(it.world) } ?: home
+        val beforeHome = home
+        when (source) {
+            is ExecuteSource -> {
+                home = source.home ?: home
+                game = home.inside(source.dimension) ?: home
+            }
+            else -> (source.entity as? Session)?.let {
+                home = it.home
+                game = home.inside(it.world)
+            }
         }
         try {
             return work()
         } finally {
             game = before
+            home = beforeHome
         }
     }
 
@@ -418,7 +438,7 @@ class Commands(
 
     private fun list() = command("list", ANY, cheat = false) {
         overload {
-            val names = players.map { it.name }
+            val names = everyone.map { it.name }
             success("commands.players.list", names.size, game.maxPlayers)
             success("commands.players.list.names", names.joinToString(", "))
         }
@@ -1290,7 +1310,7 @@ class Commands(
             val changed = found.filter { entity -> entity.tags?.let { if (adding) it.add(tag) else it.remove(tag) } == true }
             val verb = if (adding) "add" else "remove"
             if (changed.isEmpty()) fail("commands.tag.$verb.failed")
-            if (adding) players.forEach { it.tell(UpdateSoftEnumPacket(TAG_NAMES, listOf(tag), ProtocolEnums.SoftEnumUpdateType.ADD)) }
+            if (adding) everyone.forEach { it.tell(UpdateSoftEnumPacket(TAG_NAMES, listOf(tag), ProtocolEnums.SoftEnumUpdateType.ADD)) }
             if (found.size == 1) success("commands.tag.$verb.success.single", tag, changed.single().name) else success("commands.tag.$verb.success.multiple", tag, changed.size)
         }
         overload(required("entity", WildcardTargetType), required("action", EnumType("TagListAction", listOf("list")))) {
@@ -1512,7 +1532,7 @@ class Commands(
     }
 
     /** Where the chain is: the source, if it's partway through one, or else a new one from where it is. */
-    private fun CommandCall.chainContext(): ExecuteSource = ExecuteSource.of(source, world.dimension)
+    private fun CommandCall.chainContext(): ExecuteSource = ExecuteSource.of(source, world.dimension, home)
 
     /** Goes on with the rest of the chain in [context], taking in what it said and did. */
     private fun CommandCall.goOn(context: ExecuteSource) {
@@ -1593,10 +1613,10 @@ class Commands(
     private fun setMaxPlayers() = command("setmaxplayers", ADMIN, cheat = false) {
         overload(required("maxPlayers", IntType)) {
             val asked = int("maxPlayers")
-            val max = maxOf(asked, players.size, 1)
+            val max = maxOf(asked, everyone.size, 1)
             game.maxPlayers = max
             success("commands.setmaxplayers.success", max)
-            if (max > asked && players.size > asked) success("commands.setmaxplayers.success.lowerbound")
+            if (max > asked && everyone.size > asked) success("commands.setmaxplayers.success.lowerbound")
         }
     }
 
@@ -1804,7 +1824,7 @@ class Commands(
     private fun kick() = command("kick", GAME_DIRECTORS, cheat = false) {
         overload(required("name", TargetType), required("reason", MessageType)) {
             val target = target("name")
-            val found = pick(target).ifEmpty {
+            val found = pickAnywhere(target).ifEmpty {
                 if (target is Target.Name) fail("commands.kick.not.found", target.name) else fail("commands.generic.noTargetMatch")
             }
             val reason = string("reason")
@@ -1821,7 +1841,7 @@ class Commands(
 
     private fun op() = command("op", ADMIN, cheat = false) {
         overload(required("player", TargetType)) {
-            for (player in players("player")) {
+            for (player in pickAnywhere(target("player")).ifEmpty { fail("commands.generic.noTargetMatch") }) {
                 val identity = player.player ?: continue
                 if (!operators.add(identity.displayName, identity.xuid)) {
                     error("commands.op.failed", player.name)
@@ -1976,8 +1996,14 @@ class Commands(
             val port = intOr("port", DEFAULT_PORT)
             if (port !in 0..65535) fail("commands.transferserver.invalid.port")
             val who = string("pfidOrMSA")
-            val player = players.firstOrNull { session -> session.player?.let { it.xuid == who || it.displayName.equals(who, ignoreCase = true) } == true }
+            val player = everyone.firstOrNull { session -> session.player?.let { it.xuid == who || it.displayName.equals(who, ignoreCase = true) } == true }
                 ?: fail("commands.generic.player.notFound")
+            // Kore's own: a world the server plays, by name, without a port, moves them there instead.
+            val world = worlds[string("server")]?.takeUnless { has("port") }
+            if (world != null) {
+                if (!player.moveToWorld(world)) fail(CANT_MOVE, player.name, string("server"))
+                return@overload success(MOVED, player.name, string("server"))
+            }
             player.tell(Transfer(string("server"), port))
             success("commands.transferserver.successful")
         }
@@ -2013,7 +2039,7 @@ class Commands(
 
     private fun deop() = command("deop", ADMIN, cheat = false) {
         overload(required("player", TargetType)) {
-            for (player in players("player")) {
+            for (player in pickAnywhere(target("player")).ifEmpty { fail("commands.generic.noTargetMatch") }) {
                 val identity = player.player ?: continue
                 if (!operators.remove(identity.displayName, identity.xuid)) {
                     error("commands.deop.failed", player.name)
@@ -2087,6 +2113,9 @@ class Commands(
     /** The players [target] means, for whoever runs the command, from where they are. */
     private fun CommandCall.pick(target: Target): List<Session> = target.select(players, source.entity as? Session, source.origin, source.yaw, source.pitch)
 
+    /** What [target] means among every player in the game, in any world, for commands about the server, like `/kick`. */
+    private fun CommandCall.pickAnywhere(target: Target): List<Session> = target.select(everyone, source.entity as? Session, source.origin, source.yaw, source.pitch)
+
     /** What [target] means among everything commands can pick out, for whoever runs the command, from where they are. */
     private fun CommandCall.pickEntities(target: Target): List<Selectable> = target.select(entities, source.entity, source.origin, source.yaw, source.pitch)
 
@@ -2156,7 +2185,7 @@ class Commands(
         if (found.isEmpty()) word else found.joinToString(", ") { it.name }
     }
 
-    private fun tellEveryone(text: Text) = players.forEach { it.message(text) }
+    private fun tellEveryone(text: Text) = everyone.forEach { it.message(text) }
 
     private fun xuidOf(source: CommandSource) = (source.entity as? Session)?.player?.xuid.orEmpty()
 

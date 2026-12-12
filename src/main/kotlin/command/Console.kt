@@ -184,6 +184,8 @@ private val ENGLISH = mapOf(
     "commands.save-all.success" to "Data saved. Files are now ready to be copied.",
     "commands.transferserver.description" to "Transfers a player to another server.",
     "commands.transferserver.successful" to "Transferred player",
+    "commands.transferserver.world" to "Moved %1\$s to %2\$s",
+    "commands.transferserver.world.failed" to "Couldn't move %1\$s to %2\$s: they're there already, dead, on their way somewhere, or it's full",
     "commands.transferserver.invalid.port" to "Invalid port (0-65535)",
     "commands.generic.player.notFound" to "That player cannot be found",
     "commands.change-setting.description" to "Changes a setting on the dedicated server while it's running.",

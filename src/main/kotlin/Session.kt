@@ -166,6 +166,8 @@ import org.koremc.protocol.ResourcePackStack
 import org.koremc.protocol.ResourcePacksInfo
 import org.koremc.protocol.Respawn
 import org.koremc.protocol.ServerPacket
+import org.koremc.protocol.Transfer
+import org.koremc.protocol.SetDifficulty
 import org.koremc.protocol.SetActorData
 import org.koremc.protocol.SetActorMotion
 import org.koremc.protocol.SetLocalPlayerAsInitialised
@@ -760,6 +762,12 @@ private const val STAND_SLACK = 0.01f
 
 /** How long a change of dimension waits for the client's ack before taking its movement again, as Basalt waits. */
 private const val DIMENSION_CHANGE_TICKS = 200
+
+/** How far around the player, in chunks, the client is sent the dimension between worlds, as Basalt sends it. */
+private const val HOP_RADIUS = 2
+
+/** Kore's own, in a player's save: the world they were saved in, which their position is in. */
+private const val SAVED_WORLD = "KoreWorld"
 
 /** How long a dead player who respawned waits for the client to say so before going across to the dimension they respawn in. */
 private const val RESPAWN_ACROSS_TICKS = 20
@@ -2203,6 +2211,8 @@ class Session(
      * how many.
      */
     private fun updateView(radius: Int, vararg first: ServerPacket): Int {
+        // Between worlds, the client is shown nothing of the world it's going to till it's on its way into it.
+        if (hopping) return 0
         send(*first, NetworkChunkPublisherUpdate(position.toBlockPos(), radius * 16))
 
         val inView = chunksAround(viewCentre, radius)
@@ -6506,7 +6516,134 @@ class Session(
     private var portalCooldown = 0
 
     /** Whether the player is anywhere in a change of dimension, still to be placed. */
-    private val travelling get() = changingDimension != null || arriving
+    private val travelling get() = changingDimension != null || arriving || hopping
+
+    /** Whether the client is in a dimension between, on the way to the same dimension of another world, till it acks it. */
+    private var hopping = false
+
+    /** The game as the overworld of the world the player's in has it. */
+    internal val home: GameData get() = game.overworld
+
+    override val worldName: String get() = home.name.ifEmpty { config.level }
+
+    override fun transfer(address: String, port: Int) = tell(Transfer(address, port))
+
+    /**
+     * Moves the player to the world [target] is the overworld of, as
+     * Basalt's worlds.rs does: whatever they had open shuts, they leave
+     * their bed or vehicle, and they're saved in the world they leave. The
+     * client lets go of everything it was shown of it, then they're loaded
+     * in the new world as they last left it, or new to it, at its spawn,
+     * and the client is sent what a join sends of a world. A world that
+     * keeps its players in the same save as the one they leave has them
+     * as they are, at its spawn. A change of dimension takes them in, and
+     * one into the dimension the client's in already goes by another first,
+     * as the client keeps what it has of a dimension it doesn't leave.
+     * They keep the unique ID the client knows them by. Returns whether
+     * they're on their way: not if they're in the world already, dead,
+     * travelling, or it's full.
+     */
+    internal fun moveToWorld(target: GameData): Boolean {
+        val identity = player ?: return false
+        val target = target.overworld
+        if (state != State.IN_GAME || dead || travelling || target === home) return false
+        if (everyone().count { it.isInGame && it.home === target } >= target.maxPlayers) return false
+        val from = worldName
+        val clientDimension = world.dimension
+        if (window != null) closeWindow(reply = true, byServer = true)
+        wake()
+        leaveVehicle(land = false)
+        game.players.save(identity.uuid, savedData())
+        forgetDimension()
+        if (effects.all.isNotEmpty()) send(*effects.all.keys.map { MobEffect(entityId, MobEffect.REMOVE, it, 0, 0, false) }.toTypedArray())
+        val shared = target.players === game.players
+        if (shared) {
+            game = target
+            position = target.world.spawn.let { Vec3(it.x + 0.5f, it.y + PLAYER_EYE_HEIGHT, it.z + 0.5f) }
+        } else {
+            val known = uniqueId
+            startAfresh(target)
+            target.players.load(identity.uuid)?.let(::restoreFrom)
+            uniqueId = known
+        }
+        viewCentre = position.toBlockPos().chunk
+        teleportedTo = null
+        fallDistance = 0f
+        barsLost = true
+        // What a join sends of the world, which the client still has of the one left.
+        val spawn = world.spawn
+        send(
+            SetPlayerGameType(gameMode), *playerState(), SetDifficulty(world.difficulty), GameRulesChanged(world.rules.all),
+            SetTime(world.time), *weatherNow(), SetSpawnPosition(SetSpawnPosition.WORLD, spawn),
+        )
+        spawnPoint?.let { send(SetSpawnPosition(SetSpawnPosition.PLAYER, it)) }
+        spawnBed?.let { bed -> send(SetSpawnPosition(SetSpawnPosition.PLAYER, bedStand ?: bed, bed)) }
+        spawnAnchor?.let { anchor -> send(SetSpawnPosition(SetSpawnPosition.PLAYER, anchorStand ?: anchor, anchor, Dimension.NETHER.id)) }
+        showAllItems()
+        showSavedEffects()
+        showScoreboard()
+        objectiveNamesChanged()
+        tagNamesChanged()
+        if (world.dimension == clientDimension) hop() else enterDimension()
+        log.info("{} moved from {} to {}", identity.displayName, from, worldName)
+        return true
+    }
+
+    /** The player as new to the world [target] is the overworld of: at its spawn, in its game mode, with nothing, whole and fed. */
+    private fun startAfresh(target: GameData) {
+        game = target
+        position = target.world.spawn.let { Vec3(it.x + 0.5f, it.y + PLAYER_EYE_HEIGHT, it.z + 0.5f) }
+        gameMode = target.gameMode ?: config.gameMode
+        heldSlot = 0
+        for (container in listOf(inventory.items, inventory.armour, inventory.offhand, enderChest)) container.empty()
+        experience = PlayerExperience()
+        tags.clear()
+        spawnPoint = null
+        spawnBed = null
+        bedStand = null
+        spawnAnchor = null
+        anchorStand = null
+        effects.clear()
+        sinceRest = 0
+        vitals.maxHealth = MAX_HEALTH
+        vitals.reset()
+        hunger.reset()
+        vitals.air = PLAYER_MAX_AIR.toInt()
+        vitals.fireTicks = 0
+    }
+
+    /** Shows the client every slot of the player's inventory, armour and offhand, empty ones too, in place of what it had. */
+    private fun showAllItems() {
+        val windows = listOf(INVENTORY_WINDOW to inventory.items, OFFHAND_WINDOW to inventory.offhand, ARMOUR_WINDOW to inventory.armour)
+        send(*windows.map { (window, container) -> InventoryContent(window, container.contents().map { slot -> slot?.let { it.stack to it.id } }) }.toTypedArray())
+    }
+
+    /**
+     * Takes the client to a dimension between, the Nether, or the overworld
+     * from the Nether, with the chunks around the player of the new world's
+     * there, and tells it it's there: it lets go of what it had of the
+     * dimension the player's going to, and once it acks, they go into it.
+     */
+    private fun hop() {
+        val between = if (world.dimension == Dimension.OVERWORLD) Dimension.NETHER else Dimension.OVERWORLD
+        val centre = position.toBlockPos()
+        val chunks = home.inside(between)?.world?.let { there ->
+            chunksAround(centre.chunk, HOP_RADIUS).map { LevelChunk(it, there.chunkAt(it), between) }
+        }.orEmpty()
+        send(ChangeDimension(between.id, position, false, loadingScreens++), NetworkChunkPublisherUpdate(centre, HOP_RADIUS * 16), *chunks.toTypedArray(), PlayerActionAck(entityId))
+        changingDimension = 0
+        hopping = true
+    }
+
+    /** Takes the client into the dimension the player's in, whose chunks around them it's sent, behind a loading screen. */
+    private fun enterDimension() {
+        hopping = false
+        viewCentre = position.toBlockPos().chunk
+        send(ChangeDimension(world.dimension.id, position, false, loadingScreens++))
+        changingDimension = 0
+        arriving = true
+        chunkRadius?.let { updateView(it) }
+    }
 
     /**
      * Takes the player to [dimension] with their feet at [feet], as BDS's
@@ -6565,6 +6702,11 @@ class Session(
     internal fun tickPortal() {
         if (state != State.IN_GAME) return
         changingDimension?.let { ticks -> changingDimension = (ticks + 1).takeIf { it <= DIMENSION_CHANGE_TICKS } }
+        // In the dimension between worlds, once the client acks it, or has had long enough to, the player goes on into theirs.
+        if (hopping) {
+            if (changingDimension == null) enterDimension()
+            return
+        }
         // The chunks around went with the change, so by the tick after, it's done.
         if (arriving) {
             arriving = false
@@ -7895,6 +8037,7 @@ class Session(
             .putLong("UniqueID", uniqueId)
             .putList("Pos", NbtType.FLOAT, listOf(position.x, position.y, position.z))
             .putInt("DimensionId", world.dimension.id)
+            .putString(SAVED_WORLD, worldName)
             .putList("Rotation", NbtType.FLOAT, listOf(yaw, pitch))
             .putInt("PlayerGameMode", gameMode.id)
             .putInt("SelectedInventorySlot", heldSlot)
@@ -7965,8 +8108,10 @@ class Session(
      */
     private fun restoreFrom(data: NbtMap) {
         uniqueId = data.getLong("UniqueID", 0)
-        // Where they were is in the dimension they were in, if the server has it, else the overworld's spawn stands in.
-        val dimension = Dimension.of(data.getInt("DimensionId", 0))
+        // Where they were is in the dimension they were in, if the server has it, else the overworld's spawn stands in: in the world
+        // they were saved in, as a save worlds share is in each, and so one saved in another world has them at this one's spawn.
+        val savedIn = data.getString(SAVED_WORLD, "")
+        val dimension = Dimension.of(data.getInt("DimensionId", 0))?.takeIf { savedIn.isEmpty() || savedIn == worldName }
         val there = dimension?.let { game.overworld.inside(it) }
         if (there != null) game = there
         data.getList("Pos", NbtType.FLOAT, emptyList()).takeIf { it.size == 3 && there != null }?.let { Vec3(it[0], it[1], it[2]) }?.takeIf { it.isPlausible() }?.let {
@@ -9492,7 +9637,15 @@ class Sessions(
     allowlist: Allowlist = Allowlist(onlineMode = config.onlineMode),
     /** The world's files, which `save hold` keeps still for a backup to copy. */
     backup: Backup = Backup.NONE,
+    /** The other worlds the server plays, by name, which players can be moved to. */
+    others: Map<String, GameData> = emptyMap(),
 ) : PluginServer {
+    /** Every world the server plays, by name, the one players join first. */
+    private val worlds: Map<String, GameData> = linkedMapOf(game.name.ifEmpty { config.level } to game) + others
+
+    /** The players in the world [home] is the overworld of. */
+    private fun Collection<Session>.inWorld(home: GameData) = filter { it.home === home }
+
     /** How many times the game has ticked, which it saves every [AUTOSAVE_TICKS] of. */
     private var ticks = 0L
     private val sessions = HashMap<NetherNetConnection, Session>()
@@ -9501,7 +9654,7 @@ class Sessions(
     @Volatile
     var playerCount = 0
         private set
-    private val commands = Commands(config, game, { sessions.values }, Operators(config.permissionsFile), shutDown = ::stopAll, plugins = plugins, allowlist = allowlist,
+    private val commands = Commands(config, game, { sessions.values }, Operators(config.permissionsFile), shutDown = ::stopAll, plugins = plugins, allowlist = allowlist, worlds = worlds,
         // Everything is saved first, players too, so the files held are the world as it is.
         backup = object : Backup by backup {
             override fun hold(): Boolean {
@@ -9521,8 +9674,9 @@ class Sessions(
     private fun tick() {
         if (++ticks % AUTOSAVE_TICKS == 0L) save()
         playerCount = sessions.values.count { it.isInGame }
-        // Each dimension's world ticks with the players in it, the overworld first, which runs the clock the others share.
-        fun dimensions() = game.worlds.keys.map { dimension -> game.inside(dimension)!! }.map { inside -> inside to sessions.values.filter { it.world === inside.world } }
+        // Each dimension's world ticks with the players in it, the overworld first, which runs the clock the others share, world by world.
+        fun dimensions() = worlds.values.flatMap { home -> home.worlds.keys.map { dimension -> home.inside(dimension)!! } }
+            .map { inside -> inside to sessions.values.filter { it.world === inside.world } }
         var dimensions = dimensions()
         for ((game, sessions) in dimensions) {
             sessions.tickBlocks(game, dropItems = config.gameMode != GameMode.CREATIVE)
@@ -9532,8 +9686,8 @@ class Sessions(
             game.world.tickBells()
             sessions.tickSky(game)
         }
-        // Everyone sleeping in the overworld skips the night for every dimension, which share its clock.
-        sessions.values.tickSleep(game)
+        // Everyone sleeping in a world's overworld skips the night for every dimension, which share its clock.
+        for (home in worlds.values) sessions.values.inWorld(home).tickSleep(home)
         for ((game, sessions) in dimensions) {
             sessions.tickGrowth(game, dropItems = config.gameMode != GameMode.CREATIVE)
             sessions.tickPower(game)
@@ -9567,44 +9721,56 @@ class Sessions(
         sessions.values.forEach { it.syncProjectiles() }
         sessions.values.forEach { it.syncOminousItems() }
         sessions.values.forEach { it.syncHooks() }
-        game.worlds.values.forEach { world -> world.hooks.forEach { it.shownAll() } }
+        allWorlds().forEach { world -> world.hooks.forEach { it.shownAll() } }
         sessions.values.forEach { it.syncClouds() }
         sessions.values.forEach { it.syncKnots() }
         sessions.values.forEach { it.syncMobs() }
-        game.worlds.values.forEach { world -> world.mobs.forEach { it.shown() } }
+        allWorlds().forEach { world -> world.mobs.forEach { it.shown() } }
         sessions.values.forEach { it.syncBoats() }
         sessions.values.forEach { it.syncCarts() }
         sessions.values.forEach { it.syncTnt() }
         sessions.values.forEach { it.syncPaintings() }
         sessions.values.forEach { it.syncStands() }
-        game.worlds.values.forEach { world -> world.stands.forEach { it.shown() } }
-        game.worlds.values.forEach { world -> world.boats.forEach { it.shown() } }
-        game.worlds.values.forEach { world -> world.carts.forEach { it.shown() } }
-        game.worlds.values.forEach { world -> world.primedTnt.forEach { it.shownAll() } }
+        allWorlds().forEach { world -> world.stands.forEach { it.shown() } }
+        allWorlds().forEach { world -> world.boats.forEach { it.shown() } }
+        allWorlds().forEach { world -> world.carts.forEach { it.shown() } }
+        allWorlds().forEach { world -> world.primedTnt.forEach { it.shownAll() } }
         sessions.values.forEach { it.syncWindow() }
         sessions.values.forEach { it.syncPlayers() }
         sessions.values.forEach { it.syncLinks() }
         sessions.values.forEach { it.drawHeldMaps() }
-        sessions.values.syncMaps(game.world)
+        for (home in worlds.values) sessions.values.inWorld(home).syncMaps(home.world)
         // Everyone's been shown where the water inside blocks changed.
-        game.worlds.values.forEach { world -> world.liquidChanges.clear() }
+        allWorlds().forEach { world -> world.liquidChanges.clear() }
         // Plugins' timers run last, seeing the tick done.
         events.tick()
     }
 
     override val players: List<PluginPlayer> get() = sessions.values.filter { it.isInGame }
 
+    /** Every dimension of every world. */
+    private fun allWorlds() = worlds.values.flatMap { it.worlds.values }
+
     override val scoreboard: Scoreboard get() = game.world.scoreboard
 
     init {
-        // Players see what changes on the world's scoreboard as it does.
-        game.world.scoreboard.listener = object : ScoreboardListener {
-            override fun objectivesChanged() = sessions.values.forEach { it.objectiveNamesChanged() }
+        // Players see what changes on their world's scoreboard as it does.
+        for (home in worlds.values) {
+            home.world.scoreboard.listener = object : ScoreboardListener {
+                override fun objectivesChanged() = sessions.values.inWorld(home).forEach { it.objectiveNamesChanged() }
 
-            override fun displaysChanged() = sessions.values.forEach { it.showScoreboard() }
+                override fun displaysChanged() = sessions.values.inWorld(home).forEach { it.showScoreboard() }
 
-            override fun scoreChanged(objective: Objective, id: Long, score: Int?) = sessions.values.forEach { it.scoreChanged(objective, id, score) }
+                override fun scoreChanged(objective: Objective, id: Long, score: Int?) = sessions.values.inWorld(home).forEach { it.scoreChanged(objective, id, score) }
+            }
         }
+    }
+
+    override val worldNames: List<String> get() = worlds.keys.toList()
+
+    override fun moveToWorld(player: PluginPlayer, name: String): Boolean {
+        val target = worlds[name] ?: throw IllegalArgumentException("There's no world called $name that the server plays")
+        return (player as Session).moveToWorld(target)
     }
 
     override fun tellEveryone(text: Text) = sessions.values.filter { it.isInGame }.forEach { it.message(text) }
@@ -9618,7 +9784,7 @@ class Sessions(
         val state = game.world.blocks.defaultOf(name) ?: throw IllegalArgumentException("There's no block called $name")
         val changes = game.world.fill(BlockBox(pos, pos), state).changes
         // As /setblock shows its change: to everyone with the chunk, what broke with it dropping, and any window on it closing.
-        sessions.values.filter { it.isInGame }.showAround(game.world.packetsFor(changes))
+        sessions.values.filter { it.isInGame }.inWorld(game).showAround(game.world.packetsFor(changes))
         changes.broken.forEach { (at, broken) -> game.dropBroken(at, broken, harvested = true) }
         val changed = (changes.broken.keys + changes.reshaped).toSet()
         sessions.values.forEach { it.containerBroke(changed) }

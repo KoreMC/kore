@@ -36,6 +36,15 @@ private class FakePlayer(override val entityId: Long, override val name: String)
     val shown = mutableListOf<Text>()
 
     override fun addTag(tag: String) = tags.add(tag)
+
+    override val worldName = "Bedrock level"
+
+    /** Where they were sent, by address and port. */
+    val transferred = mutableListOf<Pair<String, Int>>()
+
+    override fun transfer(address: String, port: Int) {
+        transferred += address to port
+    }
     val ran = mutableListOf<String>()
 
     override fun message(text: Text) {
@@ -140,6 +149,17 @@ private class FakeServer(override val players: MutableList<PluginPlayer>) : Plug
     override fun setBlock(pos: BlockPos, name: String) {
         require(name != "minecraft:moon_rock") { "There's no block called $name" }
         blocks[pos] = name
+    }
+
+    override val worldNames = listOf("Bedrock level", "arena")
+
+    /** The worlds players were moved to, by their names. */
+    val moved = mutableListOf<Pair<String, String>>()
+
+    override fun moveToWorld(player: PluginPlayer, name: String): Boolean {
+        require(name in worldNames) { "There's no world called $name that the server plays" }
+        moved += player.name to name
+        return name != "Bedrock level"
     }
 }
 
@@ -566,6 +586,41 @@ class PluginApiTest {
         write("talker", code("third"))
         assertEquals(listOf(CommandChange("kore:gone", CommandChange.Kind.REMOVED)), plugins.reload().single().changes, "edited back, it runs again")
         assertEquals(CommandAnswer(true, "edited third"), plugins.run("kore:edited", emptyList(), JsonArray(emptyList())))
+    }
+
+    @Test
+    fun `a plugin transfers a player to another server, or another world the server plays, by name`() {
+        val plugins = load(
+            "mover" to """
+                import { server } from '@kore-bds/admin';
+                import { world } from '@kore-bds/core';
+                world.afterEvents.playerSpawn.subscribe(({ player }) => {
+                    const said = [server.getWorlds().join(','), player.worldName, server.transferPlayer(player, { world: 'arena' }), server.transferPlayer(player, { world: 'Bedrock level' })];
+                    server.transferPlayer(player, { hostname: 'play.example.com' });
+                    server.transferPlayer(player, { hostname: '10.0.0.2', port: 19133 });
+                    for (const wrong of [{ world: 'nowhere' }, { hostname: 'x', port: 70000 }, { netherNetId: '1' }, 'arena']) {
+                        try {
+                            server.transferPlayer(player, wrong);
+                        } catch (e) {
+                            said.push(e.message);
+                        }
+                    }
+                    world.sendMessage(said.join(' | '));
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+
+        assertEquals(
+            listOf(
+                "Bedrock level,arena | Bedrock level | true | false | There's no world called nowhere that the server plays | A port is a whole number from 1 to 65535 | " +
+                    "Kore can't transfer a player by NetherNet ID | transferPlayer takes { world } or { hostname, port }",
+            ),
+            told(),
+        )
+        assertEquals(listOf("Steve" to "arena", "Steve" to "Bedrock level"), server.moved)
+        assertEquals(listOf("play.example.com" to 19132, "10.0.0.2" to 19133), steve.transferred)
     }
 
     @Test

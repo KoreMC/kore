@@ -403,6 +403,8 @@ class WorldStorage private constructor(
             loot: LootTables = LootTables.NONE,
             /** The items in each item tag, which mobs' filters ask of. */
             itemTags: Map<String, Set<String>> = emptyMap(),
+            /** The overworld of the server's first world, for another world, whose entities and stacks it numbers. */
+            sharesIdsWith: FlatWorld? = null,
         ): WorldStorage {
             Files.createDirectories(directory)
             val levelDatFile = directory.resolve("level.dat")
@@ -429,7 +431,7 @@ class WorldStorage private constructor(
             overworld.biome = layers.biome
             val spawn = levelDat.spawn ?: levelDat.groundSpawn.let { (x, z) -> BlockPos(x, MIN_Y + layers.layers.size, z) }
             val climate = Climate.of(biomes.find { it.name == BIOME_NAMES[layers.biome] })
-            overworld.world = FlatWorld(blocks, layers.layers, layers.biome, overworld, spawn, traits, climate, levelDat.seed).apply {
+            overworld.world = FlatWorld(blocks, layers.layers, layers.biome, overworld, spawn, traits, climate, levelDat.seed, ids = sharesIdsWith).apply {
                 this.entities = entities
                 this.loot = loot
                 this.itemTags = itemTags

@@ -61,6 +61,13 @@ class FlatWorld(
      * share them.
      */
     private val home: FlatWorld? = null,
+    /**
+     * The overworld of the server's first world, for another world's
+     * overworld, whose entities and stacks are numbered from the same
+     * count, so that no two in the server share a number, as a player
+     * moving between worlds keeps theirs.
+     */
+    private val ids: FlatWorld? = null,
 ) {
 
     private val generated: Chunk
@@ -107,8 +114,11 @@ class FlatWorld(
     private val cloudEntities = LinkedHashMap<Long, EffectCloud>()
     private val mobEntities = LinkedHashMap<Long, Mob>()
     private var nextEntityId = 1L
-        get() = home?.nextEntityId ?: field
-        set(value) { if (home != null) home.nextEntityId = value else field = value }
+        get() = (home ?: ids)?.nextEntityId ?: field
+        set(value) {
+            val counter = home ?: ids
+            if (counter != null) counter.nextEntityId = value else field = value
+        }
 
     /** The items lying in the world, oldest first. */
     val items: Collection<ItemEntity> get() = itemEntities.values
@@ -341,8 +351,11 @@ class FlatWorld(
     val knots = linkedMapOf<Long, BlockPos>()
 
     private var nextStackId = 1
-        get() = home?.nextStackId ?: field
-        set(value) { if (home != null) home.nextStackId = value else field = value }
+        get() = (home ?: ids)?.nextStackId ?: field
+        set(value) {
+            val counter = home ?: ids
+            if (counter != null) counter.nextStackId = value else field = value
+        }
 
     /** An ID for a new stack of items, unique among every player's and every container's, which clients name stacks by. */
     fun newStackId() = nextStackId++

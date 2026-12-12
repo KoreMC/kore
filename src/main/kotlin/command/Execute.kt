@@ -1,5 +1,6 @@
 package org.koremc.command
 
+import org.koremc.GameData
 import org.koremc.protocol.CommandPermission
 import org.koremc.world.Dimension
 import org.koremc.world.Vec3
@@ -17,7 +18,8 @@ private const val MOB_EYES = 0.9f
  * whose permission it keeps, as [entity], which `@s` means, at [origin],
  * facing the way [yaw] and [pitch] say, in [dimension]. [positionOf] is
  * the entity the position was taken from, if it was, whose eyes or feet
- * `anchored` moves it to.
+ * `anchored` moves it to. [home] is the overworld's game of the world it
+ * runs in.
  */
 data class ExecuteSource(
     val outer: CommandSource,
@@ -27,15 +29,16 @@ data class ExecuteSource(
     override val pitch: Float,
     val dimension: Dimension,
     val positionOf: Selectable?,
+    val home: GameData? = null,
 ) : CommandSource {
     /** What runs is named for whoever it runs as, or else for who ran `/execute`. */
     override val name get() = entity?.name ?: outer.name
     override val permission: CommandPermission get() = outer.permission
 
     companion object {
-        /** A chain's start: [source] as it is, in [dimension], unless it's a chain already. */
-        fun of(source: CommandSource, dimension: Dimension): ExecuteSource = source as? ExecuteSource
-            ?: ExecuteSource(source, source.entity, source.origin, source.yaw, source.pitch, source.entity?.dimension ?: dimension, source.entity)
+        /** A chain's start: [source] as it is, in [dimension] of the world [home] is the overworld of, unless it's a chain already. */
+        fun of(source: CommandSource, dimension: Dimension, home: GameData? = null): ExecuteSource = source as? ExecuteSource
+            ?: ExecuteSource(source, source.entity, source.origin, source.yaw, source.pitch, source.entity?.dimension ?: dimension, source.entity, home)
     }
 }
 

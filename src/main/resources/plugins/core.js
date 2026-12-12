@@ -868,6 +868,11 @@
             return overworld;
         }
 
+        /** Kore's own: the name of the world they're in. */
+        get worldName() {
+            return call("player.world", this.#id);
+        }
+
         getRotation() {
             return call("player.rotation", this.#id);
         }
@@ -1417,7 +1422,35 @@
             this.beforeEvents = new ServerBeforeEvents(making);
             Object.freeze(this);
         }
+
+        /**
+         * Sends [player] to another server, by { hostname, port }, the port 19132 if it's left out, or, as Kore's own, to another
+         * world the server plays, by { world }. Returns whether they're on their way, which they aren't to a world they're in, or
+         * one that's full, while they're dead, or partway through another move.
+         */
+        transferPlayer(player, options) {
+            if (!(player instanceof Player)) throw new TypeError("transferPlayer moves a Player");
+            if (options === null || typeof options !== "object") throw new TypeError("transferPlayer takes { world } or { hostname, port }");
+            if (options.world !== undefined) {
+                if (typeof options.world !== "string") throw new TypeError("A world's name is text");
+                return call("server.moveToWorld", player.id, options.world);
+            }
+            if (options.netherNetId !== undefined) throw new Error("Kore can't transfer a player by NetherNet ID");
+            const { hostname, port = DEFAULT_PORT } = options;
+            if (typeof hostname !== "string" || hostname === "") throw new TypeError("A server to transfer to needs a hostname");
+            if (!Number.isInteger(port) || port < 1 || port > 65535) throw new RangeError("A port is a whole number from 1 to 65535");
+            call("player.transfer", player.id, hostname, port);
+            return true;
+        }
+
+        /** The names of the worlds the server plays, the one players join first. */
+        getWorlds() {
+            return call("server.worlds");
+        }
     }
+
+    /** The port Bedrock servers are on, unless they say otherwise. */
+    const DEFAULT_PORT = 19132;
 
     const server = new Server(making);
 

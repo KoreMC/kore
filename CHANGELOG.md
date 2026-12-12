@@ -4,6 +4,9 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Every world registered at startup is playable, and players move between them by transfer or a plugin
+- Each world keeps its own player data, unless it shares another's
+- Plugins can transfer players to another server or world
 - Pufferfish poison players who touch them
 - Wolves, polar bears, pandas and dolphins call nearby friends when attacked
 - Zombies stomp on turtle eggs
