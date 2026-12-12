@@ -307,11 +307,14 @@ class SessionTest {
     private val railNorthSouth = state("minecraft:rail", "rail_direction" to 0)
     private val mobSpawner = BlockState("minecraft:mob_spawner", NbtMap.EMPTY, version = 18168865)
     private val endPortal = BlockState("minecraft:end_portal", NbtMap.EMPTY, version = 18168865)
+    private val chargedAnchor = BlockState("minecraft:respawn_anchor", NbtMap.fromMap(mapOf("respawn_anchor_charge" to 1)), version = 18168865)
     private val trialSpawners = (0..5).flatMap { phase -> (0..1).map { state("minecraft:trial_spawner", "ominous" to it.toByte(), "trial_spawner_state" to phase) } }
-    private val palette = BlockPalette(listOf(air, stone, planks, torch, sand, sign, grass, farmland, dirt, wheat, frame, poppy, jukebox, noteBlock, fire, zombieHead, furnace, railNorthSouth) + pots + cauldrons + levers + buttons + doors + fences + water + cakes + candleCakes + trialSpawners + mobSpawner + endPortal)
+    private val palette = BlockPalette(listOf(air, stone, planks, torch, sand, sign, grass, farmland, dirt, wheat, frame, poppy, jukebox, noteBlock, fire, zombieHead, furnace, railNorthSouth) + pots + cauldrons + levers + buttons + doors + fences + water + cakes + candleCakes + trialSpawners + mobSpawner + endPortal + chargedAnchor)
     private val world = FlatWorld(palette, listOf(stone))
     /** The End, void but for what tests put there, with its arrival on the middle of where its platform would be. */
     private val end = FlatWorld(palette, listOf(air), spawn = BlockPos(0, 1, 0), dimension = Dimension.THE_END, home = world)
+    /** The Nether, of stone like the overworld, for what's only so there. */
+    private val nether = FlatWorld(palette, listOf(stone), dimension = Dimension.NETHER, home = world)
     private val creative = CreativeInventory(
         listOf(CreativeGroup(CreativeCategory.CONSTRUCTION, "", icon = null)),
         listOf(
@@ -366,7 +369,7 @@ class SessionTest {
     private val game = GameData(
         world, listOf(itemRegistry, biomes), blockDefinitions, creative, mining, Drops(creative.items.map { it.stack.item }, creative, palette),
         ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg + nameTag + oakBoat + oakChestBoat + paintingItem + minecartItem, creative, palette),
-        others = mapOf(Dimension.THE_END to end),
+        others = mapOf(Dimension.NETHER to nether, Dimension.THE_END to end),
     )
     private val session: Session by lazy {
         // The only player, so the only one to see what they change.
@@ -401,6 +404,26 @@ class SessionTest {
         val ack = receivedPackets().map { Unpooled.wrappedBuffer(it) }.single { it.readVarUInt() == 36 }
         assertEquals(7L, ack.readVarULong())
         assertEquals(14, ack.readVarInt())
+    }
+
+    @Test
+    fun `a charged respawn anchor used in the Nether sets the player's spawn there, which the client hears is the Nether's`() {
+        spawn()
+        session.changeDimension(Dimension.NETHER, Vec3(0.5f, -63f, 0.5f))
+        session.tickPortal()
+        sent.clear()
+        nether[BlockPos(1, -63, 0)] = chargedAnchor
+
+        clientSends(placeBlock(against = BlockPos(1, -63, 0), face = 1, slot = 0, held = 0))
+
+        val packets = receivedPackets()
+        val spawnSet = packets.map { Unpooled.wrappedBuffer(it) }.single { it.readVarUInt() == 43 }
+        assertEquals(0, spawnSet.readVarInt())
+        assertEquals(listOf(0, -63, 0), List(3) { spawnSet.readVarInt() })
+        assertEquals(1, spawnSet.readVarInt(), "in the Nether")
+        assertEquals(listOf(1, -63, 0), List(3) { spawnSet.readVarInt() }, "set by the anchor")
+        assertTrue(packets.any { String(it, Charsets.ISO_8859_1).contains("tile.respawn_anchor.respawnSet") })
+        assertEquals(chargedAnchor, nether.stateAt(BlockPos(1, -63, 0)), "it doesn't go off")
     }
 
     @Test
@@ -1951,6 +1974,24 @@ class SessionTest {
         session.tickHealth()
         clientSends(playerAction(SWAP_OFFHAND_ACTION, BlockPos(0, 0, 0)))
         assertEquals(planksItem, session.heldStack?.item, "a tick on, it swaps back")
+    }
+
+    @Test
+    fun `with Off-hand Parity, a use of the off-hand leaves the hotbar slot held alone, so the swap key swaps with that slot`() {
+        config = config.copy(experiments = listOf(OFFHAND_PARITY))
+        spawn()
+        clientSends(mobEquipment(slot = 4))
+        session.inventory.items[4] = SlotStack(ItemStack(apple, count = 2), 901)
+        session.inventory.offhand[0] = SlotStack(ItemStack(planksItem, count = 2, block = planks), 900)
+
+        // The off-hand's use names its own slot, 0, not the hotbar slot held.
+        clientSends(placeBlock(against = BlockPos(1, -64, 0), face = 1, slot = 0, hand = 1))
+        assertEquals(4, session.heldSlot)
+        clientSends(playerAction(SWAP_OFFHAND_ACTION, BlockPos(0, 0, 0)))
+
+        assertEquals(planksItem, session.inventory.items[4]?.stack?.item)
+        assertEquals(apple, session.inventory.offhand[0]?.stack?.item)
+        assertNull(session.inventory.items[0])
     }
 
     @Test

@@ -150,6 +150,33 @@ class BlocksWithUsesTest {
     }
 
     @Test
+    fun `in the Nether a charged anchor sets the spawn, and respawning at it takes a charge, where the player stood or beside it`() {
+        world[at] = block(RESPAWN_ANCHOR, ANCHOR_CHARGE to 2)
+        fun charge() = world.stateAt(at)?.properties?.get(ANCHOR_CHARGE)
+
+        assertEquals(AnchorUse.SetsSpawn, world.useAnchor(at, world.stateAt(at)!!, null, explodes = true, setsSpawn = true))
+        assertEquals(2, charge(), "nothing goes off")
+        assertIs<AnchorUse.Charged>(world.useAnchor(at, world.stateAt(at)!!, item("glowstone"), explodes = true, setsSpawn = true), "glowstone still charges it")
+        world[at] = block(RESPAWN_ANCHOR, ANCHOR_CHARGE to 2)
+
+        val stand = BlockPos(1, MIN_Y + 3, 0)
+        val found = assertIs<AnchorRespawn.At>(world.anchorRespawn(at, stand))
+        assertEquals(Vec3(1.5f, (MIN_Y + 3).toFloat(), 0.5f), found.feet)
+        assertEquals(1, charge())
+        assertEquals("respawn_anchor.deplete", found.changes.sounds.single().sound)
+
+        // Where they stood filled in, the place search finds the first spot around it to stand.
+        world[stand] = block("minecraft:stone")
+        val beside = assertIs<AnchorRespawn.At>(world.anchorRespawn(at, stand))
+        assertEquals(Vec3(0.5f, (MIN_Y + 3).toFloat(), -0.5f), beside.feet)
+        assertEquals(0, charge())
+
+        assertEquals(AnchorRespawn.Blocked, world.anchorRespawn(at, stand), "out of charges")
+        world[at] = block(AIR)
+        assertEquals(AnchorRespawn.Gone, world.anchorRespawn(at, stand))
+    }
+
+    @Test
     fun `a brush strokes suspicious sand clean in ten strokes, half a second apart, giving up what a structure buried in it`() {
         world.loot = data.loot
         world[at] = block("minecraft:suspicious_sand")

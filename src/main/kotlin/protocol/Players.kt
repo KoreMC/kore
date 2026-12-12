@@ -40,16 +40,16 @@ data class Respawn(val position: Vec3, val state: Int, val entityId: Long) : Ser
 /**
  * Where the player respawns, their own spawn point, or the world's spawn,
  * which compasses point to, as [type] says: at [position], in the
- * overworld.
+ * [dimension], the overworld unless a respawn anchor set it.
  */
-data class SetSpawnPosition(val type: Int, val position: BlockPos, val from: BlockPos = position) : ServerPacket {
+data class SetSpawnPosition(val type: Int, val position: BlockPos, val from: BlockPos = position, val dimension: Int = 0) : ServerPacket {
     override val id get() = SET_SPAWN_POSITION
 
     override fun encodeBody(out: ByteBuf) {
         out.writeVarInt(type)
         out.writeBlockPos(position)
-        out.writeVarInt(0) // The overworld
-        out.writeBlockPos(from) // Where the spawn was set from: a bed's head, or the spot itself
+        out.writeVarInt(dimension) // The overworld for a bed, the Nether for a respawn anchor
+        out.writeBlockPos(from) // Where the spawn was set from: a bed's head or an anchor, or the spot itself
     }
 
     companion object {

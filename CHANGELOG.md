@@ -243,7 +243,13 @@ Each release, newest first, with the client version it's for. What's done since 
   at once, an eighth as far into the Nether and eight times as far out, coming out of the nearest portal there or one built on
   the ground, or in the air with a ledge each side; from the End it leads to the overworld. An end portal takes anyone at once
   to the End's platform, or out of it to where they respawn. Players who die in another dimension respawn in the overworld. Beds
-  go off outside the overworld, and respawn anchors no longer do in the Nether, though they don't set a spawn there yet
+  go off outside the overworld
+- Respawn anchors set the spawn in the Nether, as BDS's: a charged one used there sets it where the player stands, in place of
+  any bed or `/spawnpoint` spot, with its sound and message, and a player who dies anywhere comes back beside it in the Nether,
+  taking a charge, where they stood or the first spot around it with room. One gone is forgotten, and one out of charges or
+  blocked tells them so, sending them to the overworld's spawn. Players save it as BDS saves it
+- With Off-hand Parity, using what's in the off-hand no longer takes the off-hand's slot for the hotbar slot held, which left the
+  swap key swapping with the first slot until the player picked another
 - Lodestones, as BDS's: a compass used on one becomes a lodestone compass bound to it, keeping its enchantments and name,
   for one off the stack (none in creative), and a lodestone compass used on one is bound to that one instead, with the link
   sound. The world keeps where each lodestone is as BDS does, so compasses point at it, and one broken sends its compasses

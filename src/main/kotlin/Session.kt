@@ -1,5 +1,7 @@
 package org.koremc
 
+import org.koremc.world.anchorRespawn
+import org.koremc.world.AnchorRespawn
 import org.koremc.protocol.PlayerActionAck
 import org.koremc.protocol.ChangeDimension
 import org.koremc.world.ANCHOR_BLAST
@@ -746,6 +748,10 @@ private val packetLog = LoggerFactory.getLogger(PACKET_LOG)
 /** Batches this size or larger are compressed. Small ones cost more to compress than they save. */
 /** The bed's messages, of which one shows also as a respawn finds the bed gone. */
 private const val BED_NOT_VALID = "tile.bed.notValid"
+private const val ANCHOR_NOT_VALID = "tile.respawn_anchor.notValid"
+
+/** How far over a block's top feet can be and still stand on it, as BDS rounds them for a respawn anchor's spawn. */
+private const val STAND_SLACK = 0.01f
 
 /** How long a change of dimension waits for the client's ack before taking its movement again, as Basalt waits. */
 private const val DIMENSION_CHANGE_TICKS = 200
@@ -1559,6 +1565,17 @@ class Session(
     private fun takeFromHand(count: Int = 1) {
         val there = hand[handSlot] ?: return
         hand[handSlot] = there.less(count)
+    }
+
+    /**
+     * Takes the hotbar slot a use names as the one the player holds, as the
+     * client may have changed it without saying. A use of the off-hand names
+     * the off-hand's slot instead, 0, which isn't the hotbar slot held: taken
+     * for it, swapping hands would swap with the first slot, and go on doing
+     * so until the player picked another.
+     */
+    private fun holdUsedSlot(slot: Int) {
+        if (!offhandInUse && slot in 0 until HOTBAR_SIZE) heldSlot = slot
     }
 
     /** Runs [block] with the item used in the [offhand], or the hand held. */
@@ -2829,7 +2846,7 @@ class Session(
      * [tick], snowballs, eggs and ender pearls are thrown, and a bow drawn.
      */
     private fun useInAir(use: ItemUse, tick: Long?, legacyRequestId: Int) {
-        if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
+        holdUsedSlot(use.hotbarSlot)
         val held = hand[handSlot]?.takeIf { (offhandInUse || use.hotbarSlot == heldSlot) && it.stack.item.runtimeId == use.heldItem } ?: return
         if (gameMode == GameMode.SPECTATOR) return
         if (boostMount(held.stack.item.name)) return
@@ -3211,7 +3228,7 @@ class Session(
      */
     private fun useCake(use: ItemUse, cake: BlockState): Boolean {
         if (use.hotbarSlot !in 0 until HOTBAR_SIZE || !inReach(use.position)) return false
-        heldSlot = use.hotbarSlot
+        holdUsedSlot(use.hotbarSlot)
         val held = hand[handSlot]?.stack?.item?.name.takeIf { use.heldItem != 0 }
         if (cake.hasCandle && (held == FLINT_AND_STEEL || held == FIRE_CHARGE)) return false
         val candle = held?.takeIf { isCandle(it) && canBuild() }
@@ -3584,7 +3601,7 @@ class Session(
      */
     private fun useItemOn(use: ItemUse, clicked: BlockState, blockFirst: Boolean): Boolean {
         val face = Face.of(use.face) ?: return false
-        if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
+        holdUsedSlot(use.hotbarSlot)
         val held = hand[handSlot]?.stack?.takeIf { (offhandInUse || use.hotbarSlot == heldSlot) && it.item.runtimeId == use.heldItem }
         if ((use.heldItem != 0 && held == null) || !canBuild() || !inReach(use.position)) return false
         val pos = use.position
@@ -3606,8 +3623,9 @@ class Session(
                 val players = viewers().vaultPlayers()
                 world.useVault(pos, clicked, held, vaultPlayer(), players, game.items, game.enchantments, game.random, did).also { viewers().showVaults(world, did) }
             }
-            blockFirst && clicked.name == RESPAWN_ANCHOR -> when (val anchor = world.useAnchor(pos, clicked, held, world.rules.respawnBlocksExplode && world.dimension != Dimension.NETHER)) {
+            blockFirst && clicked.name == RESPAWN_ANCHOR -> when (val anchor = world.useAnchor(pos, clicked, held, world.rules.respawnBlocksExplode, setsSpawn = world.dimension == Dimension.NETHER)) {
                 is AnchorUse.Charged -> anchor.used
+                AnchorUse.SetsSpawn -> ItemUsedOn(emptyList()).also { setAnchorSpawn(pos) }
                 is AnchorUse.Exploded -> {
                     showAround(world.packetsFor(Changes(emptyMap(), anchor.changed)))
                     viewers().explode(anchor.blast, null, game)
@@ -3692,7 +3710,7 @@ class Session(
         val pos = use.position
         if (gameMode == GameMode.SPECTATOR || !inReach(pos)) return
         val front = facesFront(pos, sign, position)
-        if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
+        holdUsedSlot(use.hotbarSlot)
         val held = hand[handSlot]?.stack?.takeIf { (offhandInUse || use.hotbarSlot == heldSlot) && it.item.runtimeId == use.heldItem }
         val marked = if (canBuild()) world.markSign(pos, front, held) else null
         when {
@@ -3756,7 +3774,7 @@ class Session(
             }
             return true
         }
-        if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
+        holdUsedSlot(use.hotbarSlot)
         val held = hand[handSlot]?.takeIf { (offhandInUse || use.hotbarSlot == heldSlot) && it.stack.item.runtimeId == use.heldItem }
         if (held?.stack?.goesOnLectern != true) return false
         if (gameMode == GameMode.SPECTATOR || !inReach(pos) || !world.putOnLectern(pos, held.stack)) return true
@@ -3855,7 +3873,7 @@ class Session(
      */
     private fun onPlace(use: ItemUse) {
         val face = Face.of(use.face) ?: return
-        if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
+        holdUsedSlot(use.hotbarSlot)
         // The client's item must be the one Kore has in the slot.
         val stack = hand[handSlot]?.stack?.takeIf { (offhandInUse || use.hotbarSlot == heldSlot) && it.item.runtimeId == use.heldItem }
         if (stack?.item?.name in BUCKETS) return useBucket(use, face, stack!!)
@@ -3989,6 +4007,8 @@ class Session(
             spawnBed = head
             bedStand = stand
             spawnPoint = null
+            spawnAnchor = null
+            anchorStand = null
             send(SetSpawnPosition(SetSpawnPosition.PLAYER, stand, head))
             bedMessage("tile.bed.respawnSet")
         }
@@ -5904,6 +5924,7 @@ class Session(
         if (world.scoreboard.all.isNotEmpty()) objectiveNamesChanged()
         spawnPoint?.let { send(SetSpawnPosition(SetSpawnPosition.PLAYER, it)) }
         spawnBed?.let { bed -> send(SetSpawnPosition(SetSpawnPosition.PLAYER, bedStand ?: bed, bed)) }
+        spawnAnchor?.let { anchor -> send(SetSpawnPosition(SetSpawnPosition.PLAYER, anchorStand ?: anchor, anchor, Dimension.NETHER.id)) }
         viewers().showSleepers(world)
         showSavedItems()
         showSavedEffects()
@@ -6529,7 +6550,7 @@ class Session(
      */
     private fun attack(use: ItemUseOnEntity) {
         if (dead || gameMode == GameMode.SPECTATOR) return
-        if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
+        holdUsedSlot(use.hotbarSlot)
         val reach = if (gameMode == GameMode.CREATIVE) CREATIVE_ATTACK_REACH else ATTACK_REACH
         world.projectiles.find { it.id == use.target }?.let { return deflect(it, reach) }
         // A knot hit comes off its fence, letting go of the leads tied to it.
@@ -6669,7 +6690,7 @@ class Session(
      */
     private fun interactWith(use: ItemUseOnEntity) {
         if (dead || gameMode == GameMode.SPECTATOR) return
-        if (use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
+        holdUsedSlot(use.hotbarSlot)
         world.boatWith(use.target)?.let { boat ->
             if (use.target in shownBoats) useBoat(boat)
             return
@@ -6923,7 +6944,7 @@ class Session(
 
     /** The kind of mob the spawn egg [use] is made with makes, if it's one of Kore's, in the hotbar slot it names. */
     private fun heldSpawnEgg(use: ItemUse): MobKind? {
-        if (use.hotbarSlot != heldSlot && use.hotbarSlot in 0 until HOTBAR_SIZE) heldSlot = use.hotbarSlot
+        holdUsedSlot(use.hotbarSlot)
         val held = hand[handSlot]?.stack?.takeIf { it.item.runtimeId == use.heldItem } ?: return null
         return MobKind.hatchedFrom(held.item.name)
     }
@@ -7221,6 +7242,10 @@ class Session(
     private var spawnBed: BlockPos? = null
     private var bedStand: BlockPos? = null
 
+    /** The respawn anchor in the Nether the player respawns at, which takes the place of a bed or a `/spawnpoint` spot, and where they stood as they set it. */
+    private var spawnAnchor: BlockPos? = null
+    private var anchorStand: BlockPos? = null
+
     /** The ticks since the player rested, as the game keeps them for its phantoms. */
     internal var sinceRest = 0
         private set
@@ -7515,11 +7540,55 @@ class Session(
         return Vec3(spawn.x + 0.5f, spawn.y + PLAYER_EYE_HEIGHT, spawn.z + 0.5f)
     }
 
+    /**
+     * Where the player respawns at their respawn anchor, by their feet, if
+     * it's set and still works, taking a charge, which everyone in the Nether
+     * with its chunk sees. One gone is forgotten; one empty or blocked is kept,
+     * and the player told, as BDS tells them.
+     */
+    private fun anchorFeet(): Vec3? {
+        val anchor = spawnAnchor ?: return null
+        val nether = game.overworld.inside(Dimension.NETHER)?.world ?: return null
+        return when (val found = nether.anchorRespawn(anchor, anchorStand ?: anchor)) {
+            is AnchorRespawn.At -> found.feet.also { everyone().filter { it.isInGame && it.world === nether }.showAround(nether.packetsFor(found.changes)) }
+            AnchorRespawn.Blocked -> null.also { bedMessage(ANCHOR_NOT_VALID, grey = false) }
+            AnchorRespawn.Gone -> null.also {
+                bedMessage(ANCHOR_NOT_VALID, grey = false)
+                spawnAnchor = null
+                anchorStand = null
+            }
+        }
+    }
+
+    /**
+     * Sets the player's spawn at the respawn anchor at [anchor], as BDS's
+     * Player::setSpawnPoint for one: unless it's their spawn already, the
+     * anchor and where they stand take the place of any bed or `/spawnpoint`
+     * spot, the client hears it's in the Nether, and everyone around hears
+     * the anchor's set_spawn sound, and the player the message.
+     */
+    private fun setAnchorSpawn(anchor: BlockPos) {
+        if (spawnAnchor == anchor) return
+        val feetY = position.y - PLAYER_EYE_HEIGHT
+        // Feet a hair over a block's top stand on it, and those sunk into one, like soul sand, on the block above.
+        val stand = BlockPos(kotlin.math.floor(position.x).toInt(), kotlin.math.ceil(feetY - STAND_SLACK).toInt(), kotlin.math.floor(position.z).toInt())
+        spawnAnchor = anchor
+        anchorStand = stand
+        spawnBed = null
+        bedStand = null
+        spawnPoint = null
+        send(SetSpawnPosition(SetSpawnPosition.PLAYER, stand, anchor, Dimension.NETHER.id))
+        showAround(world.packetsFor(Changes(emptyMap(), emptyList(), listOf(BlockSound(anchor, "respawn_anchor.set_spawn", -1)))))
+        bedMessage("tile.respawn_anchor.respawnSet")
+    }
+
     /** Sets where the player respawns, as `/spawnpoint` does, or, for null, back to the world's spawn. */
     fun setSpawnPoint(pos: BlockPos?) {
         spawnPoint = pos
         spawnBed = null
         bedStand = null
+        spawnAnchor = null
+        anchorStand = null
         tell(SetSpawnPosition(SetSpawnPosition.PLAYER, pos ?: world.spawn))
     }
 
@@ -7540,12 +7609,13 @@ class Session(
         vitals.reset()
         hunger.reset()
         breathing = true
-        val eyes = spawnEyes()
+        // A respawn anchor's spawn is in the Nether, wherever they died; without one that works, the overworld's.
+        val (home, feet) = anchorFeet()?.let { Dimension.NETHER to it } ?: spawnEyes().let { Dimension.OVERWORLD to Vec3(it.x, it.y - PLAYER_EYE_HEIGHT, it.z) }
+        val eyes = Vec3(feet.x, feet.y + PLAYER_EYE_HEIGHT, feet.z)
         send(Respawn(eyes, Respawn.READY_TO_SPAWN, entityId), *playerState())
-        val feet = Vec3(eyes.x, eyes.y - PLAYER_EYE_HEIGHT, eyes.z)
-        if (world.dimension != Dimension.OVERWORLD) {
+        if (world.dimension != home) {
             // From another dimension, they go across once the client says they've respawned, as BDS takes them.
-            respawnInto = Dimension.OVERWORLD
+            respawnInto = home
             respawnFeet = feet
             respawnWait = 0
         } else {
@@ -7677,6 +7747,13 @@ class Session(
                     val stand = bedStand ?: bed
                     putInt("SpawnBlockPositionX", bed.x).putInt("SpawnBlockPositionY", bed.y).putInt("SpawnBlockPositionZ", bed.z)
                     putInt("SpawnX", stand.x).putInt("SpawnY", stand.y).putInt("SpawnZ", stand.z)
+                    putInt("SpawnDimension", Dimension.OVERWORLD.id)
+                }
+                spawnAnchor?.let { anchor ->
+                    val stand = anchorStand ?: anchor
+                    putInt("SpawnBlockPositionX", anchor.x).putInt("SpawnBlockPositionY", anchor.y).putInt("SpawnBlockPositionZ", anchor.z)
+                    putInt("SpawnX", stand.x).putInt("SpawnY", stand.y).putInt("SpawnZ", stand.z)
+                    putInt("SpawnDimension", Dimension.NETHER.id)
                 }
             }
             .putList("Attributes", NbtType.COMPOUND, savedAttributes())
@@ -7746,8 +7823,16 @@ class Session(
         // A bed's spawn, if one's saved, takes the place of a /spawnpoint spot.
         val bed = listOf("SpawnBlockPositionX", "SpawnBlockPositionY", "SpawnBlockPositionZ")
         if (bed.all(data::containsKey) && bed.none { data.getInt(it) == Int.MIN_VALUE }) {
-            spawnBed = BlockPos(data.getInt(bed[0]), data.getInt(bed[1]), data.getInt(bed[2]))
-            if (listOf("SpawnX", "SpawnY", "SpawnZ").all(data::containsKey)) bedStand = BlockPos(data.getInt("SpawnX"), data.getInt("SpawnY"), data.getInt("SpawnZ"))
+            val block = BlockPos(data.getInt(bed[0]), data.getInt(bed[1]), data.getInt(bed[2]))
+            val stand = if (listOf("SpawnX", "SpawnY", "SpawnZ").all(data::containsKey)) BlockPos(data.getInt("SpawnX"), data.getInt("SpawnY"), data.getInt("SpawnZ")) else null
+            // A spawn in the Nether is a respawn anchor's.
+            if (data.getInt("SpawnDimension", Dimension.OVERWORLD.id) == Dimension.NETHER.id) {
+                spawnAnchor = block
+                anchorStand = stand
+            } else {
+                spawnBed = block
+                bedStand = stand
+            }
         } else if (listOf("SpawnX", "SpawnY", "SpawnZ").all(data::containsKey)) {
             spawnPoint = BlockPos(data.getInt("SpawnX"), data.getInt("SpawnY"), data.getInt("SpawnZ"))
         }
@@ -7821,6 +7906,7 @@ class Session(
         wake()
         // A player who leaves dead comes back as if they'd respawned.
         if (dead) {
+            game = game.overworld
             position = spawnEyes()
             vitals.reset()
             hunger.reset()
