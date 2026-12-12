@@ -1,7 +1,7 @@
 {
 	"name": "@kore-bds/admin",
 	"description": "Typings for Kore's server administration API, shaped after Script API's @minecraft/server-admin",
-	"version": "1.0.0",
+	"version": "1.0.1",
 	"types": "./index.d.ts",
 	"repository": {
 		"type": "git",
