@@ -84,18 +84,20 @@ interface PluginPlayer {
     /** Slides a toast in at the top of their screen, with [title] over [message]. */
     fun showToast(title: String, message: String)
 
-    /** The boss bar a plugin shows them, if any. */
-    val bossBar: BossBar?
+    /** The boss bars plugins show them, by the IDs the plugins gave them, in the order they were first shown. */
+    val bossBars: Map<String, BossBar>
 
-    /** Shows them [bar] at the top of their screen, in place of the one they had, or with null takes it away. */
-    fun setBossBar(bar: BossBar?)
+    /**
+     * Shows them [bar] at the top of their screen as the bar [id], in place
+     * of the bar [id] they had, where it was, or with null takes it away.
+     */
+    fun setBossBar(id: String, bar: BossBar?)
 }
 
 /**
  * A boss bar at the top of a player's screen: [title] over it, filled
  * [progress] out of 100, in [color], a `BossBarColor` from pink, 0, to
- * white, 7. It's shown on the player's own entity, as a boss's bar is on
- * its boss's, so a player has one at a time.
+ * white, 7.
  */
 data class BossBar(val title: String, val progress: Float, val color: Int)
 

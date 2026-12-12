@@ -96,11 +96,10 @@ private class FakePlayer(override val entityId: Long, override val name: String)
     override fun showHudText(type: Int, text: String) { screen += "text $type $text" }
     override fun showToast(title: String, message: String) { screen += "toast $title / $message" }
 
-    private var shownBar: BossBar? = null
-    override val bossBar get() = shownBar
-    override fun setBossBar(bar: BossBar?) {
-        shownBar = bar
-        screen += "boss bar $bar"
+    override val bossBars = linkedMapOf<String, BossBar>()
+    override fun setBossBar(id: String, bar: BossBar?) {
+        if (bar == null) bossBars.remove(id) else bossBars[id] = bar
+        screen += "boss bar $id $bar"
     }
 }
 
@@ -726,30 +725,34 @@ class PluginApiTest {
     }
 
     @Test
-    fun `a player's boss bar is set, changed through the bar it gives back, and taken away`() {
+    fun `a player's boss bars are set by ID, changed through the bars they give back, listed, and taken away`() {
         val plugins = load(
             "boss" to """
                 import { world, BossBar, BossBarColor, InvalidBossBarError } from '@kore-bds/core';
                 const caught = (attempt) => { try { attempt(); return 'none'; } catch (e) { return e.constructor.name; } };
                 world.afterEvents.playerSpawn.subscribe(({ player }) => {
                     const screen = player.onScreenDisplay;
-                    const said = [screen.getBossBar() === undefined];
-                    const bar = screen.setBossBar({ title: '§cThe Raid', color: BossBarColor.Red });
-                    said.push(bar instanceof BossBar, bar.title, bar.progress, bar.color, bar.isValid, screen.getBossBar() === bar);
-                    bar.progress = 40;
-                    bar.title = 'Wave 2';
-                    bar.color = BossBarColor.Blue;
-                    said.push(bar.progress, bar.title, bar.color);
+                    const said = [screen.getBossBar('raid') === undefined, screen.getBossBars().length];
+                    const raid = screen.setBossBar('raid', { title: '§cThe Raid', color: BossBarColor.Red });
+                    said.push(raid instanceof BossBar, raid.id, raid.title, raid.progress, raid.color, raid.isValid, screen.getBossBar('raid') === raid);
+                    const xp = screen.setBossBar('xp', { title: 'Double XP', progress: 75 });
+                    raid.progress = 40;
+                    raid.title = 'Wave 2';
+                    raid.color = BossBarColor.Blue;
+                    said.push(raid.progress, raid.title, raid.color, xp.progress, xp.color);
+                    said.push(screen.getBossBars().map((bar) => bar.id).join('+'), screen.getBossBars()[1] === xp);
                     said.push(
-                        caught(() => { bar.progress = 101; }),
-                        caught(() => { bar.progress = '50'; }),
-                        caught(() => { bar.color = 'Orange'; }),
-                        caught(() => screen.setBossBar({ progress: 5 })),
+                        caught(() => { raid.progress = 101; }),
+                        caught(() => { raid.progress = '50'; }),
+                        caught(() => { raid.color = 'Orange'; }),
+                        caught(() => screen.setBossBar('raid', { progress: 5 })),
+                        caught(() => screen.setBossBar({ title: 'No ID' })),
+                        caught(() => screen.setBossBar('', { title: 'Empty ID' })),
                     );
-                    screen.setBossBar({ title: 'Plain' });
-                    said.push(bar.color, bar.progress);
-                    screen.removeBossBar();
-                    said.push(bar.isValid, screen.getBossBar() === undefined, caught(() => bar.title), caught(() => { bar.progress = 5; }));
+                    screen.setBossBar('raid', { title: 'Plain' });
+                    said.push(raid.color, raid.progress, screen.getBossBars().map((bar) => bar.id).join('+'));
+                    said.push(screen.removeBossBar('raid'), screen.removeBossBar('raid'));
+                    said.push(raid.isValid, xp.isValid, screen.getBossBar('raid') === undefined, caught(() => raid.title), caught(() => { raid.progress = 5; }));
                     world.sendMessage(said.join(' '));
                 });
             """.trimIndent(),
@@ -759,19 +762,22 @@ class PluginApiTest {
 
         assertEquals(
             listOf(
-                "true true §cThe Raid 100 Red true true 40 Wave 2 Blue ArgumentOutOfBoundsError TypeError TypeError TypeError " +
-                    "Purple 100 false true InvalidBossBarError InvalidBossBarError",
+                "true 0 true raid §cThe Raid 100 Red true true 40 Wave 2 Blue 75 Purple raid+xp true " +
+                    "ArgumentOutOfBoundsError TypeError TypeError TypeError TypeError TypeError " +
+                    "Purple 100 raid+xp true false false true true InvalidBossBarError InvalidBossBarError",
             ),
             told(),
         )
         assertEquals(
             listOf(
-                "boss bar BossBar(title=§cThe Raid, progress=100.0, color=2)",
-                "boss bar BossBar(title=§cThe Raid, progress=40.0, color=2)",
-                "boss bar BossBar(title=Wave 2, progress=40.0, color=2)",
-                "boss bar BossBar(title=Wave 2, progress=40.0, color=1)",
-                "boss bar BossBar(title=Plain, progress=100.0, color=5)",
-                "boss bar null",
+                "boss bar raid BossBar(title=§cThe Raid, progress=100.0, color=2)",
+                "boss bar xp BossBar(title=Double XP, progress=75.0, color=5)",
+                "boss bar raid BossBar(title=§cThe Raid, progress=40.0, color=2)",
+                "boss bar raid BossBar(title=Wave 2, progress=40.0, color=2)",
+                "boss bar raid BossBar(title=Wave 2, progress=40.0, color=1)",
+                "boss bar raid BossBar(title=Plain, progress=100.0, color=5)",
+                "boss bar raid null",
+                "boss bar raid null",
             ),
             steve.screen,
         )

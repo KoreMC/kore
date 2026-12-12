@@ -2462,27 +2462,34 @@ class SessionTest {
     }
 
     @Test
-    fun `a plugin's boss bar goes on the player's own entity, changes only what changed, and goes`() {
+    fun `plugins' boss bars each go on an entity ID no entity has, change only what changed, and go`() {
         spawn()
-        sent.clear()
-        fun event(type: Int, title: String, progress: Float, color: Int) =
-            BossEventPacket(ProtocolTypes.ActorUniqueID(7), type, title, title, progress, color, 0).encode().toList()
+        // The world's next two entity IDs, which the bars take, as no entity is made in between.
+        val raidId = world.newEntityId() + 1
+        val eventId = raidId + 1
+        fun event(on: Long, type: Int, title: String, progress: Float, color: Int) =
+            BossEventPacket(ProtocolTypes.ActorUniqueID(on), type, title, title, progress, color, 0).encode().toList()
         val update = ProtocolEnums.BossEventUpdateType
 
-        session.setBossBar(BossBar("Raid", 100f, 2))
-        assertEquals(listOf(event(update.ADD, "Raid", 1f, 2)), receivedPackets().map { it.toList() })
+        session.setBossBar("raid", BossBar("Raid", 100f, 2))
+        session.setBossBar("event", BossBar("Double XP", 75f, 4))
+        assertEquals(listOf(event(raidId, update.ADD, "Raid", 1f, 2), event(eventId, update.ADD, "Double XP", 0.75f, 4)), receivedPackets().map { it.toList() })
 
-        session.setBossBar(BossBar("Raid", 40f, 2))
-        session.setBossBar(BossBar("Wave 2", 40f, 1))
+        session.setBossBar("raid", BossBar("Raid", 40f, 2))
+        session.setBossBar("raid", BossBar("Wave 2", 40f, 1))
         assertEquals(
-            listOf(event(update.UPDATE_PERCENT, "Raid", 0.4f, 2), event(update.UPDATE_NAME, "Wave 2", 0.4f, 1), event(update.UPDATE_STYLE, "Wave 2", 0.4f, 1)),
+            listOf(event(raidId, update.UPDATE_PERCENT, "Raid", 0.4f, 2), event(raidId, update.UPDATE_NAME, "Wave 2", 0.4f, 1), event(raidId, update.UPDATE_STYLE, "Wave 2", 0.4f, 1)),
             receivedPackets().map { it.toList() },
         )
+        assertEquals(listOf("raid", "event"), session.bossBars.keys.toList())
 
-        session.setBossBar(null)
-        session.setBossBar(null)
-        assertEquals(listOf(event(update.REMOVE, "Wave 2", 0.4f, 1)), receivedPackets().map { it.toList() })
-        assertNull(session.bossBar)
+        session.setBossBar("raid", null)
+        session.setBossBar("raid", null)
+        assertEquals(listOf(event(raidId, update.REMOVE, "Wave 2", 0.4f, 1)), receivedPackets().map { it.toList() })
+        assertEquals(listOf("event"), session.bossBars.keys.toList())
+
+        session.setBossBar("raid", BossBar("Raid again", 100f, 2))
+        assertEquals(listOf(event(eventId + 1, update.ADD, "Raid again", 1f, 2)), receivedPackets().map { it.toList() }, "a bar shown again takes a new ID")
     }
 
     @Test

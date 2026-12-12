@@ -560,23 +560,34 @@
         return progress;
     }
 
-    /** The boss bar at the top of a player's screen: setting its title, progress or color changes it at once. */
+    function barId(id) {
+        if (typeof id !== "string" || id === "") throw new TypeError("A boss bar's ID is text, not empty");
+        return id;
+    }
+
+    /** One of the boss bars at the top of a player's screen, by its ID: setting its title, progress or color changes it at once. */
     class BossBar {
+        #player;
         #id;
 
-        constructor(key, id) {
+        constructor(key, player, id) {
             made(key);
+            this.#player = player;
             this.#id = id;
         }
 
         #shown() {
-            const bar = call("player.bossBar", this.#id);
-            if (bar === null) throw new InvalidBossBarError("The player's boss bar has been taken away");
+            const bar = call("player.bossBar", this.#player, this.#id);
+            if (bar === null) throw new InvalidBossBarError(`The player's boss bar ${this.#id} has been taken away`);
             return bar;
         }
 
+        get id() {
+            return this.#id;
+        }
+
         get isValid() {
-            return call("player.valid", this.#id) && call("player.bossBar", this.#id) !== null;
+            return call("player.valid", this.#player) && call("player.bossBar", this.#player, this.#id) !== null;
         }
 
         get title() {
@@ -584,7 +595,7 @@
         }
 
         set title(title) {
-            call("player.changeBossBar", this.#id, "title", barTitle(title));
+            call("player.changeBossBar", this.#player, this.#id, "title", barTitle(title));
         }
 
         get progress() {
@@ -592,7 +603,7 @@
         }
 
         set progress(progress) {
-            call("player.changeBossBar", this.#id, "progress", barProgress(progress));
+            call("player.changeBossBar", this.#player, this.#id, "progress", barProgress(progress));
         }
 
         get color() {
@@ -600,14 +611,14 @@
         }
 
         set color(color) {
-            call("player.changeBossBar", this.#id, "color", barColor(color));
+            call("player.changeBossBar", this.#player, this.#id, "color", barColor(color));
         }
     }
 
     /** What a player sees on their screen, over the world: titles, the action bar and the HUD. */
     class ScreenDisplay {
         #id;
-        #bar;
+        #bars = new Map();
 
         constructor(key, id) {
             made(key);
@@ -658,27 +669,34 @@
             call("player.toast", this.#id, plain(title, "A toast's title"), plain(message, "A toast's message"));
         }
 
-        /** Kore's own: shows a boss bar at the top of their screen, in place of the one they had. */
-        setBossBar(options) {
-            if (options === null || typeof options !== "object") throw new TypeError("setBossBar takes { title, progress, color }");
+        /** Kore's own: shows the boss bar [id] at the top of their screen, under the others, or in place of the bar [id] they had. */
+        setBossBar(id, options) {
+            barId(id);
+            if (options === null || typeof options !== "object") throw new TypeError("setBossBar takes an ID and { title, progress, color }");
             const { title, progress = 100, color = BossBarColor.Purple } = options;
-            call("player.setBossBar", this.#id, barTitle(title), barProgress(progress), barColor(color));
-            return this.#boss();
+            call("player.setBossBar", this.#id, id, barTitle(title), barProgress(progress), barColor(color));
+            return this.#boss(id);
         }
 
-        /** Kore's own: the boss bar at the top of their screen, or undefined for none. */
-        getBossBar() {
-            return call("player.bossBar", this.#id) === null ? undefined : this.#boss();
+        /** Kore's own: their boss bar [id], or undefined if they haven't one. */
+        getBossBar(id) {
+            return call("player.bossBar", this.#id, barId(id)) === null ? undefined : this.#boss(id);
         }
 
-        /** Kore's own: takes their boss bar away. */
-        removeBossBar() {
-            call("player.removeBossBar", this.#id);
+        /** Kore's own: all their boss bars, in the order they were first shown. */
+        getBossBars() {
+            return call("player.bossBars", this.#id).map((id) => this.#boss(id));
         }
 
-        #boss() {
-            this.#bar ??= new BossBar(making, this.#id);
-            return this.#bar;
+        /** Kore's own: takes their boss bar [id] away, and says whether they had it. */
+        removeBossBar(id) {
+            return call("player.removeBossBar", this.#id, barId(id));
+        }
+
+        #boss(id) {
+            let bar = this.#bars.get(id);
+            if (bar === undefined) this.#bars.set(id, (bar = new BossBar(making, this.#id, id)));
+            return bar;
         }
 
         /** Kore's own: takes the title off their screen. */

@@ -5782,14 +5782,21 @@ class Session(
 
     override fun showToast(title: String, message: String) = tell(ToastRequestPacket(title, message))
 
-    /** The boss bar a plugin shows the player, on their own entity, as no boss of theirs needs it. */
-    override var bossBar: BossBar? = null
-        private set
+    private val shownBars = linkedMapOf<String, BossBar>()
+    override val bossBars: Map<String, BossBar> get() = shownBars
 
-    override fun setBossBar(bar: BossBar?) {
-        val shown = bossBar
-        bossBar = bar
-        fun event(type: Int, of: BossBar) = BossEventPacket(ProtocolTypes.ActorUniqueID(entityId), type, of.title, of.title, of.progress / 100f, of.color, BAR_OVERLAY)
+    /**
+     * The entity ID each of plugins' boss bars is shown on: an ID of the
+     * world's no entity has, which the client is never sent an entity for.
+     */
+    private val barEntities = mutableMapOf<String, Long>()
+
+    override fun setBossBar(id: String, bar: BossBar?) {
+        val shown = shownBars[id]
+        if (bar == null && shown == null) return
+        if (bar == null) shownBars.remove(id) else shownBars[id] = bar
+        val entity = if (bar == null) barEntities.remove(id)!! else barEntities.getOrPut(id) { world.newEntityId() }
+        fun event(type: Int, of: BossBar) = BossEventPacket(ProtocolTypes.ActorUniqueID(entity), type, of.title, of.title, of.progress / 100f, of.color, BAR_OVERLAY)
         val update = ProtocolEnums.BossEventUpdateType
         when {
             bar == null -> if (shown != null) tell(event(update.REMOVE, shown))
