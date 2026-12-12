@@ -4,6 +4,12 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Pufferfish poison players who touch them
+- Wolves, polar bears, pandas and dolphins call nearby friends when attacked
+- Zombies stomp on turtle eggs
+- Axolotls give Regeneration to the player who finishes off what they were fighting
+- Mobs ignore the effects they're immune to
+
 ## 0.2.0
 
 The second release, for Minecraft Bedrock **1.26.70** (protocol 2259). Kore is still early: play it with friends, not on a public server yet.

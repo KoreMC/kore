@@ -408,3 +408,73 @@ class RaidGardenGoal(v: JsonElement?) : Goal(MOVE or JUMP) {
         const val RAID_RETRY = 10
     }
 }
+
+/**
+ * `minecraft:behavior.stomp_turtle_egg`, after Basalt: with mobGriefing
+ * on, now and then it looks for a turtle egg with air above it, walks
+ * there and jumps on it until, after 61 ticks of stomping, it breaks, as a
+ * zombie does.
+ */
+class StompEggGoal(v: JsonElement?) : Goal(MOVE or JUMP) {
+    private val base = MoveToBlock(v.at("speed_multiplier").float(1f), v.at("goal_radius").float(0.5f)).also { it.interval = v.at("interval").int(120) }
+    private val searchRange = v.at("search_range").int(0)
+    private val searchHeight = v.at("search_height").int(1)
+    private var counter = 0
+
+    /** An egg with air over it: the block itself, or, under a block it walks through, the egg over that. */
+    private fun valid(cx: GoalContext, at: IntArray): Boolean {
+        val here = cx.terrain.block(at[0], at[1], at[2]) ?: return false
+        val up = cx.terrain.block(at[0], at[1] + 1, at[2])
+        if (here.shape.isEmpty()) return up?.name == EGG && cx.terrain.block(at[0], at[1] + 2, at[2])?.isAir == true
+        return here.name == EGG && up?.isAir == true
+    }
+
+    override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
+        if (!cx.world.mobGriefing || !base.canStart(cx)) return false
+        return base.findBlock(mob, cx, searchRange, searchHeight, valid = { valid(cx, it) }, reach = { reachable(mob, cx, it) })
+    }
+
+    /** Its path to the egg ends in a block beside it, or on it, as Basalt's stomp has it. */
+    private fun reachable(mob: GoalMob, cx: GoalContext, at: IntArray): Boolean {
+        val end = mob.mover.pathEndTo(cx.finder, floatArrayOf(at[0].toFloat(), at[1].toFloat(), at[2].toFloat())) ?: return false
+        val dx = end[0] - at[0]
+        val dz = end[2] - at[2]
+        return dx * dx + dz * dz < NEAR
+    }
+
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = base.keep(mob, valid(cx, base.targetBlock()))
+
+    override fun start(mob: GoalMob, cx: GoalContext) {
+        base.begin(mob, cx)
+        counter = 0
+    }
+
+    override fun stop(mob: GoalMob, cx: GoalContext) = base.stop(mob)
+
+    override fun tick(mob: GoalMob, cx: GoalContext) {
+        base.tick(mob, cx)
+        if (!base.reached) return
+        val egg = base.targetBlock().let { if (cx.terrain.block(it[0], it[1], it[2])?.name == EGG) it else intArrayOf(it[0], it[1] + 1, it[2]) }
+        val at = floorOf3(mob.mover.position)
+        if (at[0] != egg[0] || at[2] != egg[2] || (egg[1] != at[1] && egg[1] != at[1] + 1)) {
+            counter++
+            return
+        }
+        val v = mob.mover.velocity
+        when (counter % BEAT) {
+            DOWN -> { v[0] = 0f; v[1] = -HOP; v[2] = 0f }
+            0 -> if (mob.mover.onGround) { v[0] = 0f; v[1] = HOP; v[2] = 0f }
+        }
+        cx.acts += GoalAct.StompEgg(egg[0], egg[1], egg[2], beat = counter % BEAT == 0, crack = counter > 0, broken = counter >= BREAK_AT)
+        counter++
+    }
+
+    private companion object {
+        const val EGG = "minecraft:turtle_egg"
+        const val BREAK_AT = 61
+        const val BEAT = 6
+        const val DOWN = 3
+        const val HOP = 0.3f
+        const val NEAR = 2
+    }
+}

@@ -98,7 +98,12 @@ interface PlayerView {
     val interactionItem: String get() = heldItem
     /** What they hold carries Silk Touch, which a bee's block sensor asks. */
     val silkTouch: Boolean get() = false
+    /** Their abilities, by the names `has_ability` asks of, as `instabuild` in creative. */
+    val abilities: Set<String> get() = emptySet()
 }
+
+/** The abilities a player in creative has, by the names `has_ability` asks of. */
+val CREATIVE_ABILITIES = setOf("instabuild", "mayfly", "invulnerable")
 
 /** Who a test's `other` is, if anyone: a player, another entity, or only a family, like lightning's. */
 sealed interface Other {
@@ -253,6 +258,7 @@ class Probe(
             "is_family" -> families(test.subject)?.let { has(test.textValue in it) }
             // Whether the other was the last to hurt this one, as Basalt's.
             "was_last_hurt_by" -> otherId()?.let { has(entity.lastHurtBy == it) }
+            "has_ability" -> player?.let { has(test.textValue in it.abilities) } ?: subject?.let { has(false) }
             "has_component" -> subject?.let { has(it.traits.hasComponent(test.textValue)) }
             "has_property" -> subject?.let { has(it.definition.property(test.textValue) != null) }
             "is_baby" -> subject?.let { flag(it.traits.baby) } ?: player?.let { flag(false) }

@@ -5556,6 +5556,13 @@ class Session(
         send(ActorEvent(entityId, ELDER_CURSE_EVENT, 0))
     }
 
+    /** An axolotl's thanks for a kill it fought for: Regeneration for [ticks] more than any left, and no more Mining Fatigue. */
+    internal fun combatRegenerated(ticks: Int) {
+        val left = effects[Effect.REGENERATION]?.ticksLeft?.takeIf { it != INFINITE_EFFECT } ?: 0
+        setEffect(EffectLevel(Effect.REGENERATION), ticks + left, particles = true)
+        takeEffects(Effect.MINING_FATIGUE)
+    }
+
     /** The player as mobs' minds see them: where they stand, what they hold, and whether they can be seen. */
     internal fun seenByMobs() = Seen(
         entityId, floatArrayOf(feet.x, feet.y, feet.z), held = heldStack?.item?.name ?: AIR, offhand = inventory.offhand[0]?.stack?.item?.name ?: AIR,
@@ -8325,7 +8332,8 @@ private const val SQUID_INK_EVENT = 15
 /**
  * What guardians did to those about them: a still one's spikes hurt
  * whoever hit it close up, 2 as thorns, and an elder's curse reaches the
- * players within 50 blocks.
+ * players within 50 blocks; and the effects mobs' `mob_effect` gave, as a
+ * pufferfish's poison.
  */
 private fun Collection<Session>.guardianNews(news: List<MobNews>) {
     for (told in news) {
@@ -8338,6 +8346,11 @@ private fun Collection<Session>.guardianNews(news: List<MobNews>) {
             val at = told.mob.position
             filter { it.isInGame && it.feet.distanceTo(at) < ELDER_CURSE_REACH }.forEach { it.cursedByElder() }
         }
+        told.aura?.let { (player, aura) ->
+            val kind = EFFECT_KINDS.find { it.name == aura.effect } ?: return@let
+            find { it.entityId == player && it.isInGame && !it.dead }?.giveEffect(EffectLevel(kind.id), aura.ticks, ambient = aura.ambient)
+        }
+        told.regenerates?.let { (player, ticks) -> find { it.entityId == player && it.isInGame && !it.dead }?.combatRegenerated(ticks) }
     }
 }
 

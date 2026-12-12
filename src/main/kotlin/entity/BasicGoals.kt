@@ -34,6 +34,7 @@ object Goals {
             "eat_block" -> EatBlockGoal(v)
             "avoid_mob_type" -> AvoidMobTypeGoal(v)
             "raid_garden" -> RaidGardenGoal(v)
+            "stomp_turtle_egg" -> StompEggGoal(v)
             "controlled_by_player" -> ControlledByPlayerGoal(v)
             "run_around_like_crazy" -> RunAroundLikeCrazyGoal(v)
             "player_ride_tamed" -> PlayerRideTamedGoal()

@@ -554,6 +554,10 @@ class MobNews(
     val spiked: Long? = null,
     /** An elder guardian's curse on the players about it. */
     val curse: Boolean = false,
+    /** The player its `mob_effect` reaches, by entity ID, and the effect, as a puffed-up pufferfish poisons. */
+    val aura: Pair<Long, org.koremc.entity.MobEffectAura>? = null,
+    /** The player, by entity ID, who killed what it fought, and the ticks of Regeneration they get for it, as an axolotl's `combat_regeneration` gives. */
+    val regenerates: Pair<Long, Int>? = null,
 )
 
 /**
@@ -1156,6 +1160,7 @@ class Mob(
             takeUpTraits()
         }
         entitySensorTick(cx)
+        auraTick(cx, news)
         rollCounter = if (brain.flag(org.koremc.entity.ROLLING_FLAG)) rollCounter + 1 else 0
         val ex = kotlin.math.floor(eye[0]).toInt()
         val ez = kotlin.math.floor(eye[2]).toInt()
@@ -1216,7 +1221,10 @@ class Mob(
         val angry = traits.angry
         when {
             angry == null -> angryLeft = null
-            angryLeft == null -> angryLeft = angryTime(angry, cx.random)
+            angryLeft == null -> {
+                angryLeft = angryTime(angry, cx.random)
+                if (angry.broadcast || angry.onAttacked && brain.hurtBy != null) alertFriends(world, angry)
+            }
             angry.duration >= 0 -> {
                 val left = angryLeft!! - 1
                 angryLeft = left
@@ -1581,6 +1589,7 @@ class Mob(
         (kind == MobKind.SPIDER || kind == MobKind.CAVE_SPIDER) && effect == Effect.POISON -> false
         kind.entity == "minecraft:wither_skeleton" && effect == Effect.WITHER -> false
         dead -> false
+        traits.effectImmune.isNotEmpty() && EFFECT_KINDS.find { it.id == effect }?.name in traits.effectImmune -> false
         else -> !((effect == Effect.REGENERATION || effect == Effect.POISON) && "undead" in traits.families)
     }
 
@@ -1623,7 +1632,7 @@ class Mob(
                         hurt(amount * 1.5f, news, cause = "magic")
                     }
                 }
-                else -> (effect.ticks * share).toInt().takeIf { it > 20 }?.let { effects.give(level, it) }
+                else -> (effect.ticks * share).toInt().takeIf { it > 20 && canTake(level.effect) }?.let { effects.give(level, it) }
             }
         }
         reshaped = true
@@ -2068,6 +2077,7 @@ class Mob(
             override val id get() = seen.id
             override val uuid get() = seen.uuid
             override val silkTouch get() = seen.silkTouch
+            override val abilities get() = if (seen.creative) org.koremc.entity.CREATIVE_ABILITIES else emptySet()
             override val offhandItem get() = seen.offhand
         })
     }
@@ -2157,6 +2167,56 @@ class Mob(
     }
 
     override fun passesAlone(filter: Filter) = filter.eval(Probe(this, probeWorld, Other.Nobody))
+
+    /** The tick its `mob_effect` next reaches out, for one with a cooldown. */
+    private var auraReady = 0L
+
+    /** MobEffectComponent's tick: the players its filter takes within its box grown by its range get its effect. */
+    private fun auraTick(cx: GoalContext, news: MutableList<MobNews>) {
+        val aura = traits.mobEffect ?: return
+        if (dead || aura.effect.isEmpty()) return
+        if (aura.cooldown != 0) {
+            if (cx.world.tick < auraReady) return
+            auraReady = cx.world.tick + aura.cooldown
+        }
+        val b = mover.bounds()
+        val r = aura.range
+        for (seen in cx.world.players) {
+            if (seen.spectator) continue
+            val w = seen.width / 2
+            val touches = seen.feet[0] - w < b[3] + r && seen.feet[0] + w > b[0] - r &&
+                seen.feet[1] < b[4] + r && seen.feet[1] + seen.height > b[1] - r &&
+                seen.feet[2] - w < b[5] + r && seen.feet[2] + w > b[2] - r
+            if (!touches) continue
+            if (aura.filter != null && !aura.filter.eval(Probe(this, probeWorld, otherOf(seen)))) continue
+            news += MobNews(this, aura = seen.id to aura)
+        }
+    }
+
+    /**
+     * AngryComponent's alertFriendsToAnger: those of its kind, or of the
+     * families it broadcasts to, within its range, with no target of their
+     * own and not tame, take its target, and run their `on_friendly_anger`,
+     * as a wolf's pack joins in.
+     */
+    private fun alertFriends(world: FlatWorld, angry: org.koremc.entity.Angry) {
+        val target = brain.target ?: brain.hurtBy?.first ?: return
+        val r = angry.range.toFloat()
+        val p = position
+        for (other in world.mobs.toList()) {
+            if (other === this || other.dead || other.brain.target != null || other.tamed) continue
+            val friend = if (angry.targets.isEmpty()) other.kind == kind else angry.targets.any { it in other.traits.families }
+            if (!friend) continue
+            val o = other.position
+            if (kotlin.math.abs(o.x - p.x) > r + width || kotlin.math.abs(o.z - p.z) > r + width || o.y > p.y + height + r || o.y + other.height < p.y - r) continue
+            if (angry.broadcastFilters != null && !angry.broadcastFilters.eval(Probe(other, other.probeWorld, Other.Entity(this, id)))) continue
+            other.brain.target = target
+            other.traits.onFriendlyAnger?.let {
+                other.runTrigger(it)
+                other.takeUpTraits()
+            }
+        }
+    }
 
     /**
      * Moves it along a tick, and all it does over time, a chicken's eggs
@@ -2955,6 +3015,8 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen:
             removeMob(mob.id)
             continue
         }
+        // Just dead: what fought it thanks its killer, as an axolotl does.
+        if (mob.dying == 0) combatRegeneration(mob, news)
         val acts = mob.tick(this, items, minds, news)
         if (acts == null) {
             // A lead on one that dies drops where it was held: at the knot, if it was tied.
@@ -3016,6 +3078,36 @@ private fun FlatWorld.raid(mob: Mob, at: BlockPos, news: MutableList<MobNews>) {
     val eaten = blocks.find(crop.name, crop.properties + ("growth" to maxOf(growth, 1) - 1)) ?: return
     this[at] = eaten
     news += MobNews(mob, changed = at)
+}
+
+/**
+ * CombatRegenerationComponent's part for players: when a player kills what
+ * a mob with it was fighting, as an axolotl, they get its Regeneration.
+ */
+private fun FlatWorld.combatRegeneration(dead: Mob, news: MutableList<MobNews>) {
+    val killer = dead.lastHurtBy?.takeIf { dead.killedByPlayer } ?: return
+    for (helper in mobs) {
+        val ticks = helper.traits.combatRegeneration ?: continue
+        if (helper.brain.target == dead.id && !helper.dead) news += MobNews(helper, regenerates = killer to ticks)
+    }
+}
+
+/** Level events for a turtle egg cracking under a stomping mob, and breaking. */
+private const val EGG_CRACK_EVENT = 2018
+private const val EGG_DESTROY_EVENT = 2019
+
+/** [mob] stomping on the turtle egg at [act]'s block: a thud on the beat, cracks, and at last it breaks. */
+private fun FlatWorld.stompEgg(mob: Mob, act: GoalAct.StompEgg, news: MutableList<MobNews>) {
+    if (!rules.mobGriefing) return
+    val at = BlockPos(act.x, act.y, act.z)
+    val egg = stateAt(at)?.takeIf { it.name == "minecraft:turtle_egg" } ?: return
+    val point = Vec3(at.x.toFloat(), at.y.toFloat(), at.z.toFloat())
+    if (act.crack) news += MobNews(mob, event = Triple(EGG_CRACK_EVENT, point, egg.networkId))
+    if (act.beat) news += MobNews(mob, sound = "block.turtle_egg.attack")
+    if (act.broken) {
+        this[at] = blocks.defaultOf("minecraft:air") ?: return
+        news += MobNews(mob, changed = at, sound = "block.turtle_egg.break", event = Triple(EGG_DESTROY_EVENT, point, egg.networkId))
+    }
 }
 
 /**
@@ -3083,6 +3175,7 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
         is GoalAct.Shoot -> mobShoot(mob, act.at, act.target, items, random, players, news)
         is GoalAct.Event -> mob.runEvent(act.name)
         is GoalAct.Raid -> raid(mob, BlockPos(act.x, act.y, act.z), news)
+        is GoalAct.StompEgg -> stompEgg(mob, act, news)
         is GoalAct.TakeBlock -> takeBlock(mob, BlockPos(act.x, act.y, act.z), items, news)
         is GoalAct.PlaceBlock -> placeBlock(mob, BlockPos(act.x, act.y, act.z), news)
         is GoalAct.Pull -> mobWith(act.target)?.mover?.velocity?.let { act.velocity.copyInto(it) }

@@ -147,6 +147,8 @@ sealed interface GoalAct {
     data class Ride(val vehicle: Long) : GoalAct
     /** `behavior.raid_garden` eats from the crop at a block: it grows back a stage. */
     data class Raid(val x: Int, val y: Int, val z: Int) : GoalAct
+    /** `behavior.stomp_turtle_egg` jumps on the egg at a block: a thud on the [beat], cracks once it's begun, and it [broken]. */
+    data class StompEgg(val x: Int, val y: Int, val z: Int, val beat: Boolean, val crack: Boolean, val broken: Boolean) : GoalAct
     /** `behavior.eat_mob`'s tongue pulls [target] in at [velocity]. */
     data class Pull(val target: Long, val velocity: FloatArray) : GoalAct
     /** `behavior.eat_mob` ate [prey]: it's gone, and [table] is rolled at [at]. */

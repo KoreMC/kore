@@ -204,8 +204,20 @@ data class Genetics(val mutationRate: Float, val genes: List<Gene>) {
     }
 }
 
-/** `minecraft:angry`: for how many seconds, give or take [delta], and what it does as it calms. */
-data class Angry(val duration: Int, val delta: Int, val calm: Trigger?)
+/**
+ * `minecraft:angry`: for how many seconds, give or take [delta], and what
+ * it does as it calms; and whether it tells its friends within [range],
+ * those of its kind or of the families [targets] names, as it gets angry
+ * or is hit, so they join in.
+ */
+data class Angry(
+    val duration: Int, val delta: Int, val calm: Trigger?,
+    val broadcast: Boolean = false, val onAttacked: Boolean = false, val range: Int = 20,
+    val targets: List<String> = emptyList(), val broadcastFilters: Filter? = null,
+)
+
+/** `minecraft:mob_effect`: the effect it gives players its filter takes within [range] of its box, for [ticks], every [cooldown] ticks. */
+data class MobEffectAura(val range: Float, val effect: String, val ticks: Int, val cooldown: Int, val ambient: Boolean, val filter: Filter?)
 
 /** `minecraft:entity_sensor`: whether its ranges reach out from the mob's box, whether it counts only players, and its subsensors. */
 class EntitySensor(val relativeRange: Boolean, val playersOnly: Boolean, val subsensors: List<Subsensor>)
@@ -474,6 +486,14 @@ data class Traits(
     val onTargetEscape: Trigger? = null,
     /** `minecraft:angry`: how long it stays angry, and the event as it calms. */
     val angry: Angry? = null,
+    /** `minecraft:on_friendly_anger`: what it runs as a friend's anger sets it on someone. */
+    val onFriendlyAnger: Trigger? = null,
+    /** `minecraft:mob_effect`, as a puffed-up pufferfish's poison. */
+    val mobEffect: MobEffectAura? = null,
+    /** `minecraft:mob_effect_immunity`: the effects it never takes, by name. */
+    val effectImmune: Set<String> = emptySet(),
+    /** `minecraft:combat_regeneration`'s ticks of Regeneration for the player who kills what it was fighting, as an axolotl gives. */
+    val combatRegeneration: Int? = null,
     /** `minecraft:shooter`: what it shoots, as a skeleton its arrows, and the potion a stray's are tipped with, by `aux_val`. */
     val shooter: Shooter? = null,
     /** `minecraft:equipment`'s loot table, which gives it what it holds and wears as it appears. */
@@ -650,7 +670,22 @@ data class Traits(
                 },
                 onTargetAcquired = get("minecraft:on_target_acquired")?.let { Trigger.parse(it) },
                 onTargetEscape = get("minecraft:on_target_escape")?.let { Trigger.parse(it) },
-                angry = get("minecraft:angry")?.obj?.let { a -> Angry(a["duration"].int(25), a["duration_delta"].int(0), Trigger.parse(a["calm_event"])) },
+                angry = get("minecraft:angry")?.obj?.let { a ->
+                    Angry(
+                        a["duration"].int(25), a["duration_delta"].int(0), Trigger.parse(a["calm_event"]),
+                        broadcast = a["broadcast_anger"].boolean(false), onAttacked = a["broadcast_anger_on_being_attacked"].boolean(false),
+                        range = a["broadcast_range"].int(20), targets = a["broadcast_targets"].strings(), broadcastFilters = Filter.of(a["broadcast_filters"]),
+                    )
+                },
+                onFriendlyAnger = get("minecraft:on_friendly_anger")?.let { Trigger.parse(it) },
+                mobEffect = get("minecraft:mob_effect")?.obj?.let { e ->
+                    MobEffectAura(
+                        e["effect_range"].float(0f), e["mob_effect"].text.orEmpty().removePrefix("minecraft:"), (e["effect_time"].float(0f) * 20).toInt(),
+                        (e["cooldown_time"].float(0f) * 20).toInt(), e["ambient"].boolean(false), Filter.of(e["entity_filter"]),
+                    )
+                },
+                combatRegeneration = get("minecraft:combat_regeneration")?.obj?.let { (it["regeneration_duration"].float(5f) * 20).toInt() },
+                effectImmune = get("minecraft:mob_effect_immunity")?.obj?.get("mob_effects").strings().mapTo(HashSet()) { it.removePrefix("minecraft:") },
                 shooter = get("minecraft:shooter")?.obj?.let { s -> Shooter(
                         s["def"].text?.let(::namespaced) ?: "minecraft:arrow", s["aux_val"].int(-1), s["power"].float(0f),
                         s["projectiles"]?.objects().orEmpty().map { p ->
