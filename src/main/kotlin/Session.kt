@@ -1793,10 +1793,7 @@ class Session(
                     PlayerAction.CREATIVE_DESTROY_BLOCK -> onBreak(packet.position, creativeOnly = true)
                     PlayerAction.STOP_SLEEPING -> wake()
                     PlayerAction.SWAP_OFFHAND -> swapOffhand()
-                    PlayerAction.CHANGE_DIMENSION_ACK -> {
-                        changingDimension = null
-                        showBarsAgain()
-                    }
+                    PlayerAction.CHANGE_DIMENSION_ACK -> changingDimension = null
                     PlayerAction.DONE_RESPAWNING -> respawnAcross()
                 }
                 is MobEquipment -> onEquip(packet)
@@ -1824,6 +1821,7 @@ class Session(
                     loadingScreenClosed = true
                     announceJoin()
                     loaded()
+                    if (barsLost) showBarsAgain()
                 }
                 // Movement and the rest of gameplay arrive many times a second, and Kore has nothing for them yet.
                 else -> log.trace("Ignored {} from network {}", packet, networkId)
@@ -6203,12 +6201,20 @@ class Session(
     }
 
     /**
-     * Shows the client each of plugins' boss bars again once it's done
-     * changing dimension, as Basalt does: it let go of every entity it had,
-     * the bars' too, but keeps each bar's entry, blank, turning a new add for
-     * it away, so the bar goes first, then comes back on a new entity.
+     * Whether the client's let go of plugins' boss bars in a change of
+     * dimension, and is still to be shown them again: it drops every entity
+     * it has, the bars' too, and any bar it's sent before its loading screen
+     * closes, so they wait for that.
+     */
+    private var barsLost = false
+
+    /**
+     * Shows the client each of plugins' boss bars again once its loading
+     * screen into a new dimension has closed: each bar goes first, as the
+     * client may still keep its entry, then comes back on a new entity.
      */
     private fun showBarsAgain() {
+        barsLost = false
         if (barEntities.isEmpty()) return
         val gone = barEntities.toMap()
         barEntities.clear()
@@ -6480,6 +6486,7 @@ class Session(
         wake()
         leaveVehicle(land = false)
         forgetDimension()
+        barsLost = true
         game = target
         position = Vec3(feet.x, feet.y + PLAYER_EYE_HEIGHT, feet.z)
         teleportedTo = null
@@ -6523,8 +6530,6 @@ class Session(
         if (arriving) {
             arriving = false
             send(MovePlayer(entityId, position, pitch, yaw, yaw, onGround = false, teleport = true), PlayerActionAck(entityId))
-            // The client may ack the change while its loading screen is still up, and let go of the bars after.
-            showBarsAgain()
         }
         // A client that never says it's respawned goes across all the same, a second on.
         if (respawnInto != null && ++respawnWait > RESPAWN_ACROSS_TICKS) respawnAcross()

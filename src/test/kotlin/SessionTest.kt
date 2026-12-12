@@ -2656,9 +2656,11 @@ class SessionTest {
     }
 
     @Test
-    fun `plugins' boss bars come back on new entities once the client's done changing dimension, as they were`() {
+    fun `plugins' boss bars come back on new entities once the client's loading screen into another dimension closes, as they were`() {
         spawn()
         val first = world.newEntityId() + 1
+        // Each new bar takes the world's next entity ID, as none is made in between.
+        val second = first + 1
         fun event(on: Long, type: Int) = BossEventPacket(ProtocolTypes.ActorUniqueID(on), type, "Raid", "Raid", 0.4f, 2, 0).encode().toList()
         fun entity(on: Long) = AddMob(
             on, "minecraft:creeper", Vec3(0.5f, -10f, 0.5f), Vec3(0f, 0f, 0f), 0f, 40f, 100f,
@@ -2666,23 +2668,24 @@ class SessionTest {
             properties = emptyList(), extra = listOf(StringItem(ActorDataId.NAME, "Raid")),
         ).encode().toList()
         // Only what's of the bar: its entity coming and going, and the bar's own events.
-        fun barPackets() = receivedPackets().map { it.toList() }.filter { it[0].toInt() == 13 || it[0].toInt() == 74 || (it[0].toInt() == 14 && it in listOf(RemoveActor(first), RemoveActor(first + 1)).map { r -> r.encode().toList() }) }
+        val removals = listOf(RemoveActor(first), RemoveActor(second)).map { it.encode().toList() }
+        fun barPackets() = receivedPackets().map { it.toList() }.filter { it[0].toInt() == 13 || it[0].toInt() == 74 || it in removals }
         val update = ProtocolEnums.BossEventUpdateType
         session.setBossBar("raid", BossBar("Raid", 40f, 2))
         sent.clear()
 
         session.changeDimension(Dimension.NETHER, Vec3(0.5f, 64f, 0.5f))
-        assertEquals(emptyList(), barPackets(), "not while the client's loading screen is up")
-
         session.tickPortal()
-        // Each new bar takes the world's next entity ID, as none is made in between.
-        val second = first + 1
-        assertEquals(listOf(event(first, update.REMOVE), RemoveActor(first).encode().toList(), entity(second), event(second, update.ADD)), barPackets(), "once the client's told it's there")
-
+        clientSends(loadingScreen(1))
         clientSends(playerAction(CHANGE_DIMENSION_ACK, BlockPos(0, 0, 0)))
-        val third = second + 1
-        assertEquals(listOf(event(second, update.REMOVE), RemoveActor(second).encode().toList(), entity(third), event(third, update.ADD)), barPackets(), "and again once it acks")
+        assertEquals(emptyList(), barPackets(), "not while the client's loading screen is up, as it drops what it's sent then")
+
+        clientSends(loadingScreen(2))
+        assertEquals(listOf(event(first, update.REMOVE), RemoveActor(first).encode().toList(), entity(second), event(second, update.ADD)), barPackets())
         assertEquals(mapOf("raid" to BossBar("Raid", 40f, 2)), session.bossBars)
+
+        clientSends(loadingScreen(2))
+        assertEquals(emptyList(), barPackets(), "only once a change")
     }
 
     @Test
