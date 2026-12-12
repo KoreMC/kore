@@ -20,6 +20,7 @@ import org.koremc.protocol.Difficulty
 import org.koremc.protocol.GameMode
 import org.koremc.protocol.PlaySound
 import org.koremc.protocol.SetDifficulty
+import org.koremc.protocol.Transfer
 import org.koremc.protocol.SetSpawnPosition
 import org.koremc.protocol.SetTitle
 import org.koremc.protocol.SpawnParticleEffect
@@ -153,6 +154,9 @@ private const val SOUND_BESIDE = 2f
  * command and structure blocks, barriers and light blocks, the bosses'
  * spawn eggs, the petrified oak slab and the like.
  */
+/** The port `/transfer` sends a player to when it isn't given one: the game's own. */
+private const val DEFAULT_PORT = 19132
+
 private val COMMAND_ONLY_ITEMS = listOf(
     "command_block", "chain_command_block", "repeating_command_block", "command_block_minecart", "structure_block",
     "structure_void", "jigsaw", "barrier", "border_block", "allow", "deny", "frosted_ice", "ender_dragon_spawn_egg",
@@ -176,6 +180,8 @@ class Commands(
     private val plugins: PluginControl = PluginControl.NONE,
     /** The players let in while the allowlist is on. */
     val allowlist: Allowlist = Allowlist(onlineMode = config.onlineMode),
+    /** The world's files, which `save hold` keeps still for a backup to copy. */
+    private val backup: Backup = Backup.NONE,
 ) {
     /** The game as the overworld has it. */
     private val home = home.overworld
@@ -270,7 +276,7 @@ class Commands(
             list(), me(), tell(), tellRaw(), say(), title(), titleRaw(), gameMode(), give(), clear(), teleport(), kill(), effect(), xp(), enchant(),
             time(), weather(), toggleDownfall(), dayLock(), difficulty(), gameRule(), setWorldSpawn(), spawnPoint(), clearSpawnPoint(),
             setBlock(), fill(), clone(), testForBlock(), testForBlocks(), testFor(), playSound(), stopSound(), particle(), summon(),
-            kick(), op(), deop(), allowlist(), setMaxPlayers(), stop(), scoreboard(),
+            kick(), op(), deop(), permission(), allowlist(), setMaxPlayers(), stop(), save(), transfer(), changeSetting(), scoreboard(),
         ) + listOfNotNull(about().takeIf { config.koreCommands.about }, reload().takeIf { config.koreCommands.reload })
         val all = commands + fromPlugins(commands.flatMap { listOf(it.name) + it.aliases }.toSet() + setOf("help", "?"))
         return all + help(all.flatMap { listOf(it.name) + it.aliases } + listOf("help", "?"))
@@ -1497,6 +1503,73 @@ class Commands(
     }
 
     /**
+     * `permission`, which also goes by `ops`: lists `permissions.json` as
+     * the game's dedicated server does, framed JSON a script can read,
+     * reloads it, and sets a player's permission level. Kore has operators
+     * and members so far, and not yet visitors, who may only look.
+     */
+    private fun permission() = command("permission", ADMIN, cheat = false, aliases = listOf("ops"), description = "commands.permissions.description") {
+        val actions = EnumType("PermissionsAction", listOf("set", "list", "reload"))
+        overload(required("action", actions)) {
+            when (string("action")) {
+                "list" -> listPermissions()
+                "reload" -> {
+                    try {
+                        operators.reload()
+                    } catch (e: IllegalStateException) {
+                        fail("§c${e.message}")
+                    }
+                    players.forEach { it.permissionsChanged() }
+                    success("commands.ops.reloaded")
+                    success("commands.permissions.reloaded")
+                }
+                // Setting needs a player and a level: without them, the dedicated server says nothing.
+                else -> {}
+            }
+        }
+        overload(required("action", actions), required("player", TargetType), optional("permission", EnumType("PermissionLevel", listOf("visitor", "member", "operator")))) {
+            when (string("action")) {
+                "list" -> listPermissions()
+                "set" -> {
+                    val level = stringOrNull("permission") ?: return@overload
+                    for (player in players("player")) {
+                        val identity = player.player ?: continue
+                        val changed = when (level) {
+                            "operator" -> operators.add(identity.displayName, identity.xuid)
+                            "member" -> operators.remove(identity.displayName, identity.xuid)
+                            else -> {
+                                error("commands.permissions.set.failed", level, player.name)
+                                continue
+                            }
+                        }
+                        if (changed) {
+                            player.permissionsChanged()
+                            player.message(Text(Text.TRANSLATION, if (level == "operator") "%commands.op.message" else "%commands.deop.message", needsTranslation = true))
+                        }
+                        success("commands.permissions.set.success", level, player.name)
+                    }
+                }
+                else -> fail("commands.generic.syntax", "", string("action"), "")
+            }
+        }
+    }
+
+    /** `permission list`'s two lines: the operators' XUIDs, then every entry, each as the dedicated server frames its JSON. */
+    private fun CommandCall.listPermissions() {
+        fun framed(json: JsonElement) = "###* $json\n *###"
+        val entries = operators.entries()
+        val ops = entries.filter { it.second == "operator" }.map { (name, _, xuid) -> JsonPrimitive(xuid ?: name.orEmpty()) }
+        val all = entries.map { (name, level, xuid) ->
+            JsonObject(buildMap {
+                put("permission", JsonPrimitive(level))
+                if (xuid != null) put("xuid", JsonPrimitive(xuid)) else put("name", JsonPrimitive(name.orEmpty()))
+            })
+        }
+        success(framed(JsonObject(mapOf("command" to JsonPrimitive("ops"), "result" to JsonArray(ops)))))
+        success(framed(JsonObject(mapOf("command" to JsonPrimitive("permissions"), "result" to JsonArray(all)))))
+    }
+
+    /**
      * `allowlist`, the game's dedicated server's, which also goes by
      * `whitelist`, and only the console runs: switches it on or off, which
      * the next start keeps, lists or reloads it, and adds or removes a
@@ -1539,6 +1612,71 @@ class Commands(
                 if (allowlist.remove(name)) success("commands.allowlist.remove.success", name) else fail("commands.allowlist.remove.failed", name)
             }
         }
+    }
+
+    /**
+     * `save`, the game's dedicated server's, which only the console runs,
+     * for backing the world up while the server runs: `hold` saves it and
+     * keeps its files still, `query` lists them with the size of each to
+     * copy, and `resume` lets them change again.
+     */
+    private fun save() = command("save", OWNER, cheat = false) {
+        overload(required("mode", EnumType("SaveMode", listOf("query", "resume", "hold")))) {
+            when (string("mode")) {
+                "hold" -> if (backup.hold()) success("commands.save.start") else fail("commands.save-on.notDone")
+                "resume" -> if (backup.resume()) success("commands.save-on.success") else fail("commands.save-on.notDone")
+                else -> {
+                    val files = backup.files() ?: fail("commands.save-on.notDone")
+                    success("commands.save-all.success")
+                    success(files.joinToString(", ") { (name, size) -> "$name:$size" })
+                }
+            }
+        }
+    }
+
+    /**
+     * `transfer`, which only the console runs, sending the player with the
+     * name or XUID given to another server, on the game's own port if no
+     * other is.
+     */
+    private fun transfer() = command("transfer", OWNER, cheat = false, description = "commands.transferserver.description") {
+        overload(required("pfidOrMSA", StringType), required("server", StringType), optional("port", IntType)) {
+            val port = intOr("port", DEFAULT_PORT)
+            if (port !in 0..65535) fail("commands.transferserver.invalid.port")
+            val who = string("pfidOrMSA")
+            val player = players.firstOrNull { session -> session.player?.let { it.xuid == who || it.displayName.equals(who, ignoreCase = true) } == true }
+                ?: fail("commands.generic.player.notFound")
+            player.tell(Transfer(string("server"), port))
+            success("commands.transferserver.successful")
+        }
+    }
+
+    /**
+     * `changesetting`, which only the console runs, changing a setting
+     * while the server runs, until it next starts: whether players may run
+     * cheats, or the world's difficulty.
+     */
+    private fun changeSetting() = command("changesetting", OWNER, cheat = false, description = "commands.change-setting.description") {
+        overload(required("setting", EnumType("BoolSettingName", listOf("allow-cheats"))), required("value", booleans)) {
+            map.allowCheats = string("value") == "true"
+            players.forEach { it.permissionsChanged() }
+            success("commands.change-setting.success", "allow-cheats")
+        }
+        overload(required("setting", EnumType("DifficultySettingName", listOf("difficulty"))), required("value", difficulties)) {
+            changeDifficulty(Difficulty.entries.first { it.name.lowercase().startsWith(string("value")) })
+        }
+        overload(required("setting", EnumType("DifficultySettingName", listOf("difficulty"))), required("value", IntType)) {
+            val id = int("value")
+            if (id > Difficulty.HARD.ordinal) fail("commands.generic.num.tooBig", id, Difficulty.HARD.ordinal)
+            if (id < 0) fail("commands.generic.num.tooSmall", id, 0)
+            changeDifficulty(Difficulty.entries[id])
+        }
+    }
+
+    private fun CommandCall.changeDifficulty(difficulty: Difficulty) {
+        world.difficulty = difficulty
+        players.forEach { it.tell(SetDifficulty(difficulty)) }
+        success("commands.change-setting.success", "difficulty")
     }
 
     private fun deop() = command("deop", ADMIN, cheat = false) {

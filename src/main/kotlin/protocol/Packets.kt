@@ -19,6 +19,7 @@ import java.util.UUID
 private const val LOGIN = 1
 private const val PLAY_STATUS = 2
 private const val DISCONNECT = 5
+private const val TRANSFER = 85
 private const val RESOURCE_PACKS_INFO = 6
 private const val RESOURCE_PACK_STACK = 7
 private const val RESOURCE_PACK_CLIENT_RESPONSE = 8
@@ -267,6 +268,23 @@ data class PlayStatus(val status: Status) : ServerPacket {
 
     override fun encodeBody(out: ByteBuf) {
         out.writeInt(status.ordinal)
+    }
+}
+
+/**
+ * Sends the player to another server, at [address], a host name or an IP
+ * address, and [port], as `/transfer` does. The client leaves this one
+ * itself. Kore never asks it to reload the world or show the gatherings
+ * screen, the last two fields.
+ */
+data class Transfer(val address: String, val port: Int) : ServerPacket {
+    override val id get() = TRANSFER
+
+    override fun encodeBody(out: ByteBuf) {
+        out.writeString(address)
+        out.writeShortLE(port)
+        out.writeBoolean(false)
+        out.writeBoolean(false)
     }
 }
 

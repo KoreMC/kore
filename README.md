@@ -99,8 +99,14 @@ Kore writes three kinds of settings file on first run:
 
 Who may play is kept as the dedicated server keeps it, so its files carry over as they are:
 
-- **`permissions.json`** lists the operators.
+- **`permissions.json`** lists the operators. `permission list` shows it as the dedicated server does, `permission reload` reads it again after you edit it, and `permission set <player> operator|member` changes a player's level.
 - **`allowlist.json`** lists the players let in while `allow-list=true` in `server.properties`. The console's `allowlist on`, `off`, `add <name>`, `remove <name>`, `list` and `reload` manage it. An entry added by name takes the player's XUID the first time they join, so they keep their place through a change of gamertag, and nobody else can take it by taking the name. `ignoresPlayerLimit` lets a player into a full server, even with the allowlist off, as a Realm lets its owner in past its limit. The allowlist needs `online-mode` on.
+
+The console also has the dedicated server's other owner commands:
+
+- **`save hold`**, **`save query`** and **`save resume`** back the world up while the server runs. `hold` saves the world and keeps its files still, `query` lists them with the size to copy of each, and `resume` lets them change again.
+- **`transfer <player> <address> [port]`** sends a player, by gamertag or XUID, to another server.
+- **`changesetting allow-cheats <true|false>`** and **`changesetting difficulty <difficulty>`** change those settings until the server next starts.
 
 ### 🧩 Plugins
 

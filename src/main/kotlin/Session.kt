@@ -24,6 +24,7 @@ import org.koremc.world.MOB_SPAWNER
 import org.cloudburstmc.nbt.NbtMap
 import org.cloudburstmc.nbt.NbtType
 import org.koremc.command.Allowlist
+import org.koremc.command.Backup
 import org.koremc.command.CommandSource
 import org.koremc.command.Commands
 import org.koremc.command.ConsoleSource
@@ -9460,6 +9461,8 @@ class Sessions(
     private val plugins: PluginControl = PluginControl.NONE,
     /** The players let in while the allowlist is on, which the `allowlist` command changes. */
     allowlist: Allowlist = Allowlist(onlineMode = config.onlineMode),
+    /** The world's files, which `save hold` keeps still for a backup to copy. */
+    backup: Backup = Backup.NONE,
 ) : PluginServer {
     /** How many times the game has ticked, which it saves every [AUTOSAVE_TICKS] of. */
     private var ticks = 0L
@@ -9469,7 +9472,15 @@ class Sessions(
     @Volatile
     var playerCount = 0
         private set
-    private val commands = Commands(config, game, { sessions.values }, Operators(config.permissionsFile), shutDown = ::stopAll, plugins = plugins, allowlist = allowlist)
+    private val commands = Commands(config, game, { sessions.values }, Operators(config.permissionsFile), shutDown = ::stopAll, plugins = plugins, allowlist = allowlist,
+        // Everything is saved first, players too, so the files held are the world as it is.
+        backup = object : Backup by backup {
+            override fun hold(): Boolean {
+                save()
+                return backup.hold()
+            }
+        },
+    )
 
     /** The console runs commands from the middle of the world's spawn. */
     private val console = ConsoleSource(game.world.spawn.let { Vec3(it.x + 0.5f, it.y.toFloat(), it.z + 0.5f) })

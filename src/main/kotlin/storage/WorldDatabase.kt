@@ -16,41 +16,107 @@ import java.nio.file.Path
  * blocks compressed with raw deflate, and reads whatever the game wrote.
  */
 class WorldDatabase private constructor(private val db: DB) : AutoCloseable {
-    operator fun get(key: ByteArray): ByteArray? = db.get(key)
+    /**
+     * The writes made while the files are held, which wait here, the
+     * newest for each key, null for one deleted, until they're let through,
+     * and which reads see meanwhile.
+     */
+    private var waiting: LinkedHashMap<Key, ByteArray?>? = null
+
+    /** Whether the files are held, as for a backup to copy them. */
+    val held: Boolean
+        @Synchronized get() = waiting != null
+
+    @Synchronized
+    operator fun get(key: ByteArray): ByteArray? {
+        val waiting = waiting
+        if (waiting != null && Key(key) in waiting) return waiting[Key(key)]
+        return db.get(key)
+    }
 
     /** Makes every change [changes] makes, all together, or none if it fails. */
+    @Synchronized
     fun write(changes: Changes.() -> Unit) {
+        val waiting = waiting
+        if (waiting != null) {
+            Changes { key, value -> waiting[Key(key)] = value }.changes()
+            return
+        }
         db.createWriteBatch().use { batch ->
-            Changes(batch).changes()
+            Changes { key, value -> if (value != null) batch.put(key, value) else batch.delete(key) }.changes()
             db.write(batch)
         }
     }
 
     /** Every key starting with [prefix], with its value, in order. */
+    @Synchronized
     fun startingWith(prefix: ByteArray): List<Pair<ByteArray, ByteArray>> {
-        val found = mutableListOf<Pair<ByteArray, ByteArray>>()
+        val found = sortedMapOf<Key, ByteArray>()
         db.iterator().use { entries ->
             entries.seek(prefix)
             while (entries.hasNext()) {
                 val (key, value) = entries.next().let { it.key to it.value }
-                if (key.size < prefix.size || !prefix.indices.all { key[it] == prefix[it] }) break
-                found += key to value
+                if (!key.startsWith(prefix)) break
+                found[Key(key)] = value
             }
         }
-        return found
+        waiting?.forEach { (key, value) ->
+            if (!key.bytes.startsWith(prefix)) return@forEach
+            if (value != null) found[key] = value else found.remove(key)
+        }
+        return found.map { (key, value) -> key.bytes to value }
     }
 
-    override fun close() = db.close()
+    /**
+     * Holds the files as they are, for a backup to copy them, as the game's
+     * dedicated server's `save hold` does: compaction waits, and so do
+     * writes, in memory, till [resume]. Returns false if they're held already.
+     */
+    @Synchronized
+    fun hold(): Boolean {
+        if (waiting != null) return false
+        db.suspendCompactions()
+        waiting = LinkedHashMap()
+        return true
+    }
 
-    /** The changes one [write] makes. */
-    class Changes(private val batch: org.iq80.leveldb.WriteBatch) {
+    /** Lets the writes made while the files were held reach them, and compaction go on. Returns false if they weren't held. */
+    @Synchronized
+    fun resume(): Boolean {
+        val waited = waiting ?: return false
+        waiting = null
+        if (waited.isNotEmpty()) {
+            db.createWriteBatch().use { batch ->
+                for ((key, value) in waited) if (value != null) batch.put(key.bytes, value) else batch.delete(key.bytes)
+                db.write(batch)
+            }
+        }
+        db.resumeCompactions()
+        return true
+    }
+
+    @Synchronized
+    override fun close() {
+        resume()
+        db.close()
+    }
+
+    /** The changes one [write] makes, each a key with its new value, or null to delete it. */
+    class Changes(private val change: (ByteArray, ByteArray?) -> Unit) {
         operator fun set(key: ByteArray, value: ByteArray) {
-            batch.put(key, value)
+            change(key, value)
         }
 
         fun delete(key: ByteArray) {
-            batch.delete(key)
+            change(key, null)
         }
+    }
+
+    /** A key, compared by its bytes, unsigned, as LevelDB orders them. */
+    private class Key(val bytes: ByteArray) : Comparable<Key> {
+        override fun equals(other: Any?) = other is Key && bytes.contentEquals(other.bytes)
+        override fun hashCode() = bytes.contentHashCode()
+        override fun compareTo(other: Key): Int = java.util.Arrays.compareUnsigned(bytes, other.bytes)
     }
 
     companion object {
@@ -61,6 +127,8 @@ class WorldDatabase private constructor(private val db: DB) : AutoCloseable {
         }
     }
 }
+
+private fun ByteArray.startsWith(prefix: ByteArray) = size >= prefix.size && prefix.indices.all { this[it] == prefix[it] }
 
 // The tags a chunk's records are keyed by, after its position, as the game names them.
 

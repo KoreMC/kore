@@ -90,6 +90,43 @@ class WorldStorageTest {
     private val there = BlockPos(100, -60, 100)
 
     @Test
+    fun `held for a backup, the world's files stay as they are, listed with their sizes, until it resumes`() {
+        open().use { storage ->
+            storage.save()
+            assertNull(storage.heldFiles(), "nothing's held yet")
+            assertTrue(storage.hold())
+            val files = assertNotNull(storage.heldFiles())
+            val name = directory.fileName.toString()
+            assertTrue(files.any { it.first.startsWith("$name/db/") } && files.any { it.first == "$name/level.dat" }, "$files")
+            assertTrue(files.none { it.first.endsWith("/LOCK") })
+            val levelDat = directory.resolve("level.dat").toFile().lastModified()
+
+            storage.world[here] = stone
+            storage.save()
+            assertEquals(files, storage.heldFiles())
+            assertEquals(levelDat, directory.resolve("level.dat").toFile().lastModified())
+            assertTrue(storage.resume())
+            assertNull(storage.heldFiles())
+        }
+        open().use { assertEquals(stone, it.world.stateAt(here), "what waited was written") }
+    }
+
+    @Test
+    fun `stopping while held writes what waited, level dat too`() {
+        open().use { storage ->
+            storage.save()
+            storage.hold()
+            storage.world.time = 4321
+            storage.world[here] = stone
+            storage.save()
+        }
+        open().use {
+            assertEquals(stone, it.world.stateAt(here))
+            assertEquals(4321L, it.world.time)
+        }
+    }
+
+    @Test
     fun `the Nether and the End are made with their platforms, and keep what players change apart from the overworld`() {
         open().use { storage ->
             val nether = storage.regions.getValue(Dimension.NETHER).world

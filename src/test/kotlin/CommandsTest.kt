@@ -9,6 +9,7 @@ import org.koremc.auth.TestAuthority
 import org.koremc.auth.ecKeyPair
 import org.koremc.command.Commands
 import org.koremc.command.Allowlist
+import org.koremc.command.Backup
 import org.koremc.command.ConsoleSource
 import org.koremc.command.Operators
 import org.koremc.command.english
@@ -73,6 +74,7 @@ import java.security.interfaces.ECPublicKey
 import java.util.UUID
 import kotlin.io.path.createTempDirectory
 import kotlin.io.path.readText
+import kotlin.io.path.writeText
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -157,7 +159,11 @@ class CommandsTest {
     private val operators = Operators(permissions)
     private var stopped = false
     private var allowlist = Allowlist()
-    private val commands by lazy { Commands(config, game, { clients.map { it.session } }, operators, shutDown = { stopped = true }, plugins = plugins, allowlist = allowlist) }
+    private var backup: Backup = Backup.NONE
+    private val commands by lazy {
+        Commands(config, game, { clients.map { it.session } }, operators, shutDown = { stopped = true }, plugins = plugins, allowlist = allowlist, backup = backup)
+    }
+    private val console = ConsoleSource(Vec3(0f, 0f, 0f))
 
     /** The plugins `/about` and `/reload` see, which a test sets before its first command. */
     private var plugins: PluginControl = PluginControl.NONE
@@ -291,9 +297,105 @@ class CommandsTest {
     }
 
     @Test
+    fun `save holds the world's files for a backup, lists them, and lets them change again, for the console alone`() {
+        var held = false
+        backup = object : Backup {
+            override fun hold() = !held.also { held = true }
+            override fun resume() = held.also { held = false }
+            override fun files() = if (held) listOf("Bedrock level/db/000003.log" to 120L, "Bedrock level/level.dat" to 2400L) else null
+        }
+        val (steve, _) = steveAndAlex()
+
+        assertEquals(listOf(CommandMessage("commands.save-on.notDone", false)), commands.run(console, "save query").messages)
+        assertEquals(listOf(CommandMessage("commands.save.start", true)), commands.run(console, "save hold").messages)
+        assertEquals(listOf(CommandMessage("commands.save-on.notDone", false)), commands.run(console, "save hold").messages)
+        assertEquals(
+            listOf(
+                CommandMessage("commands.save-all.success", true),
+                CommandMessage("Bedrock level/db/000003.log:120, Bedrock level/level.dat:2400", true),
+            ),
+            commands.run(console, "save query").messages,
+        )
+        steve.runs("/save resume")
+        assertFalse(steve.output().single().success, "an operator can't")
+        assertEquals(listOf(CommandMessage("commands.save-on.success", true)), commands.run(console, "save resume").messages)
+        assertEquals(listOf(CommandMessage("commands.save-on.notDone", false)), commands.run(console, "save resume").messages)
+    }
+
+    @Test
+    fun `transfer sends a player, by name or XUID, to another server, on the game's port unless told another`() {
+        val (_, alex) = steveAndAlex()
+        alex.received()
+
+        assertEquals(listOf(CommandMessage("commands.transferserver.successful", true)), commands.run(console, "transfer alex play.example.net").messages)
+        val sent = Unpooled.wrappedBuffer(alex.received().single { idOf(it) == 85 })
+        sent.readVarUInt()
+        assertEquals("play.example.net", sent.readString())
+        assertEquals(19132, sent.readUnsignedShortLE())
+        assertEquals(listOf(false, false), listOf(sent.readBoolean(), sent.readBoolean()))
+
+        commands.run(console, "transfer 2222 10.0.0.2 19140")
+        val again = Unpooled.wrappedBuffer(alex.received().single { idOf(it) == 85 })
+        again.readVarUInt()
+        assertEquals("10.0.0.2" to 19140, again.readString() to again.readUnsignedShortLE())
+
+        assertEquals(listOf(CommandMessage("commands.transferserver.invalid.port", false)), commands.run(console, "transfer Alex 10.0.0.2 70000").messages)
+        assertEquals(listOf(CommandMessage("commands.generic.player.notFound", false)), commands.run(console, "transfer Herobrine 10.0.0.2").messages)
+    }
+
+    @Test
+    fun `changesetting switches cheats and the difficulty while the server runs`() {
+        config = config.copy(allowCheats = false)
+        val (steve, alex) = steveAndAlex(steveIsOperator = true)
+
+        assertEquals(listOf(CommandMessage("commands.change-setting.success", true, listOf("allow-cheats"))), commands.run(console, "changesetting allow-cheats true").messages)
+        assertTrue(steve.received().any { idOf(it) == AVAILABLE_COMMANDS }, "players get the commands they may run now")
+        steve.runs("/gamemode c")
+        assertEquals(GameMode.CREATIVE, steve.session.gameMode)
+        commands.run(console, "changesetting allow-cheats false")
+        steve.received()
+        steve.runs("/gamemode s")
+        assertEquals(listOf(CommandMessage("commands.generic.disabled", false)), steve.output())
+
+        assertEquals(listOf(CommandMessage("commands.change-setting.success", true, listOf("difficulty"))), commands.run(console, "changesetting difficulty hard").messages)
+        assertEquals(Difficulty.HARD, world.difficulty)
+        commands.run(console, "changesetting difficulty 1")
+        assertEquals(Difficulty.EASY, world.difficulty)
+        assertEquals(listOf(CommandMessage("commands.generic.num.tooBig", false, listOf("4", "3"))), commands.run(console, "changesetting difficulty 4").messages)
+        alex.received()
+    }
+
+    @Test
+    fun `permission lists permissions json as the dedicated server frames it, reloads it, and sets a player's level`() {
+        val (steve, alex) = steveAndAlex()
+
+        assertEquals(
+            listOf(
+                CommandMessage("###* {\"command\":\"ops\",\"result\":[\"1111\"]}\n *###", true),
+                CommandMessage("###* {\"command\":\"permissions\",\"result\":[{\"permission\":\"operator\",\"xuid\":\"1111\"}]}\n *###", true),
+            ),
+            commands.run(console, "permission list").messages,
+        )
+        steve.runs("/ops set Alex operator")
+        assertEquals(listOf(CommandMessage("commands.permissions.set.success", true, listOf("operator", "Alex"))), steve.output())
+        assertTrue(alex.session.isOperator)
+        commands.run(console, "permission set Alex member")
+        assertFalse(alex.session.isOperator)
+        assertEquals(listOf(CommandMessage("commands.permissions.set.failed", false, listOf("visitor", "Alex"))), commands.run(console, "permission set Alex visitor").messages)
+        assertTrue(commands.run(console, "permission set Alex").messages.isEmpty(), "without a level it says nothing")
+
+        permissions.writeText("""[{"permission":"operator","xuid":"2222"}]""")
+        assertEquals(
+            listOf(CommandMessage("commands.ops.reloaded", true), CommandMessage("commands.permissions.reloaded", true)),
+            commands.run(console, "permission reload").messages,
+        )
+        assertTrue(alex.session.isOperator)
+        assertFalse(steve.session.isOperator)
+    }
+
+    @Test
     fun `the console's allowlist adds and removes players, one who's on by their XUID, and switches it on and off`() {
         val (steve, alex) = steveAndAlex()
-        val console = ConsoleSource(Vec3(0f, 0f, 0f))
 
         assertEquals(listOf(CommandMessage("commands.allowlist.add.success", true, listOf("Alex"))), commands.run(console, "allowlist add alex").messages)
         assertEquals("2222", allowlist.entries().single().xuid, "Alex is on, so their XUID is known")

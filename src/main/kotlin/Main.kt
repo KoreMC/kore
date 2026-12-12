@@ -8,6 +8,7 @@ import io.netty.channel.socket.InternetProtocolFamily
 import io.netty.channel.socket.nio.NioDatagramChannel
 import org.koremc.auth.AuthService
 import org.koremc.command.Allowlist
+import org.koremc.command.Backup
 import org.koremc.command.Console
 import org.koremc.command.ConsoleLogAppender
 import org.koremc.network.LAN_DISCOVERY_PORT
@@ -153,6 +154,11 @@ fun main() {
     val sessions = Sessions(
         running, game, LoginAuthenticator(auth.verifier, config.onlineMode), loop.next(),
         stop = { stopping.complete(Unit) }, saveWorld = storage::save, events = plugins, plugins = plugins, allowlist = allowlist,
+        backup = object : Backup {
+            override fun hold() = storage.hold()
+            override fun resume() = storage.resume()
+            override fun files() = storage.heldFiles()
+        },
     )
     // From here, plugins reach the world: its players, its blocks and commands.
     plugins.attach(sessions)

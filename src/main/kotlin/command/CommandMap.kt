@@ -18,11 +18,18 @@ private const val SYNTAX_ERROR_CONTEXT = 10
  * command needs its permission, and a cheat needs cheats on, except for
  * the server's owner, at the console.
  */
-class CommandMap(val commands: List<Command>, private val allowCheats: Boolean) {
+class CommandMap(val commands: List<Command>, allowCheats: Boolean) {
     private val byName: Map<String, Command> = commands.flatMap { command -> (listOf(command.name) + command.aliases).map { it to command } }.toMap()
 
-    /** Each permission's list of commands, made once. */
+    /** Each permission's list of commands, made once for as long as [allowCheats] stays as it is. */
     private val available = HashMap<CommandPermission, AvailableCommands>()
+
+    /** Whether players may run cheats, as `changesetting allow-cheats` switches it while the server runs. */
+    var allowCheats = allowCheats
+        set(value) {
+            field = value
+            available.clear()
+        }
 
     /** The commands someone with [permission] may run, by name. */
     fun runnableBy(permission: CommandPermission): List<Command> = commands.filter { mayRun(it, permission) }.sortedBy { it.name }

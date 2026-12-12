@@ -31,7 +31,15 @@ private const val OPERATOR = "operator"
  * kept as they are. Without a file, the operators last only as long as the server.
  */
 class Operators(private val file: Path? = null) {
-    private val entries: MutableList<PermissionEntry> = file?.takeIf { it.exists() }?.let(::read)?.toMutableList() ?: mutableListOf()
+    private var entries: MutableList<PermissionEntry> = file?.takeIf { it.exists() }?.let(::read)?.toMutableList() ?: mutableListOf()
+
+    /** Every entry, as `permission list` shows them: the player's name if Kore knows it, their permission level, and their XUID if they have one. */
+    fun entries(): List<Triple<String?, String, String?>> = entries.map { Triple(it.name, it.permission, it.xuid) }
+
+    /** Reads the file again, as someone may have changed it. Throws if it isn't a list Kore can read. */
+    fun reload() {
+        entries = file?.takeIf { it.exists() }?.let(::read)?.toMutableList() ?: mutableListOf()
+    }
 
     /** Whether the player called [name], with [xuid] if they have one, is an operator. */
     fun contains(name: String, xuid: String?): Boolean = entries.any { it.permission == OPERATOR && it.names(name, xuid) }

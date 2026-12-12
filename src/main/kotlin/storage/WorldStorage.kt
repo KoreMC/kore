@@ -329,6 +329,8 @@ class WorldStorage private constructor(
             }
         }
         for (region in regions.values) region.world.unsaved.clear()
+        // While a backup copies the files, level.dat stays as it was: the next save after writes it.
+        if (db.held) return
         levelDat = levelDat.updated(world.spawn, settings.gameMode, world.difficulty, settings.cheats, settings.version, settings.protocol, settings.experiments)
             .keeping(world.time, world.gameTime, world.weather, world.rules)
         levelDat.write(directory.resolve("level.dat"))
@@ -353,8 +355,35 @@ class WorldStorage private constructor(
 
     override fun close() {
         if (closed) return
+        // Stopping while a backup holds the files lets them go first, so level.dat is written too.
+        resume()
         closed = true
         db.close()
+    }
+
+    /** Holds the world's files as they are, for a backup to copy them, until [resume]. Returns false if they're held already. */
+    fun hold(): Boolean = !closed && db.hold()
+
+    /** Lets the world's files change again, writing what waited. Returns false if they weren't held. */
+    fun resume(): Boolean {
+        if (!db.resume()) return false
+        save()
+        return true
+    }
+
+    /**
+     * The files a backup copies while they're held, each by its path from
+     * the worlds folder, as the game's dedicated server's `save query`
+     * names them, with its size, or null if they aren't held.
+     */
+    fun heldFiles(): List<Pair<String, Long>>? {
+        if (!db.held) return null
+        val name = directory.fileName.toString()
+        val database = directory.resolve("db").toFile().listFiles().orEmpty().filter { it.isFile && it.name != "LOCK" }.sortedBy { it.name }
+            .map { "$name/db/${it.name}" to it.length() }
+        val others = listOf("level.dat", "level.dat_old", "levelname.txt").map { directory.resolve(it).toFile() }.filter { it.isFile }
+            .map { "$name/${it.name}" to it.length() }
+        return database + others
     }
 
     companion object {
