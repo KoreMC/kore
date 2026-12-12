@@ -3437,6 +3437,51 @@ export interface PlayerStartBreakingBlockAfterEvent {
 }
 
 /**
+ * A player about to go to another dimension. Kore's own: Script API has
+ * only the after event.
+ */
+export interface PlayerDimensionChangeBeforeEvent {
+    /**
+     * @remarks
+     * The player.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * The dimension they're in.
+     */
+    readonly fromDimension: Dimension;
+    /**
+     * @remarks
+     * Where their feet are in it.
+     */
+    readonly fromLocation: Vector3;
+    /**
+     * @remarks
+     * The dimension they're going to.
+     */
+    readonly toDimension: Dimension;
+    /**
+     * @remarks
+     * Where their feet will be in it. Going through a nether portal with
+     * none near the other side, it's the spot one will be built near.
+     */
+    readonly toLocation: Vector3;
+    /**
+     * @remarks
+     * How they're going.
+     */
+    readonly source: PlayerDimensionChangeSource;
+    /**
+     * @remarks
+     * Set to keep them where they are: they can't go through the portal
+     * again until they step out of it. A respawn can't be stopped, as
+     * the player has respawned already.
+     */
+    cancel: boolean;
+}
+
+/**
  * A player who went to another dimension.
  */
 export interface PlayerDimensionChangeAfterEvent {
@@ -3550,6 +3595,24 @@ export class WorldBeforeEvents {
      * Set `cancel` to keep it whole: the player sees it put back.
      */
     readonly playerBreakBlock: WorldEventSignal<PlayerBreakBlockBeforeEvent>;
+    /**
+     * @remarks
+     * A player about to go to another dimension, through a portal or as
+     * they respawn. Set `cancel` to keep them where they are, for a
+     * portal: a respawn can't be stopped. It's Kore's own, as Script API
+     * has only the after event.
+     *
+     * @example
+     * ```ts
+     * world.beforeEvents.playerDimensionChange.subscribe((event) => {
+     *     if (event.toDimension.id === 'minecraft:the_end' && !event.player.hasTag('dragon_ready')) {
+     *         event.cancel = true;
+     *         event.player.sendMessage('The End is closed for now.');
+     *     }
+     * });
+     * ```
+     */
+    readonly playerDimensionChange: WorldEventSignal<PlayerDimensionChangeBeforeEvent>;
     /**
      * @remarks
      * A player about to change game mode, by a command or a plugin.

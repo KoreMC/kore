@@ -1258,6 +1258,9 @@ class PluginApiTest {
                 world.afterEvents.playerJoin.subscribe(({ playerId, playerName }) => say(`join ${'$'}{playerName} ${'$'}{playerId}`));
                 world.afterEvents.playerStartBreakingBlock.subscribe(({ player, block, blockPermutation, face, heldItemStack }) =>
                     say(`${'$'}{player.name} hits ${'$'}{blockPermutation.type.id} ${'$'}{face} in ${'$'}{block.dimension.id} with ${'$'}{heldItemStack?.typeId}`));
+                world.beforeEvents.playerDimensionChange.subscribe((event) => {
+                    if (event.toDimension.id === 'minecraft:the_end') event.cancel = true;
+                });
                 world.afterEvents.playerDimensionChange.subscribe(({ player, fromDimension, toDimension, toLocation, source }) => {
                     const nether = world.getDimension('nether');
                     say(`${'$'}{player.name} ${'$'}{fromDimension.id} to ${'$'}{toDimension.id} at ${'$'}{toLocation.y} by portal ${'$'}{source === PlayerDimensionChangeSource.Portal}, there ${'$'}{toDimension === nether}, in ${'$'}{player.dimension.id}`);
@@ -1283,6 +1286,8 @@ class PluginApiTest {
             told(),
         )
 
+        assertFalse(plugins.changingDimension(steve, Dimension.OVERWORLD, Vec3(1f, -60f, 1f), Dimension.THE_END, Vec3(0.5f, 64f, 0.5f), "Portal"))
+        assertTrue(plugins.changingDimension(steve, Dimension.OVERWORLD, Vec3(1f, -60f, 1f), Dimension.NETHER, Vec3(8f, 64f, 8f), "Portal"))
         steve.dimension = Dimension.NETHER
         plugins.startedBreaking(steve, BlockPos(2, 60, 2), "minecraft:netherrack", "Up", PluginItem("minecraft:wooden_pickaxe", 1))
         plugins.changedDimension(steve, Dimension.OVERWORLD, Vec3(1f, -60f, 1f), Dimension.NETHER, Vec3(8f, 64f, 8f), "Portal")

@@ -518,6 +518,35 @@ class SessionTest {
     }
 
     @Test
+    fun `a plugin can stop a trip through an end portal, which isn't tried again while the player stands in it, and hears of one it lets go`() {
+        val heard = mutableListOf<String>()
+        var allowed = false
+        events = object : ServerEvents {
+            override fun changingDimension(player: PluginPlayer, from: Dimension, fromFeet: Vec3, to: Dimension, toFeet: Vec3, how: String) =
+                allowed.also { heard += "going $from to $to at $toFeet by $how" }
+            override fun changedDimension(player: PluginPlayer, from: Dimension, fromFeet: Vec3, to: Dimension, toFeet: Vec3, how: String) { heard += "went to $to" }
+        }
+        spawn()
+        val feet = session.feet
+        val portal = BlockPos(kotlin.math.floor(feet.x).toInt(), kotlin.math.floor(feet.y).toInt(), kotlin.math.floor(feet.z).toInt())
+        world[portal] = endPortal
+
+        session.tickPortal()
+        session.tickPortal()
+        assertTrue(session.world === world, "a plugin kept them in the overworld")
+
+        // Out of the portal and back in, they try again, and go.
+        world[portal] = air
+        repeat(10) { session.tickPortal() } // The portal's standing cooldown runs out.
+        world[portal] = endPortal
+        allowed = true
+        session.tickPortal()
+        assertTrue(session.world === end)
+        val platform = Vec3(0.5f, 1f, 0.5f)
+        assertEquals(listOf("going OVERWORLD to THE_END at $platform by Portal", "going OVERWORLD to THE_END at $platform by Portal", "went to THE_END"), heard)
+    }
+
+    @Test
     fun `a charged respawn anchor used in the Nether sets the player's spawn there, which the client hears is the Nether's`() {
         spawn()
         session.changeDimension(Dimension.NETHER, Vec3(0.5f, -63f, 0.5f))

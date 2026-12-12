@@ -683,15 +683,18 @@ class Plugins private constructor(
         ),
     )
 
-    override fun changedDimension(player: PluginPlayer, from: Dimension, fromFeet: Vec3, to: Dimension, toFeet: Vec3, how: String) = after(
-        player.worldName, "playerDimensionChange",
-        JsonObject(
-            mapOf(
-                "player" to playerRef(player),
-                "fromDimension" to dimensionRef(from), "fromLocation" to vectorOf(fromFeet),
-                "toDimension" to dimensionRef(to), "toLocation" to vectorOf(toFeet),
-                "source" to JsonPrimitive(how),
-            ),
+    override fun changingDimension(player: PluginPlayer, from: Dimension, fromFeet: Vec3, to: Dimension, toFeet: Vec3, how: String) =
+        before(player.worldName, "playerDimensionChange", trip(player, from, fromFeet, to, toFeet, how))
+
+    override fun changedDimension(player: PluginPlayer, from: Dimension, fromFeet: Vec3, to: Dimension, toFeet: Vec3, how: String) =
+        after(player.worldName, "playerDimensionChange", trip(player, from, fromFeet, to, toFeet, how))
+
+    private fun trip(player: PluginPlayer, from: Dimension, fromFeet: Vec3, to: Dimension, toFeet: Vec3, how: String) = JsonObject(
+        mapOf(
+            "player" to playerRef(player),
+            "fromDimension" to dimensionRef(from), "fromLocation" to vectorOf(fromFeet),
+            "toDimension" to dimensionRef(to), "toLocation" to vectorOf(toFeet),
+            "source" to JsonPrimitive(how),
         ),
     )
 

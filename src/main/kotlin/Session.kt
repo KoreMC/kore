@@ -5,6 +5,7 @@ import org.koremc.world.AnchorRespawn
 import org.koremc.protocol.PlayerActionAck
 import org.koremc.protocol.ChangeDimension
 import org.koremc.world.ANCHOR_BLAST
+import org.koremc.world.findPortal
 import org.koremc.world.portalLanding
 import org.koremc.world.netherTrip
 import org.koremc.world.portalAt
@@ -6827,13 +6828,26 @@ class Session(
     private fun respawnAcross() {
         val home = respawnInto ?: return
         respawnInto = null
+        // Plugins hear of it, but can't stop it: the player's respawned already.
+        mayTravel(home, respawnFeet, "PlayerRespawn")
         changeDimension(home, respawnFeet, respawn = true)
     }
+
+    /**
+     * Whether plugins let the player go to [to], at [toFeet], by [how], as
+     * Script API's `PlayerDimensionChangeSource` names it. A player who's
+     * stopped stays where they are, and waits to try again till they step
+     * out of the portal, as after a trip.
+     */
+    private fun mayTravel(to: Dimension, toFeet: Vec3, how: String) = events.changingDimension(this, world.dimension, feet, to, toFeet, how)
 
     /** Through a nether portal to the matching spot in the other dimension, where a portal is found or built to come out of. */
     private fun throughNetherPortal() {
         val (to, target) = netherTrip(world.dimension, feet)
         val there = game.overworld.inside(to)?.world ?: return
+        // Plugins can stop the trip before a portal's built to come out of, for which they're told the spot it's built near.
+        val found = there.findPortal(target)
+        if (!mayTravel(to, (found ?: target).let { Vec3(it.x + 0.5f, it.y.toFloat(), it.z + 0.5f) }, "Portal")) return
         val (landing, built) = there.portalLanding(target)
         if (built.isNotEmpty()) everyone().filter { it.isInGame && it.world === there }.showAround(there.packetsFor(Changes(emptyMap(), built)))
         changeDimension(to, Vec3(landing.x + 0.5f, landing.y.toFloat(), landing.z + 0.5f))
@@ -6843,12 +6857,16 @@ class Session(
     private fun throughEndPortal() {
         if (world.dimension == Dimension.THE_END) {
             val eyes = spawnEyes()
-            return changeDimension(Dimension.OVERWORLD, Vec3(eyes.x, eyes.y - PLAYER_EYE_HEIGHT, eyes.z))
+            val home = Vec3(eyes.x, eyes.y - PLAYER_EYE_HEIGHT, eyes.z)
+            if (!mayTravel(Dimension.OVERWORLD, home, "Portal")) return
+            return changeDimension(Dimension.OVERWORLD, home)
         }
         val end = game.overworld.inside(Dimension.THE_END)?.world ?: return
-        pitch = 0f
         val spawn = end.spawn
-        changeDimension(Dimension.THE_END, Vec3(spawn.x + 0.5f, spawn.y.toFloat(), spawn.z + 0.5f))
+        val platform = Vec3(spawn.x + 0.5f, spawn.y.toFloat(), spawn.z + 0.5f)
+        if (!mayTravel(Dimension.THE_END, platform, "Portal")) return
+        pitch = 0f
+        changeDimension(Dimension.THE_END, platform)
     }
 
     /**

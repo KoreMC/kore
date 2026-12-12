@@ -59,8 +59,8 @@ fun FlatWorld.portalLanding(target: BlockPos): Pair<BlockPos, List<BlockPos>> {
     return buildPortal(target)
 }
 
-/** The bottom block of the nether portal nearest [target], if one's near enough. */
-private fun FlatWorld.findPortal(target: BlockPos): BlockPos? {
+/** The bottom block of the nether portal nearest [target], if one's near enough, without building one. */
+fun FlatWorld.findPortal(target: BlockPos): BlockPos? {
     var nearest: BlockPos? = null
     var nearestDistance = Long.MAX_VALUE
     for (x in target.x - PORTAL_SEARCH_RADIUS..target.x + PORTAL_SEARCH_RADIUS) for (z in target.z - PORTAL_SEARCH_RADIUS..target.z + PORTAL_SEARCH_RADIUS) {

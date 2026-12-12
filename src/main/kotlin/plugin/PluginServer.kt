@@ -294,6 +294,9 @@ interface ServerEvents {
     /** A player who started breaking [block] at [pos], hitting its [face], as Script API's `Direction` names it, with [item], or nothing. */
     fun startedBreaking(player: PluginPlayer, pos: BlockPos, block: String, face: String, item: PluginItem?) {}
 
+    /** A player about to go from [from], at [fromFeet], to [to], at [toFeet], by [how]. Returns whether they may. */
+    fun changingDimension(player: PluginPlayer, from: Dimension, fromFeet: Vec3, to: Dimension, toFeet: Vec3, how: String): Boolean = true
+
     /** A player who went from [from], at [fromFeet], to [to], at [toFeet], by [how], as Script API's `PlayerDimensionChangeSource` names it. */
     fun changedDimension(player: PluginPlayer, from: Dimension, fromFeet: Vec3, to: Dimension, toFeet: Vec3, how: String) {}
 

@@ -114,13 +114,15 @@ world.beforeEvents.playerBreakBlock.subscribe((event) => {
 | `entityStartSneaking`, `entityStopSneaking` | | `entity` |
 | `playerJoin` | | `playerId`, `playerName` |
 | `playerStartBreakingBlock` | | `player`, `block`, `blockPermutation`, `face`, `heldItemStack` |
-| `playerDimensionChange` | | `player`, `fromDimension`, `fromLocation`, `toDimension`, `toLocation`, `source` |
+| `playerDimensionChange` | `player`, `fromDimension`, `fromLocation`, `toDimension`, `toLocation`, `source`, `cancel` | `player`, `fromDimension`, `fromLocation`, `toDimension`, `toLocation`, `source` |
 | `entityDie` | | `deadEntity`, `damageSource` |
 | `buttonPush` | | `source`, `block`, `dimension` |
 | `leverAction` | | `player`, `block`, `dimension`, `isPowered` |
 | `weatherChange` | `previousWeather`, `newWeather`, `duration`, `cancel` | `dimension`, `previousWeather`, `newWeather` |
 
 `playerLoad` comes last as a player joins, after `playerSpawn`, once their loading screen has closed: the moment for what they should see or feel, like a welcome or flight.
+
+`playerDimensionChange`'s before event is Kore's own, as Script API has only the after event: cancelling it keeps a player from going through a portal, though a respawn in another dimension can't be stopped.
 
 Some before events can change what happens, not just stop it: `entityHurt`'s `damage`, `entityHeal`'s `healing`, `effectAdd`'s `duration`, and `weatherChange`'s `newWeather` and `duration`. A value they can't take is left as it was, and the server's log says so.
 
