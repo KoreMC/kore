@@ -1262,7 +1262,7 @@ class PlayersTest {
     }
 
     @Test
-    fun `a hit struck falling is critical, half again harder, with sparks for everyone to see`() {
+    fun `a hit struck falling is critical, half again harder, with sparks for everyone to see and its own sound`() {
         val steve = Client(1, "Steve", "1111")
         val alex = Client(2, "Alex", "2222")
         alex.moves(Vec3(2.5f, -61.38f, 0.5f))
@@ -1273,7 +1273,12 @@ class PlayersTest {
 
         steve.attacks(2)
         assertEquals(18.5f, alex.session.vitals.health)
-        assertTrue(alex.received().any { it.contentEquals(Animate(Animate.CRITICAL_HIT, 2, 55f).encode()) })
+        val seen = alex.received()
+        assertTrue(seen.any { it.contentEquals(Animate(Animate.CRITICAL_HIT, 2, 55f).encode()) })
+        // It sounds critical, not as a plain hit.
+        val eyes = alex.session.position
+        assertTrue(seen.any { it.contentEquals(LevelSoundEvent("attack.critical", eyes, -1, entityType = "minecraft:player").encode()) })
+        assertFalse(seen.any { it.contentEquals(LevelSoundEvent("attack.strong", eyes, -1, entityType = "minecraft:player").encode()) })
     }
 
     @Test

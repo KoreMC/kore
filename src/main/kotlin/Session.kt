@@ -960,8 +960,9 @@ private const val LEFT = "\u00a7e%multiplayer.player.left"
 private const val ATTACK_REACH = 8f
 private const val CREATIVE_ATTACK_REACH = 14f
 
-/** The sounds of a hit that hurts, and of one that doesn't, as a player makes them. */
+/** The sounds of a hit that hurts, a critical one, and one that doesn't, as a player makes them. */
 private const val ATTACK_STRONG = "attack.strong"
+private const val ATTACK_CRITICAL = "attack.critical"
 private const val ATTACK_NO_DAMAGE = "attack.nodamage"
 private const val PLAYER_ENTITY = "minecraft:player"
 
@@ -2200,8 +2201,11 @@ class Session(
      */
     private fun onStackRequests(requests: List<StackRequest>) {
         val before = window?.view?.contents()
+        val worn = inventory.armour.contents().map { it?.id }
         val responses = requests.map(stackRequests::handle)
         send(ItemStackResponse(responses))
+        // A piece moved on in the inventory sounds as one used on does, as BDS's did.
+        inventory.armour.contents().forEachIndexed { slot, piece -> if (piece != null && piece.id != worn[slot]) armourSound(piece.stack.item.name, slot) }
         crafts.toList().also { crafts.clear() }.forEach(::afterCraft)
         val open = window ?: return
         // The client knows what its requests changed already, though not what else did since it last saw, like a hopper.
@@ -3217,15 +3221,23 @@ class Session(
         hand[handSlot] = worn
         if (legacyRequestId != 0) stackRequests.rememberLegacyAt(legacyRequestId, listOf(Location(inventory.armour, slot)))
         send(InventorySlot(slot, held.stack, held.id, ARMOUR_WINDOW))
-        // As BDS, the piece sounds where it goes: a helmet just under the eyes, boots at the feet, the rest at the middle.
+        armourSound(held.stack.item.name, slot)
+        log.debug("{} put on {}", player?.displayName, held.stack.item.name)
+    }
+
+    /**
+     * The sound of [name] put on in the armour slot [slot], however it went
+     * on, for everyone around to hear, as BDS plays it: where it goes, a
+     * helmet just under the eyes, boots at the feet, the rest at the middle.
+     */
+    private fun armourSound(name: String, slot: Int) {
         val height = when (slot) {
             HEAD_SLOT -> position.y - HELMET_SOUND_DROP
             FEET_SLOT -> feet.y
             else -> feet.y + PLAYER_HEIGHT / 2
         }
         val at = Vec3(position.x, height, position.z)
-        showAround(at.toBlockPos(), LevelSoundEvent(armourEquipSound(held.stack.item.name), at, -1, PLAYER_ENTITY, entityId = entityId))
-        log.debug("{} put on {}", player?.displayName, held.stack.item.name)
+        showAround(at.toBlockPos(), LevelSoundEvent(armourEquipSound(name), at, -1, PLAYER_ENTITY, entityId = entityId))
     }
 
     /**
@@ -4727,11 +4739,12 @@ class Session(
     private var rodUsedAt = -1L
 
     /** The player as a fishing hook sees them. */
-    /** This player as a dispenser sees them: putting armour on fills the slot, and the client hears of it. */
+    /** This player as a dispenser sees them: putting armour on fills the slot, the client hears of it, and everyone hears it go on. */
     internal fun armourTaker() = ArmourTaker(entityId, feet, { inventory.armour[it] == null }) { slot, stack ->
         val put = SlotStack(stack, inventory.newStackId())
         inventory.armour[slot] = put
         send(InventorySlot(slot, put.stack, put.id, ARMOUR_WINDOW))
+        armourSound(stack.item.name, slot)
     }
 
     internal fun angler() = Angler(
@@ -6391,7 +6404,7 @@ class Session(
             return
         }
         val hurt = target.hurt(if (crit) critical(damage) else damage, DamageCause.ATTACK, by = this, weapon = held)
-        val sound = if (hurt) ATTACK_STRONG else ATTACK_NO_DAMAGE
+        val sound = if (!hurt) ATTACK_NO_DAMAGE else if (crit) ATTACK_CRITICAL else ATTACK_STRONG
         showAround(target.feet.toBlockPos(), LevelSoundEvent(sound, target.eyes(), -1, entityType = PLAYER_ENTITY))
         log.debug(
             "{} hit {} with {}, for {}{}{}{}", name, target.name, held?.item?.name ?: "their hand", damage, if (crit) ", critically" else "",
@@ -6426,7 +6439,8 @@ class Session(
         val hurt = mob.hurt(if (crit) critical(damage) else damage, news, byPlayer = true, attacker = entityId)
         hurtMob = mob.id
         mobHits++
-        showAround(mob.position.toBlockPos(), LevelSoundEvent(if (hurt) ATTACK_STRONG else ATTACK_NO_DAMAGE, mob.eyes, -1, entityType = PLAYER_ENTITY))
+        val sound = if (!hurt) ATTACK_NO_DAMAGE else if (crit) ATTACK_CRITICAL else ATTACK_STRONG
+        showAround(mob.position.toBlockPos(), LevelSoundEvent(sound, mob.eyes, -1, entityType = PLAYER_ENTITY))
         viewers().showMobNews(news)
         log.debug("{} hit a {} with {}, for {}{}", name, mob.kind.title, held?.item?.name ?: "their hand", damage, if (crit) ", critically" else "")
         if (!hurt) return
@@ -6898,12 +6912,12 @@ class Session(
     }
 
     /**
-     * Shows the client the player [entityId] hit, by [action], like the
-     * sparks of a critical hit, as many [particles] of them, if it's its own
-     * player or one it can see.
+     * Shows the client the player or mob [entityId] hit, by [action], like
+     * the sparks of a critical hit, as many [particles] of them, if it's its
+     * own player or one it can see.
      */
     private fun showHit(entityId: Long, action: Int, particles: Int) {
-        if (entityId == this.entityId || entityId in shownPlayers) send(Animate(action, entityId, particles.toFloat()))
+        if (entityId == this.entityId || entityId in shownPlayers || entityId in shownMobs) send(Animate(action, entityId, particles.toFloat()))
     }
 
     /**

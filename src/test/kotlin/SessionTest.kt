@@ -1,5 +1,6 @@
 package org.koremc
 
+import org.koremc.protocol.ContainerName
 import org.koremc.world.trialSpawnerShown
 import org.koremc.registry.withCustomName
 import org.koremc.protocol.StringItem
@@ -1333,6 +1334,33 @@ class SessionTest {
         assertEquals(Vec3(1.5f, -62.5f, 0.5f), calf.position)
         assertEquals(1, session.heldStack?.count)
     }
+
+    @Test
+    fun `armour moved on in the inventory sounds as it goes on, as BDS's did, and moved off makes no sound`() {
+        spawn()
+        session.give(ItemStack(helmet))
+        val eyes = session.position
+        sent.clear()
+        val equipped = LevelSoundEvent("armor.equip_leather", Vec3(eyes.x, eyes.y - 0.1f, eyes.z), -1, "minecraft:player", entityId = session.entityId)
+
+        // Request -3 places the helmet, stack 1 in the first hotbar slot, in the head slot.
+        clientSends(move(-3, ContainerName.HOTBAR, 0, ContainerName.ARMOR, 0, stackId = 1))
+        assertEquals(helmet.name, session.inventory.armour[0]?.stack?.item?.name)
+        assertTrue(receivedPackets().any { it.contentEquals(equipped.encode()) })
+
+        clientSends(move(-5, ContainerName.ARMOR, 0, ContainerName.HOTBAR, 0, stackId = 1))
+        assertNull(session.inventory.armour[0])
+        assertFalse(receivedPackets().any { it.contentEquals(equipped.encode()) })
+    }
+
+    /** Request [id] placing one from [fromSlot] of [from], whose stack is [stackId], in the empty [toSlot] of [to]. */
+    private fun move(id: Int, from: Int, fromSlot: Int, to: Int, toSlot: Int, stackId: Int) = ByteBufUtil.getBytes(
+        Unpooled.buffer().writeVarUInt(147).writeVarUInt(1).writeVarInt(id).writeVarUInt(1)
+            .writeVarUInt(1).writeByte(1).writeByte(1)
+            .writeByte(from).writeBoolean(false).writeByte(fromSlot).writeIntLE(stackId)
+            .writeByte(to).writeBoolean(false).writeByte(toSlot).writeIntLE(0)
+            .writeVarUInt(0).writeIntLE(0),
+    )
 
     @Test
     fun `using armour puts it on, and the client can go on naming it as it did`() {

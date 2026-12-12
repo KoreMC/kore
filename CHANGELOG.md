@@ -234,6 +234,9 @@ Each release, newest first, with the client version it's for. What's done since 
   keeps its config, and what it's rewarded is saved
 - The loot functions `set_potion`, `set_ominous_bottle_amplifier`, `set_armor_trim`, `enchant_randomly` and
   `enchant_book_for_trading`, which the game's chest, trial chamber and equipment tables use. Kore's data now has those tables
+- A critical hit sounds critical, with Bedrock's own crit sound, and its sparks now show on mobs too, not only on players.
+- Armour sounds as it goes on however it's put on: moved into its slot in the inventory, or by a dispenser, not only used
+  from the hand, as BDS's does
 - Brushing suspicious sand and gravel, as BDS's brush does, for as long as the button's held: a stroke every half second
   shows it a step more brushed, and the tenth brushes it clean, wearing the brush, turning it back into sand or gravel and
   bringing out what a structure buried in it, rolled from its loot table, on the side brushed. Left alone, its brushing fades
