@@ -227,6 +227,7 @@ Packages leave out the common root, so `org.koremc.network` lives in `src/main/k
 - [x] Campfires, decorated pots, chiseled bookshelves, respawn anchors and brushing
 - [x] Trial spawners and vaults, with ominous trials
 - [x] Monster spawners, with spawn eggs
+- [x] Lodestones and lodestone compasses
 - [x] Minecarts: plain, chest, hopper and TNT, with powered, detector and activator rails
 - [x] TNT
 - [ ] Mobs: farm animals, mounts, leads, golems, pets, goats, foxes, pandas, parrots, bees and hives, allays, phantoms, guardians, fish, squid, frogs, turtles, axolotls, dolphins, bats, and the overworld's first monsters so far

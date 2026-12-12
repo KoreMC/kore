@@ -15,7 +15,7 @@ import kotlin.random.Random
 internal const val EMPTY_MAP = "minecraft:empty_map"
 internal const val FILLED_MAP = "minecraft:filled_map"
 private const val PAPER = "minecraft:paper"
-private const val COMPASS = "minecraft:compass"
+internal const val COMPASS = "minecraft:compass"
 private const val GLASS_PANE = "minecraft:glass_pane"
 
 /**

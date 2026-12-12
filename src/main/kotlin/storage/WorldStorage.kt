@@ -1,5 +1,8 @@
 package org.koremc.storage
 
+import org.koremc.world.PositionTracking
+import org.koremc.world.TRACKING_RECORD_PREFIX
+import org.koremc.world.LAST_TRACKING_ID_KEY
 import io.netty.buffer.ByteBufInputStream
 import io.netty.buffer.ByteBufOutputStream
 import io.netty.buffer.ByteBufUtil
@@ -202,6 +205,15 @@ class WorldStorage private constructor(
                 set(mapKey(map.id), write(mapData(map)))
                 map.unsaved = false
             }
+            if (world.tracking.lastIdUnsaved) {
+                set(LAST_TRACKING_ID_KEY, write(world.tracking.lastIdNbt()))
+                world.tracking.lastIdUnsaved = false
+            }
+            for (id in world.tracking.unsaved) {
+                val record = world.tracking.records[id] ?: continue
+                if (record.destroyed) delete(PositionTracking.recordKey(id)) else set(PositionTracking.recordKey(id), write(PositionTracking.recordNbt(id, record)))
+            }
+            world.tracking.unsaved.clear()
             if (world.scoreboard.unsaved) {
                 set(SCOREBOARD_KEY, write(world.scoreboard.toNbt()))
                 world.scoreboard.unsaved = false
@@ -376,6 +388,8 @@ class WorldStorage private constructor(
             for ((_, value) in storage.db.startingWith(MAP_PREFIX)) {
                 runCatching { mapFrom(readAll(value).first()) }.getOrNull()?.let(storage.world.maps::add)
             }
+            storage.db[LAST_TRACKING_ID_KEY]?.let { saved -> runCatching { storage.world.tracking.loadLastId(readAll(saved).first()) } }
+            for ((_, value) in storage.db.startingWith(TRACKING_RECORD_PREFIX)) runCatching { storage.world.tracking.load(readAll(value).first()) }
             storage.db[SCOREBOARD_KEY]?.let { saved ->
                 runCatching { Scoreboard.fromNbt(readAll(saved).first()) }
                     .onSuccess { storage.world.scoreboard = it }

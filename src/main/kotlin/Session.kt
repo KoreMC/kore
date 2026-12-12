@@ -1,5 +1,11 @@
 package org.koremc
 
+import org.koremc.protocol.PositionTrackingBroadcast
+import org.koremc.protocol.PositionTrackingRequest
+import org.koremc.world.useCompassOn
+import org.koremc.world.LODESTONE_COMPASS
+import org.koremc.world.COMPASS
+import org.koremc.world.LODESTONE
 import org.koremc.world.tickMobSpawners
 import org.koremc.world.mobSpawnerShown
 import org.koremc.world.setMobSpawnerMob
@@ -1737,6 +1743,7 @@ class Session(
                 is BookEdit -> onBookEdit(packet)
                 is ToggleCrafterSlot -> onToggleCrafterSlot(packet)
                 is MapInfoRequest -> onMapInfoRequest(packet)
+                is PositionTrackingRequest -> if (state == State.IN_GAME) send(world.tracking.broadcast(packet.trackingId))
                 is MapCreateLockedCopy -> onLockedCopy(packet)
                 is BlockPick -> onBlockPick(packet)
                 is ActorPick -> onActorPick(packet)
@@ -3490,6 +3497,9 @@ class Session(
         return TrialPlayer(uniqueId, entityId, eyes(), feet, effects[Effect.BAD_OMEN]?.amplifier, effects[Effect.TRIAL_OMEN] != null)
     }
 
+    /** Where the lodestones compasses are bound to went, [told], as BDS tells every player. */
+    internal fun hearTracking(told: List<PositionTrackingBroadcast>) = send(*told.toTypedArray())
+
     /** Bad Omen traded for Trial Omen, for [ticks], as a trial spawner found this player with it. */
     internal fun takeTrialOmen(ticks: Int) {
         takeEffects(Effect.BAD_OMEN)
@@ -3552,6 +3562,7 @@ class Session(
             blockFirst && clicked.name == BELL_BLOCK -> world.ringBell(pos, yaw)
             blockFirst && clicked.isJukebox -> world.useJukebox(pos, held, game.items)
             blockFirst && clicked.name == DECORATED_POT -> world.useDecoratedPot(pos, held)
+            clicked.name == LODESTONE && (held?.item?.name == COMPASS || held?.item?.name == LODESTONE_COMPASS) -> world.useCompassOn(pos, held, creative, game.items)
             blockFirst && clicked.name == VAULT -> {
                 val did = VaultsDid()
                 val players = viewers().vaultPlayers()
@@ -8723,6 +8734,8 @@ internal fun Collection<Session>.tickMachines(game: GameData) {
         world.tickTrialSpawners(mapNotNull { it.trialPlayer() }, game.items, game.enchantments, game.random, trials)
         world.tickOminousItems(game.random, trials)
         showTrials(world, trials)
+        // Everyone hears where the lodestones compasses are bound to went.
+        world.tracking.takeChanges().takeIf { it.isNotEmpty() }?.let { told -> filter { it.isInGame }.forEach { it.hearTracking(told) } }
         // Monster spawners count down near survival and adventure players, and spawn around them.
         val spawners = MobSpawnersDid()
         world.tickMobSpawners(mapNotNull { it.trialPlayer()?.eyes }, game.items, game.enchantments, game.random, spawners)

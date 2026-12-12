@@ -234,6 +234,10 @@ Each release, newest first, with the client version it's for. What's done since 
   keeps its config, and what it's rewarded is saved
 - The loot functions `set_potion`, `set_ominous_bottle_amplifier`, `set_armor_trim`, `enchant_randomly` and
   `enchant_book_for_trading`, which the game's chest, trial chamber and equipment tables use. Kore's data now has those tables
+- Lodestones, as BDS's: a compass used on one becomes a lodestone compass bound to it, keeping its enchantments and name,
+  for one off the stack (none in creative), and a lodestone compass used on one is bound to that one instead, with the link
+  sound. The world keeps where each lodestone is as BDS does, so compasses point at it, and one broken sends its compasses
+  spinning
 - Monster spawners, as BDS's: one counts down while a survival or adventure player is within 16 blocks, then tries up to
   four spots around it, spawning its mob as a natural one where its own spawn check passes (a monster wants the dark), with
   smoke at the spawner, and waits 10 to 40 seconds again, drawing its next mob from its potentials. With six of its mob

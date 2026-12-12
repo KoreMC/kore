@@ -118,6 +118,24 @@ class WorldStorageTest {
     }
 
     @Test
+    fun `the lodestones' tracking records save as BDS saves them, a destroyed one's going, and open again as they were`() {
+        session {
+            world.tracking.track(here)
+            world.tracking.track(there)
+        }
+        session {
+            assertEquals(2, world.tracking.lastId)
+            assertEquals(listOf(1, 2), world.tracking.records.keys.toList())
+            assertEquals(here, world.tracking.records[1]?.pos)
+            world.tracking.destroy(1)
+        }
+        session {
+            assertEquals(listOf(2), world.tracking.records.keys.toList(), "a destroyed record's key went")
+            assertEquals(3, world.tracking.allocate(), "handles carry on from the last one saved")
+        }
+    }
+
+    @Test
     fun `the time, the weather and the game rules save, and open again as they were`() {
         session {
             world.time = 30_000

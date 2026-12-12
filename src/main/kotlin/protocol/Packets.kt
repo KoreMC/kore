@@ -575,6 +575,7 @@ fun decodeClientPacket(packet: ByteArray, version: GameVersion = GameVersion.OLD
             BOOK_EDIT -> decodeBookEdit(buffer)
             PLAYER_TOGGLE_CRAFTER_SLOT_REQUEST -> decodeToggleCrafterSlot(buffer)
             MAP_INFO_REQUEST -> decodeMapInfoRequest(buffer)
+            POSITION_TRACKING_REQUEST -> decodePositionTrackingRequest(buffer)
             MAP_CREATE_LOCKED_COPY -> decodeMapCreateLockedCopy(buffer)
             RESOURCE_PACK_CLIENT_RESPONSE -> decodeResourcePackClientResponse(buffer)
             PACKET_VIOLATION_WARNING -> PacketViolation(buffer.readVarInt(), buffer.readVarInt(), buffer.readVarInt(), buffer.readString())

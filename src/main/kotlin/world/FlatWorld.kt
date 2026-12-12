@@ -482,6 +482,8 @@ class FlatWorld(
         // A vault set down takes BDS's plain config, whatever its state says, as BDS's did.
         if (state.name == TRIAL_SPAWNER && pos !in trialSpawners) trialSpawners[pos] = TrialSpawner().also { setBlockEntity(pos, it.data()) }
         // A monster spawner set down starts with BDS's defaults and no mob, until an egg gives it one.
+        // A lodestone set down has its block entity, with no handle until a compass is bound to it.
+        if (state.name == LODESTONE && blockEntityAt(pos) == null) setBlockEntity(pos, lodestoneData(0))
         if (state.name == MOB_SPAWNER && pos !in mobSpawners) mobSpawners[pos] = MobSpawner().also { setBlockEntity(pos, it.data()) }
         if (state.name == VAULT && pos !in vaults) vaults[pos] = Vault.plain(false).also { setBlockEntity(pos, it.data()) }
         if (state.isDaylightDetector) daylightDetectors += pos else daylightDetectors -= pos
@@ -495,6 +497,8 @@ class FlatWorld(
      * kind put there does.
      */
     internal fun forget(pos: BlockPos) {
+        // A lodestone taken away destroys its tracking record, which its compasses hear of.
+        if (stateAt(pos)?.name == LODESTONE) lodestoneHandle(pos).takeIf { it != 0 }?.let(tracking::destroy)
         blockEntities[pos.chunk]?.remove(pos)
         containers.remove(pos)
         machines.remove(pos)
@@ -613,6 +617,9 @@ class FlatWorld(
 
     /** Every trial spawner, by where it is, which its block entity keeps too. */
     internal val trialSpawners = HashMap<BlockPos, TrialSpawner>()
+
+    /** Where the lodestones compasses are bound to are, by their tracking handles. */
+    internal val tracking = PositionTracking()
 
     /** The monster spawners in the world, by where they are. */
     internal val mobSpawners = HashMap<BlockPos, MobSpawner>()
