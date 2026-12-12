@@ -1,0 +1,2747 @@
+/**
+ * @packageDocumentation
+ * Kore's API for plugins, shaped after Script API's `@minecraft/server`, so
+ * that what works there reads the same here: the same classes, events and
+ * enums, by the same names and values, with Kore's own beside them.
+ *
+ * Kore provides this module to plugins as they run, as the game provides
+ * `@minecraft/server`: this package only types it. Kore runs a plugin's
+ * TypeScript as it is, stripping the types as it loads it, so a plugin
+ * needs no build step; one that bundles itself should leave
+ * `@kore-bds/core` out, as it would `@minecraft/server`.
+ *
+ * @example registerWorld.ts
+ * ```typescript
+ * import { Difficulty, Experiment, GameMode, Generator, system } from '@kore-bds/core';
+ *
+ * system.beforeEvents.startup.subscribe(({ worldRegistry }) => {
+ *     worldRegistry.registerWorld('Bedrock level', {
+ *         gameMode: GameMode.Survival,
+ *         maxPlayers: 10,
+ *         difficulty: Difficulty.Peaceful,
+ *         generator: Generator.Flat,
+ *         experiments: [Experiment.GameTest],
+ *     });
+ * });
+ * ```
+ */
+
+/**
+ * The game's difficulty levels, by the same values as Script API's
+ * `Difficulty`.
+ */
+export enum Difficulty {
+    /**
+     * Hostile mobs spawn, and do little damage.
+     */
+    Easy = 'Easy',
+    /**
+     * Hostile mobs do the most damage, and hunger can starve a player to death.
+     */
+    Hard = 'Hard',
+    /**
+     * Hostile mobs spawn, and do the game's usual damage.
+     */
+    Normal = 'Normal',
+    /**
+     * No hostile mobs, health comes back by itself, and nobody goes hungry.
+     */
+    Peaceful = 'Peaceful',
+}
+
+/**
+ * The game's experiments a world can have on, by the names its level.dat
+ * gives them. They can't be turned off in the game once a world is made.
+ * Any other experiment's level.dat name can be given as text.
+ */
+export enum Experiment {
+    /** Beta APIs: the `-beta` versions of Script API's modules. */
+    GameTest = 'gametest',
+    /** Upcoming Creator Features: actor properties and adjustable fog. */
+    UpcomingCreatorFeatures = 'upcoming_creator_features',
+    /** Experimental Creator Camera Features. */
+    CreatorCameras = 'experimental_creator_cameras',
+    /** Villager Trade Rebalancing. */
+    VillagerTradesRebalance = 'villager_trades_rebalance',
+    /** Off-hand Parity: players use what's in their off-hand, as in Java, and swap it with their hand by a key. */
+    OffhandParity = 'offhand_parity',
+}
+
+/**
+ * The game's flat world presets, by the names the game gives them as it
+ * offers them for a new world.
+ */
+export enum FlatPreset {
+    /**
+     * Grass on three layers of dirt and two of cobblestone, with no bedrock beneath.
+     */
+    BottomlessPit = 'Bottomless Pit',
+    /**
+     * Grass on two layers of dirt and bedrock: the game's default flat world.
+     */
+    ClassicFlat = 'Classic Flat',
+    /**
+     * Eight layers of sand on sandstone, stone and bedrock, in a desert.
+     */
+    Desert = 'Desert',
+    /**
+     * Grass on three layers of dirt and 59 of stone, as deep as the overworld's ground.
+     */
+    Overworld = 'Overworld',
+    /**
+     * 116 layers of sandstone on stone and bedrock, a flat floor for building redstone on.
+     */
+    RedstoneReady = 'Redstone Ready',
+    /**
+     * Snow on grass, dirt and 59 layers of stone, in a snowy biome.
+     */
+    SnowyKingdom = 'Snowy Kingdom',
+    /**
+     * Nothing but air, and a small platform of stone where players start.
+     */
+    TheVoid = 'The Void',
+    /**
+     * Grass on five layers of dirt and 230 of stone, for digging through.
+     */
+    TunnellersDream = "Tunneller's Dream",
+    /**
+     * 90 layers of water on gravel, dirt, stone and deepslate, in a deep ocean.
+     */
+    WaterWorld = 'Water World',
+}
+
+/**
+ * The game modes a world can have, by the same values as Script API's
+ * `GameMode`.
+ */
+export enum GameMode {
+    /**
+     * Players can't break or place blocks, but can use what's in the world.
+     */
+    Adventure = 'Adventure',
+    /**
+     * Players fly, can't be hurt, have every item, and break blocks at once.
+     */
+    Creative = 'Creative',
+    /**
+     * Players fly through blocks, unseen, and can't change anything.
+     */
+    Spectator = 'Spectator',
+    /**
+     * Players gather what they need, get hurt and hungry, and can die.
+     */
+    Survival = 'Survival',
+}
+
+/**
+ * How a new world's terrain is made.
+ */
+export enum Generator {
+    /**
+     * Worlds that go on for ever, with hills, caves and oceans. Kore can't
+     * make these yet, and makes a classic flat world instead.
+     */
+    Default = 'Default',
+    /**
+     * A superflat world, of {@link WorldOptions.flatPreset}.
+     */
+    Flat = 'Flat',
+    /**
+     * Nothing but air, with a stone platform to start on: the flat preset
+     * The Void.
+     */
+    Void = 'Void',
+}
+
+/**
+ * The game's systems Kore runs in a world, each on unless switched off.
+ * Off, a system doesn't run at all in that world, and its blocks do
+ * nothing. What the game's own rules switch off, like the weather or
+ * blocks' drops, the game rules do.
+ */
+export interface WorldFeatures {
+    /**
+     * Power, and all it works: dust, torches, repeaters, comparators,
+     * observers, lamps, pistons, pressure plates and daylight detectors.
+     */
+    redstone?: boolean;
+    /**
+     * Water and lava flowing, and what they make where they meet.
+     */
+    liquids?: boolean;
+    /**
+     * Sand, gravel, anvils and the like falling with nothing under them.
+     */
+    fallingBlocks?: boolean;
+    /**
+     * Random ticks, bone meal, trampling farmland, and snow and ice forming.
+     */
+    growth?: boolean;
+    /**
+     * Furnaces, brewing stands, hoppers, dispensers, droppers, crafters and
+     * beacons working.
+     */
+    machines?: boolean;
+    /**
+     * Players being hurt, and healing again over time.
+     */
+    damage?: boolean;
+    /**
+     * The food bar going down, and starving players once it's empty.
+     */
+    hunger?: boolean;
+    /**
+     * Eating and drinking filling the food bar, and what food, potions and
+     * milk give.
+     */
+    food?: boolean;
+    /**
+     * Players hitting each other.
+     */
+    combat?: boolean;
+    /**
+     * Throwing and shooting, and what's thrown and shot hitting.
+     */
+    projectiles?: boolean;
+    /**
+     * Mobs. Off, there are none, and spawn eggs do nothing.
+     */
+    mobs?: boolean;
+}
+
+/**
+ * What a world starts with, as a plugin registers it. Each left out
+ * keeps what it would be otherwise: what server.properties says for a new
+ * world, or what a world made before already has.
+ *
+ * A world's config.json, in its folder, has the last word: what's
+ * registered is what a world without one starts from, and what its
+ * config.json is missing. The seed, generator, flat preset and biome only
+ * matter as the world is made.
+ */
+export interface WorldOptions {
+    /**
+     * @remarks
+     * The game mode new players start in.
+     */
+    gameMode?: GameMode;
+    /**
+     * @remarks
+     * How hard the game is.
+     */
+    difficulty?: Difficulty;
+    /**
+     * @remarks
+     * The most players in the world at once, above 0. Left out, as many as
+     * the server takes.
+     */
+    maxPlayers?: number;
+    /**
+     * @remarks
+     * The seed the world is made from: a number, or text, as the game takes
+     * a seed typed in. Left out, a random one. As text, any seed fits, where
+     * a number past 2^53 loses its last digits.
+     */
+    seed?: number | string;
+    /**
+     * @remarks
+     * How the world's terrain is made.
+     */
+    generator?: Generator;
+    /**
+     * @remarks
+     * The preset a world of {@link Generator.Flat} is made from.
+     */
+    flatPreset?: FlatPreset;
+    /**
+     * @remarks
+     * The biome the world is in, by its identifier, as
+     * `minecraft:cherry_grove`, or without the namespace. Left out, its
+     * flat preset's.
+     */
+    biome?: string;
+    /**
+     * @remarks
+     * The game's experiments the world has on.
+     */
+    experiments?: (Experiment | string)[];
+    /**
+     * @remarks
+     * The plugins that run in this world, by the IDs their plugin.json
+     * gives them. Left out, or empty, every plugin does. Each world runs a
+     * copy of its own of each plugin, whose `world` is that world: its
+     * players, blocks, scoreboard, chat and commands. A player moving
+     * between worlds leaves one world's plugins, who hear `playerLeave`, and
+     * joins the other's, who hear `playerSpawn`, as an initial spawn.
+     */
+    plugins?: string[];
+    /**
+     * @remarks
+     * The game's systems Kore runs in this world. Those left out stay on.
+     */
+    features?: WorldFeatures;
+    /**
+     * @remarks
+     * The world whose save this world keeps its players in, by name. Worlds
+     * that keep them in one save share each player's inventory, experience,
+     * health and game mode, and a player moved between them arrives at the
+     * new world's spawn. Left out, the world keeps its own, and a player
+     * moved to it arrives as they last left it, or new to it.
+     */
+    playersFrom?: string;
+}
+
+/**
+ * Registers the worlds the server has, each with the settings it starts
+ * with, as Script API's `DimensionRegistry` registers custom dimensions.
+ * Worlds can only be registered during the startup event.
+ */
+export class WorldRegistry {
+    private constructor();
+    /**
+     * @remarks
+     * Registers the world called `name`, to start with `options`. Must be
+     * called during the startup event. Kore plays every world registered,
+     * besides the one server.properties names in level-name, which players
+     * join, and `@kore-bds/admin`'s `server.transferPlayer` moves them
+     * between. A world no longer registered stays in its folder, unplayed,
+     * till it's registered again.
+     *
+     * @param name
+     * The world's name, and its folder in the worlds folder. It can't be
+     * empty, or have any of `\ / : * ? " < > |` in it.
+     * @param options
+     * What the world starts with.
+     * @throws This function can throw errors.
+     *
+     * {@link WorldAlreadyRegisteredError}
+     *
+     * {@link WorldInvalidRegistryError}
+     *
+     * {@link WorldNameError}
+     *
+     * {@link WorldOptionsError}
+     */
+    registerWorld(name: string, options?: WorldOptions): void;
+}
+
+/**
+ * Who may run a command, or a subcommand, by the same names as Script API's
+ * `CommandPermissionLevel`.
+ */
+export enum CommandPermissionLevel {
+    /**
+     * Every player.
+     */
+    Any = 'Any',
+    /**
+     * Command blocks, and operators.
+     */
+    GameDirectors = 'GameDirectors',
+    /**
+     * Operators.
+     */
+    Admin = 'Admin',
+    /**
+     * The host of a world played over LAN or Realms. On Kore, between operators and the console.
+     */
+    Host = 'Host',
+    /**
+     * The server's console.
+     */
+    Owner = 'Owner',
+}
+
+/**
+ * What a command's parameter takes, by the same names as Script API's
+ * `CustomCommandParamType`, and Kore's own: `Message`, `Json` and
+ * `BlockLocation`.
+ */
+export enum CommandParamType {
+    /**
+     * `true` or `false`, given as a `boolean`.
+     */
+    Boolean = 'Boolean',
+    /**
+     * A whole number.
+     */
+    Integer = 'Integer',
+    /**
+     * A number.
+     */
+    Float = 'Float',
+    /**
+     * One word, or several in quotes.
+     */
+    String = 'String',
+    /**
+     * Players, by name or a selector like `@a`, given as `Player[]`. Plugins
+     * only have players so far, so it picks those.
+     */
+    EntitySelector = 'EntitySelector',
+    /**
+     * Players, by name or a selector like `@a`, given as `Player[]`. A
+     * selector that picks no one fails the command, as the game's do.
+     */
+    PlayerSelector = 'PlayerSelector',
+    /**
+     * A point, by three coordinates, which can be relative with `~` and
+     * `^`, given as a {@link Vector3}.
+     */
+    Location = 'Location',
+    /**
+     * A block's type, which the client completes, given as a
+     * {@link BlockType}.
+     */
+    BlockType = 'BlockType',
+    /**
+     * An item's type, which the client completes, given as an
+     * {@link ItemType}.
+     */
+    ItemType = 'ItemType',
+    /**
+     * One of an enum's values, by the `enumName` of an enum registered with
+     * {@link CommandRegistry.registerEnum}, given as a `string`.
+     */
+    Enum = 'Enum',
+    /**
+     * An entity's type, which the client completes, given as an
+     * {@link EntityType}.
+     */
+    EntityType = 'EntityType',
+    /**
+     * Kore's own: the rest of the line, as `/say` takes it. It must be the
+     * last parameter, with no subcommand after it.
+     */
+    Message = 'Message',
+    /**
+     * Kore's own: JSON, the rest of the line, like the rawtext `/tellraw`
+     * takes, given parsed. It must be the last parameter, with no subcommand
+     * after it.
+     */
+    Json = 'Json',
+    /**
+     * Kore's own: a block, by three whole coordinates, which can be relative,
+     * as `/setblock` takes it, given as a {@link Vector3} of whole numbers.
+     */
+    BlockLocation = 'BlockLocation',
+}
+
+/**
+ * Whether a command worked, as Script API's `CustomCommandStatus`.
+ */
+export enum CommandStatus {
+    /**
+     * It worked: its message shows in grey.
+     */
+    Success = 'Success',
+    /**
+     * It didn't: its message shows in red.
+     */
+    Failure = 'Failure',
+}
+
+/**
+ * What ran a command.
+ */
+export enum CommandSource {
+    /**
+     * A player, who is the origin's `sourceEntity`.
+     */
+    Entity = 'Entity',
+    /**
+     * The server's console, or a plugin.
+     */
+    Server = 'Server',
+}
+
+/**
+ * Why a command, or an enum, couldn't be registered.
+ */
+export enum CommandErrorReason {
+    /**
+     * A command or an enum already has that name.
+     */
+    AlreadyRegistered = 'AlreadyRegistered',
+    /**
+     * An `Enum` parameter has no `enumName`, or names an enum that isn't
+     * registered yet.
+     */
+    EnumDependencyMissing = 'EnumDependencyMissing',
+    /**
+     * An enum has no values, or values that aren't lowercase words.
+     */
+    InvalidEnum = 'InvalidEnum',
+    /**
+     * A name, description, permission level or `cheatsRequired` isn't one a
+     * command can have.
+     */
+    InvalidName = 'InvalidName',
+    /**
+     * A parameter has a name or type it can't have, a name already on the way
+     * to it, or comes after one that takes the rest of the line.
+     */
+    InvalidParameter = 'InvalidParameter',
+    /**
+     * A subcommand isn't one word, or has a name already on the way to it.
+     */
+    InvalidSubcommand = 'InvalidSubcommand',
+    /**
+     * A command, or subcommand, has neither a callback nor subcommands.
+     */
+    MissingCallback = 'MissingCallback',
+    /**
+     * A command's, or enum's, name has no namespace, like `kore:`.
+     */
+    NamespaceRequired = 'NamespaceRequired',
+    /**
+     * It was registered after the startup event.
+     */
+    RegistryReadOnly = 'RegistryReadOnly',
+}
+
+/**
+ * One of a command's parameters.
+ */
+export interface CommandParameter {
+    /**
+     * @remarks
+     * Its name, as the client shows it. No two parameters or subcommands on
+     * the way to a callback can share a name.
+     */
+    name: string;
+    /**
+     * @remarks
+     * What it takes, and so what it gives the callback.
+     */
+    type: CommandParamType;
+    /**
+     * @remarks
+     * For an `Enum` parameter, the name of the enum it takes, registered
+     * first with {@link CommandRegistry.registerEnum}.
+     */
+    enumName?: string;
+}
+
+/**
+ * The value a parameter of type `T` gives a callback.
+ */
+export type CommandParamValue<T extends CommandParamType> = T extends CommandParamType.Boolean
+    ? boolean
+    : T extends CommandParamType.Integer | CommandParamType.Float
+      ? number
+      : T extends CommandParamType.String | CommandParamType.Message | CommandParamType.Enum
+        ? string
+        : T extends CommandParamType.EntitySelector | CommandParamType.PlayerSelector
+          ? Player[]
+          : T extends CommandParamType.Location | CommandParamType.BlockLocation
+            ? Vector3
+            : T extends CommandParamType.BlockType
+              ? BlockType
+              : T extends CommandParamType.ItemType
+                ? ItemType
+                : T extends CommandParamType.EntityType
+                  ? EntityType
+                  : unknown;
+
+/**
+ * The values a list of parameters gives a callback, in order.
+ */
+export type CommandParamValues<P extends readonly CommandParameter[]> = {
+    -readonly [K in keyof P]: P[K] extends CommandParameter ? CommandParamValue<P[K]['type']> : never;
+};
+
+/**
+ * The values a list of optional parameters gives a callback, in order:
+ * `undefined` for each left out.
+ */
+export type OptionalCommandParamValues<P extends readonly CommandParameter[]> = {
+    -readonly [K in keyof P]?: P[K] extends CommandParameter ? CommandParamValue<P[K]['type']> | undefined : never;
+};
+
+/**
+ * What ran a command, as Script API's `CustomCommandOrigin`.
+ */
+export interface CommandOrigin {
+    /**
+     * @remarks
+     * Whether a player ran it, or the server's console or a plugin did.
+     */
+    readonly sourceType: CommandSource;
+    /**
+     * @remarks
+     * The player who ran it, if a player did.
+     */
+    readonly sourceEntity?: Player;
+}
+
+/**
+ * What a command's callback returns: whether it worked, and what to tell
+ * whoever ran it, grey if it worked and red if not. Returning nothing is
+ * success, saying nothing. A callback that throws fails, saying the error's
+ * message, and the console logs where it was.
+ */
+export interface CommandResponse {
+    /**
+     * @remarks
+     * Whether it worked.
+     */
+    status: CommandStatus;
+    /**
+     * @remarks
+     * What whoever ran it is told. Left out, they're told nothing.
+     */
+    message?: string;
+}
+
+/**
+ * A command's callback: whoever ran it, then the values of the parameters on
+ * the way to it, in order, those of the command's own first.
+ */
+export type CommandCallback<A extends unknown[] = any[]> = (origin: CommandOrigin, ...args: A) => CommandResponse | void;
+
+/**
+ * What a command and its subcommands share: the parameters it takes, its
+ * subcommands, and who may run it.
+ */
+interface CommandShape {
+    /**
+     * @remarks
+     * Who may run it. A subcommand left without one has its parent's; a
+     * command, `Any`.
+     */
+    permissionLevel?: CommandPermissionLevel;
+    /**
+     * @remarks
+     * Whether it's a cheat, which a world without cheats refuses players. A
+     * subcommand left without it has its parent's; a command is one unless it
+     * says, as in Script API.
+     */
+    cheatsRequired?: boolean;
+    /**
+     * @remarks
+     * The parameters it must be given, before any subcommand.
+     */
+    mandatoryParameters?: readonly CommandParameter[];
+    /**
+     * @remarks
+     * The parameters it can be given, after those it must be, when it runs as
+     * it is. A subcommand's word is tried before them.
+     */
+    optionalParameters?: readonly CommandParameter[];
+    /**
+     * @remarks
+     * Its subcommands, each a word after its mandatory parameters, which can
+     * have subcommands of their own, as `/camera` does.
+     */
+    subcommands?: readonly SubcommandDefinition[];
+}
+
+/**
+ * A command to register, with {@link CommandRegistry.registerCommand}.
+ */
+export interface CommandDefinition extends CommandShape {
+    /**
+     * @remarks
+     * Its name, with a namespace, like `kore:warp`: lowercase letters, digits
+     * and `_`. It goes by its name without the namespace too, `/warp`,
+     * unless the game, Kore or a plugin before has that name.
+     */
+    name: string;
+    /**
+     * @remarks
+     * What it does, as `/help` and the client show.
+     */
+    description: string;
+}
+
+/**
+ * A subcommand of a command, or of another subcommand: a word, then its own
+ * parameters, subcommands and callback.
+ */
+export interface SubcommandDefinition extends CommandShape {
+    /**
+     * @remarks
+     * The word that picks it: lowercase letters, digits and `_`.
+     */
+    name: string;
+    /**
+     * @remarks
+     * What runs when it's run as it is, given the values of every parameter
+     * on the way to it. A subcommand needs a callback, subcommands, or both.
+     */
+    callback?: CommandCallback;
+}
+
+/**
+ * Registers plugins' commands, and the enums their parameters take, as Script
+ * API's `CustomCommandRegistry`. Commands can only be registered during the
+ * startup event: players' clients have the commands the server started
+ * with, so one a reload changes waits for a restart.
+ */
+export class CommandRegistry {
+    private constructor();
+    /**
+     * @remarks
+     * Registers the command `definition` describes. `callback` runs when it's
+     * run as it is; its subcommands have their own. A command needs a
+     * callback, subcommands, or both.
+     *
+     * @param definition
+     * The command: its name, description, who may run it, its parameters and
+     * its subcommands.
+     * @param callback
+     * What runs when it's run as it is, given whoever ran it, then the values
+     * of its parameters, typed by what they take.
+     * @throws {@link CommandError}
+     */
+    registerCommand<const M extends readonly CommandParameter[] = [], const O extends readonly CommandParameter[] = []>(
+        definition: CommandDefinition & { mandatoryParameters?: M; optionalParameters?: O },
+        callback?: CommandCallback<[...CommandParamValues<M>, ...OptionalCommandParamValues<O>]>,
+    ): void;
+    /**
+     * @remarks
+     * Registers the enum `name`, with a namespace, like `kore:preset`, for
+     * `Enum` parameters to take, by its name. Any plugin's commands can take
+     * it.
+     *
+     * @param values
+     * Its values, lowercase words, as the client takes them.
+     * @throws {@link CommandError}
+     */
+    registerEnum(name: string, values: string[]): void;
+}
+
+/**
+ * Thrown by {@link CommandRegistry} for a command or enum that can't be
+ * registered.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class CommandError extends Error {
+    private constructor();
+    /**
+     * @remarks
+     * Why it couldn't be registered.
+     */
+    readonly reason: CommandErrorReason;
+}
+
+/**
+ * Fires once as the server starts, before it opens any world, when worlds
+ * and commands are registered. A plugin reloaded has it fire again, for its
+ * commands to run with its new code: the worlds it registers then are let
+ * be, as they're set until the server restarts.
+ */
+export class StartupEvent {
+    private constructor();
+    /**
+     * @remarks
+     * Registers the worlds the server has.
+     */
+    readonly worldRegistry: WorldRegistry;
+    /**
+     * @remarks
+     * Registers the plugin's commands.
+     */
+    readonly commandRegistry: CommandRegistry;
+}
+
+/**
+ * Subscribes to the startup event, which fires once as the server starts.
+ */
+export class StartupBeforeEventSignal {
+    private constructor();
+    /**
+     * @remarks
+     * Adds a callback that's called as the server starts.
+     *
+     * @returns
+     * The callback, to unsubscribe with.
+     */
+    subscribe(callback: (arg0: StartupEvent) => void): (arg0: StartupEvent) => void;
+    /**
+     * @remarks
+     * Removes a callback from being called as the server starts.
+     */
+    unsubscribe(callback: (arg0: StartupEvent) => void): void;
+}
+
+/**
+ * A set of events that fire before something happens, as Script API's
+ * `SystemBeforeEvents`.
+ */
+export class SystemBeforeEvents {
+    private constructor();
+    /**
+     * @remarks
+     * Fires once as the server starts, before it opens any world.
+     */
+    readonly startup: StartupBeforeEventSignal;
+}
+
+/**
+ * The server itself, as Script API's `System`.
+ */
+export class System {
+    private constructor();
+    /**
+     * @remarks
+     * The events that fire before something happens.
+     */
+    readonly beforeEvents: SystemBeforeEvents;
+    /**
+     * @remarks
+     * The ticks since the world opened, 20 a second.
+     */
+    readonly currentTick: number;
+    /**
+     * @remarks
+     * Runs `callback` on the next tick.
+     *
+     * @returns
+     * The run's ID, for {@link System.clearRun}.
+     */
+    run(callback: () => void): number;
+    /**
+     * @remarks
+     * Runs `callback` once, `tickDelay` ticks from now, or the next tick.
+     */
+    runTimeout(callback: () => void, tickDelay?: number): number;
+    /**
+     * @remarks
+     * Runs `callback` every `tickInterval` ticks, every tick if left out,
+     * until it's cleared.
+     */
+    runInterval(callback: () => void, tickInterval?: number): number;
+    /**
+     * @remarks
+     * Stops the run `runId`, before it comes again.
+     */
+    clearRun(runId: number): void;
+    /**
+     * @remarks
+     * Runs `generator` a slice of each tick, starting on the next: each
+     * `yield` is a point it can stop at until the next tick, so long work,
+     * like building something big, doesn't hold the server up. The jobs of a
+     * plugin share 4 milliseconds a tick, and each steps at least once a
+     * tick. A job that throws is logged, and stops. It's typed as an
+     * `Iterator`, which every generator is, as Kore's world
+     * {@link Generator} enum has the name `Generator` here.
+     *
+     * @example
+     * ```ts
+     * function* pillar(dimension: Dimension, x: number, z: number) {
+     *     for (let y = -60; y < 100; y++) {
+     *         dimension.getBlock({ x, y, z })?.setType('minecraft:stone');
+     *         yield;
+     *     }
+     * }
+     * system.runJob(pillar(world.getDimension('overworld'), 0, 0));
+     * ```
+     *
+     * @returns
+     * The job's ID, for {@link System.clearJob}.
+     *
+     * @throws
+     * A `TypeError` for what isn't a generator.
+     */
+    runJob(generator: Iterator<void, void, void>): number;
+    /**
+     * @remarks
+     * Stops the job `jobId`, from {@link System.runJob}, before its next step.
+     */
+    clearJob(jobId: number): void;
+    /**
+     * @remarks
+     * A promise that resolves `ticks` ticks from now, to wait in an `async`
+     * function. There are 20 ticks a second.
+     *
+     * @example
+     * ```ts
+     * player.sendMessage('Teleporting in 3 seconds...');
+     * await system.waitTicks(60);
+     * player.teleport({ x: 0, y: 64, z: 0 });
+     * ```
+     *
+     * @param ticks
+     * How many ticks to wait: at least 1.
+     *
+     * @throws
+     * A `TypeError` for fewer than 1 tick.
+     */
+    waitTicks(ticks: number): Promise<void>;
+}
+
+/**
+ * A point, or a direction, in the world.
+ */
+export interface Vector3 {
+    /**
+     * @remarks
+     * East, or west for less.
+     */
+    x: number;
+    /**
+     * @remarks
+     * Up, or down for less.
+     */
+    y: number;
+    /**
+     * @remarks
+     * South, or north for less.
+     */
+    z: number;
+}
+
+/**
+ * A rotation: `x` is the pitch, looking up and down, and `y` the yaw,
+ * turning around, in degrees.
+ */
+export interface Vector2 {
+    /**
+     * @remarks
+     * The pitch: -90 looking straight up, 90 straight down.
+     */
+    x: number;
+    /**
+     * @remarks
+     * The yaw: 0 facing south, 90 west, 180 north and -90 east.
+     */
+    y: number;
+}
+
+/**
+ * A message as `/tellraw` writes it, which the client puts together itself:
+ * text, a translation with what goes in it, or a list of those.
+ */
+export interface RawMessage {
+    /**
+     * @remarks
+     * Messages put one after another.
+     */
+    rawtext?: RawMessage[];
+    /**
+     * @remarks
+     * Text, shown as it is.
+     */
+    text?: string;
+    /**
+     * @remarks
+     * The key of a line in the player's language, like `item.diamond.name`, which their client translates.
+     */
+    translate?: string;
+    /**
+     * @remarks
+     * What goes into the translation's `%s`s, in order.
+     */
+    with?: string[] | RawMessage;
+}
+
+/**
+ * What a command did.
+ */
+export interface CommandResult {
+    /**
+     * @remarks
+     * How many things it worked on, which is none when it failed.
+     */
+    readonly successCount: number;
+}
+
+/**
+ * How a player is teleported.
+ */
+export interface TeleportOptions {
+    /**
+     * @remarks
+     * The way they look once there. Left out, they look as they did.
+     */
+    rotation?: Vector2;
+}
+
+/**
+ * A kind of block, by the game's name for it.
+ */
+export class BlockType {
+    private constructor();
+    /**
+     * @remarks
+     * The game's name for it, like `minecraft:stone`.
+     */
+    readonly id: string;
+}
+
+/**
+ * A kind of item, by the game's name for it.
+ */
+export class ItemType {
+    private constructor();
+    /**
+     * @remarks
+     * The game's name for it, like `minecraft:diamond`.
+     */
+    readonly id: string;
+}
+
+/**
+ * A kind of entity, by the game's name for it.
+ */
+export class EntityType {
+    private constructor();
+    /**
+     * @remarks
+     * The game's name for it, like `minecraft:cow`.
+     */
+    readonly id: string;
+}
+
+/**
+ * A kind of block, as a block in the world is one of.
+ */
+export class BlockPermutation {
+    private constructor();
+    /**
+     * @remarks
+     * Which block it is.
+     */
+    readonly type: BlockType;
+    /**
+     * @remarks
+     * The kind of block called `blockName`, with or without `minecraft:`.
+     */
+    static resolve(blockName: string): BlockPermutation;
+    /**
+     * @remarks
+     * Whether it's the block called `blockName`.
+     */
+    matches(blockName: string): boolean;
+}
+
+/**
+ * A block in the world, by where it is. What it is reads the world as it's
+ * asked, so it's what's there now.
+ */
+export class Block {
+    private constructor();
+    /**
+     * @remarks
+     * Its x coordinate.
+     */
+    readonly x: number;
+    /**
+     * @remarks
+     * Its y coordinate, its height.
+     */
+    readonly y: number;
+    /**
+     * @remarks
+     * Its z coordinate.
+     */
+    readonly z: number;
+    /**
+     * @remarks
+     * Where it is, as whole coordinates.
+     */
+    readonly location: Vector3;
+    /**
+     * @remarks
+     * The dimension it's in.
+     */
+    readonly dimension: Dimension;
+    /**
+     * @remarks
+     * Whether it's in the world.
+     */
+    readonly isValid: boolean;
+    /**
+     * @remarks
+     * The game's name for the block there now.
+     *
+     * @throws {@link LocationOutOfWorldBoundariesError}
+     */
+    readonly typeId: string;
+    /**
+     * @remarks
+     * Whether there's nothing there, air.
+     *
+     * @throws {@link LocationOutOfWorldBoundariesError}
+     */
+    readonly isAir: boolean;
+    /**
+     * @remarks
+     * The kind of block there now.
+     *
+     * @throws {@link LocationOutOfWorldBoundariesError}
+     */
+    readonly permutation: BlockPermutation;
+    /**
+     * @remarks
+     * Makes it the block `blockType` names, as `/setblock` would, for
+     * everyone to see.
+     *
+     * @throws
+     * An `Error` for a block the game doesn't have, and
+     * {@link LocationOutOfWorldBoundariesError} outside the world.
+     */
+    setType(blockType: BlockType | string): void;
+    /**
+     * @remarks
+     * Makes it the kind of block `permutation` is, as {@link Block.setType} does.
+     */
+    setPermutation(permutation: BlockPermutation): void;
+}
+
+/**
+ * The world's dimension. Kore has the overworld, so far.
+ */
+export class Dimension {
+    private constructor();
+    /**
+     * @remarks
+     * `minecraft:overworld`.
+     */
+    readonly id: string;
+    /**
+     * @remarks
+     * The block at `location`, or `undefined` outside the world.
+     */
+    getBlock(location: Vector3): Block | undefined;
+    /**
+     * @remarks
+     * The players in it.
+     */
+    getPlayers(): Player[];
+    /**
+     * @remarks
+     * Runs `commandString` as the server, as the console does.
+     */
+    runCommand(commandString: string): CommandResult;
+}
+
+/**
+ * Where on players' screens {@link Scoreboard.setObjectiveAtDisplaySlot}
+ * shows an objective. Script API's `List`, the pause screen's, is left out,
+ * as Mojang's new pause screen no longer shows scores.
+ */
+export enum DisplaySlotId {
+    /**
+     * @remarks
+     * Under each player's name, their score.
+     */
+    BelowName = 'BelowName',
+    /**
+     * @remarks
+     * Down the side of the screen, with each score holder's name. A player
+     * shown a {@link Sidebar} of their own sees that in its place.
+     */
+    Sidebar = 'Sidebar',
+}
+
+/**
+ * Which way an objective's scores run where it's shown.
+ */
+export enum ObjectiveSortOrder {
+    /**
+     * @remarks
+     * Lowest first.
+     */
+    Ascending = 0,
+    /**
+     * @remarks
+     * Highest first.
+     */
+    Descending = 1,
+}
+
+/**
+ * What a {@link ScoreboardIdentity} is.
+ */
+export enum ScoreboardIdentityType {
+    /**
+     * @remarks
+     * An entity, from the world as it was saved: Kore's plugins can't reach
+     * entities but players yet.
+     */
+    Entity = 'Entity',
+    /**
+     * @remarks
+     * Only a name, which holds scores as a player would.
+     */
+    FakePlayer = 'FakePlayer',
+    /**
+     * @remarks
+     * A player, online or not.
+     */
+    Player = 'Player',
+}
+
+/**
+ * An objective shown in a display slot, from
+ * {@link Scoreboard.getObjectiveAtDisplaySlot}, or to show there, for
+ * {@link Scoreboard.setObjectiveAtDisplaySlot}.
+ */
+export interface ScoreboardObjectiveDisplayOptions {
+    /**
+     * @remarks
+     * The objective.
+     */
+    objective: ScoreboardObjective;
+    /**
+     * @remarks
+     * Which way its scores run: {@link ObjectiveSortOrder.Descending} unless
+     * it's given.
+     */
+    sortOrder?: ObjectiveSortOrder;
+}
+
+/**
+ * A score on an objective, and who holds it.
+ */
+export interface ScoreboardScoreInfo {
+    /**
+     * @remarks
+     * Who holds it.
+     */
+    readonly participant: ScoreboardIdentity;
+    /**
+     * @remarks
+     * The score.
+     */
+    readonly score: number;
+}
+
+/**
+ * Who holds scores on the world's scoreboard: a player, an entity, or a fake
+ * player, only a name. A string given where a participant goes is a fake
+ * player's name.
+ */
+export class ScoreboardIdentity {
+    private constructor();
+    /**
+     * @remarks
+     * Their scoreboard ID, which lasts while they hold a score.
+     */
+    readonly id: number;
+    /**
+     * @remarks
+     * What they are.
+     */
+    readonly type: ScoreboardIdentityType;
+    /**
+     * @remarks
+     * Their name: a fake player's own, a player's while they're online, or
+     * `Player Offline`, as BDS names one.
+     */
+    readonly displayName: string;
+    /**
+     * @remarks
+     * Whether they still hold a score on any objective.
+     */
+    readonly isValid: boolean;
+    /**
+     * @remarks
+     * The player they are, while they're in the game, or `undefined`.
+     */
+    getEntity(): Player | undefined;
+}
+
+/**
+ * One of the world's objectives: scores, by who holds them, under a display
+ * name where it's shown.
+ *
+ * @throws
+ * Each method throws an `Error` once the objective's been removed.
+ */
+export class ScoreboardObjective {
+    private constructor();
+    /**
+     * @remarks
+     * Its ID, which the scoreboard finds it by.
+     */
+    readonly id: string;
+    /**
+     * @remarks
+     * Its name where it's shown.
+     */
+    readonly displayName: string;
+    /**
+     * @remarks
+     * Whether it's still on the scoreboard.
+     */
+    readonly isValid: boolean;
+    /**
+     * @remarks
+     * Adds `scoreToAdd`, a whole number, to `participant`'s score, which
+     * starts at 0 if they have none. Past the most a score can be, it wraps,
+     * as BDS's do.
+     *
+     * @returns
+     * Their score now.
+     *
+     * @throws
+     * A `TypeError` for what isn't a number or a participant,
+     * {@link ArgumentOutOfBoundsError} for a number past 32 bits, an `Error`
+     * for a removed objective or an identity no longer valid, and
+     * {@link InvalidEntityError} for a player who's left.
+     */
+    addScore(participant: Player | ScoreboardIdentity | string, scoreToAdd: number): number;
+    /**
+     * @remarks
+     * Sets `participant`'s score, a whole number.
+     *
+     * @throws
+     * As {@link ScoreboardObjective.addScore} does.
+     */
+    setScore(participant: Player | ScoreboardIdentity | string, score: number): void;
+    /**
+     * @remarks
+     * `participant`'s score, or `undefined` if they have none here.
+     *
+     * @throws
+     * As {@link ScoreboardObjective.addScore} does.
+     */
+    getScore(participant: Player | ScoreboardIdentity | string): number | undefined;
+    /**
+     * @remarks
+     * Every score on it, in the order they were first set.
+     *
+     * @throws
+     * An `Error` once it's been removed.
+     */
+    getScores(): ScoreboardScoreInfo[];
+    /**
+     * @remarks
+     * Everyone with a score on it.
+     *
+     * @throws
+     * An `Error` once it's been removed.
+     */
+    getParticipants(): ScoreboardIdentity[];
+    /**
+     * @remarks
+     * Whether `participant` has a score on it.
+     *
+     * @throws
+     * As {@link ScoreboardObjective.addScore} does.
+     */
+    hasParticipant(participant: Player | ScoreboardIdentity | string): boolean;
+    /**
+     * @remarks
+     * Takes `participant`'s score off it.
+     *
+     * @returns
+     * Whether they had one.
+     *
+     * @throws
+     * As {@link ScoreboardObjective.addScore} does.
+     */
+    removeParticipant(participant: Player | ScoreboardIdentity | string): boolean;
+}
+
+/**
+ * The world's scoreboard, {@link World.scoreboard}: objectives, their scores,
+ * and which are shown in the sidebar and under players' names, to everyone.
+ * For a sidebar only one player sees, see {@link ScreenDisplay.setSidebar}.
+ *
+ * @example
+ * ```ts
+ * const kills = world.scoreboard.addObjective('kills', '§cKills');
+ * kills.addScore(player, 1);
+ * world.scoreboard.setObjectiveAtDisplaySlot(DisplaySlotId.Sidebar, { objective: kills });
+ * ```
+ */
+export class Scoreboard {
+    private constructor();
+    /**
+     * @remarks
+     * Adds the objective `objectiveId`, shown as `displayName`, or as its ID
+     * if that's left out.
+     *
+     * @throws
+     * An `Error` for an empty ID or one an objective has already, and a
+     * `TypeError` for what isn't text.
+     */
+    addObjective(objectiveId: string, displayName?: string): ScoreboardObjective;
+    /**
+     * @remarks
+     * Removes an objective, with its scores and wherever it's shown.
+     *
+     * @returns
+     * Whether there was one.
+     */
+    removeObjective(objectiveId: ScoreboardObjective | string): boolean;
+    /**
+     * @remarks
+     * The objective `objectiveId`, or `undefined` if there's none.
+     */
+    getObjective(objectiveId: string): ScoreboardObjective | undefined;
+    /**
+     * @remarks
+     * Every objective, in the order they were added.
+     */
+    getObjectives(): ScoreboardObjective[];
+    /**
+     * @remarks
+     * What's shown in `displaySlotId`, or `undefined` for nothing.
+     *
+     * @throws
+     * A `TypeError` for what isn't a {@link DisplaySlotId}.
+     */
+    getObjectiveAtDisplaySlot(displaySlotId: DisplaySlotId): ScoreboardObjectiveDisplayOptions | undefined;
+    /**
+     * @remarks
+     * Shows an objective in `displaySlotId` to everyone, highest scores first
+     * unless it's told otherwise. Players' scores show while they're online.
+     *
+     * @returns
+     * The objective shown there before, or `undefined`.
+     *
+     * @throws
+     * A `TypeError` for what isn't a {@link DisplaySlotId} or an
+     * {@link ObjectiveSortOrder}, and an `Error` for a removed objective.
+     */
+    setObjectiveAtDisplaySlot(displaySlotId: DisplaySlotId, objectiveDisplaySetting: ScoreboardObjectiveDisplayOptions): ScoreboardObjective | undefined;
+    /**
+     * @remarks
+     * Shows nothing in `displaySlotId`.
+     *
+     * @returns
+     * The objective shown there before, or `undefined`.
+     *
+     * @throws
+     * A `TypeError` for what isn't a {@link DisplaySlotId}.
+     */
+    clearObjectiveAtDisplaySlot(displaySlotId: DisplaySlotId): ScoreboardObjective | undefined;
+    /**
+     * @remarks
+     * Everyone with a score on any objective.
+     */
+    getParticipants(): ScoreboardIdentity[];
+}
+
+/**
+ * The parts of a player's HUD, for {@link ScreenDisplay}, as Script API's
+ * `HudElement`.
+ */
+export enum HudElement {
+    /**
+     * The little figure of the player, in the corner, as they move.
+     */
+    PaperDoll = 0,
+    /**
+     * Their armour points, above the hotbar.
+     */
+    Armor = 1,
+    /**
+     * The hints that show over the hotbar, like what a button does.
+     */
+    ToolTips = 2,
+    /**
+     * The on-screen buttons, on a touch screen.
+     */
+    TouchControls = 3,
+    /**
+     * The crosshair in the middle of the screen.
+     */
+    Crosshair = 4,
+    /**
+     * The hotbar.
+     */
+    Hotbar = 5,
+    /**
+     * Their hearts.
+     */
+    Health = 6,
+    /**
+     * The experience bar, and the level over it.
+     */
+    ProgressBar = 7,
+    /**
+     * Their hunger bar.
+     */
+    Hunger = 8,
+    /**
+     * Their air, as bubbles, under water.
+     */
+    AirBubbles = 9,
+    /**
+     * The health of what they ride, like a horse.
+     */
+    HorseHealth = 10,
+    /**
+     * The icons of their status effects.
+     */
+    StatusEffects = 11,
+    /**
+     * The name of the item they've just picked in the hotbar.
+     */
+    ItemText = 12,
+}
+
+/**
+ * Kore's own: what {@link ScreenDisplay.setSidebar} shows.
+ */
+export interface SidebarOptions {
+    /**
+     * @remarks
+     * The text over the lines: plain text, with `§` codes.
+     */
+    title: string;
+    /**
+     * @remarks
+     * The lines, top first: plain text, with `§` codes, as many as 15. None
+     * unless they're given.
+     */
+    lines?: string[];
+}
+
+/**
+ * Kore's own: the sidebar down the side of a player's screen, from
+ * {@link ScreenDisplay.setSidebar} or {@link ScreenDisplay.getSidebar}: a
+ * title over as many as 15 lines, which only that player sees. Setting its
+ * title or lines changes it on their screen at once, sending only what
+ * changed. The client shows a number after each line, which only a resource
+ * pack can hide.
+ *
+ * @example
+ * ```ts
+ * const sidebar = player.onScreenDisplay.getSidebar();
+ * sidebar?.setLine(0, `§7Coins: §e${coins}`);
+ * ```
+ */
+export class Sidebar {
+    private constructor();
+    /**
+     * @remarks
+     * Whether it's still down the side of their screen: their sidebar hasn't
+     * been taken away, and they're still in the game. A sidebar shown again
+     * is valid again.
+     */
+    readonly isValid: boolean;
+    /**
+     * @remarks
+     * The text over the lines: plain text, with `§` codes.
+     *
+     * @throws
+     * {@link InvalidSidebarError} once it's been taken away, a `TypeError`
+     * for rawtext, and {@link InvalidEntityError}.
+     */
+    title: string;
+    /**
+     * @remarks
+     * Its lines, top first. Reading them gives a frozen copy, so
+     * `sidebar.lines[0] = 'x'` throws: {@link Sidebar.setLine} changes one
+     * line, and setting `lines` changes them all. Lines alike, blank ones
+     * too, are shown as they are.
+     *
+     * @throws
+     * {@link ArgumentOutOfBoundsError} for more than 15 lines, a `TypeError`
+     * for one that isn't plain text, {@link InvalidSidebarError} once it's
+     * been taken away, and {@link InvalidEntityError}.
+     */
+    get lines(): readonly string[];
+    set lines(lines: string[]);
+    /**
+     * @remarks
+     * The line at `index`, from 0 at the top, or `undefined` past the last.
+     *
+     * @throws
+     * {@link InvalidSidebarError} once it's been taken away, and
+     * {@link InvalidEntityError}.
+     */
+    getLine(index: number): string | undefined;
+    /**
+     * @remarks
+     * Changes the line at `index`, from 0 at the top. A line past the last
+     * comes after blank ones.
+     *
+     * @throws
+     * {@link ArgumentOutOfBoundsError} for an index that isn't 0 to 14, a
+     * `TypeError` for text that isn't plain, {@link InvalidSidebarError}
+     * once it's been taken away, and {@link InvalidEntityError}.
+     */
+    setLine(index: number, text: string): void;
+}
+
+/**
+ * Kore's own: the colours a {@link BossBar} can be.
+ */
+export enum BossBarColor {
+    /**
+     * Pink.
+     */
+    Pink = 'Pink',
+    /**
+     * Blue.
+     */
+    Blue = 'Blue',
+    /**
+     * Red.
+     */
+    Red = 'Red',
+    /**
+     * Green.
+     */
+    Green = 'Green',
+    /**
+     * Yellow.
+     */
+    Yellow = 'Yellow',
+    /**
+     * Purple, as the wither's and the ender dragon's bars are. A new bar's
+     * colour, unless it's given one.
+     */
+    Purple = 'Purple',
+    /**
+     * A deeper purple.
+     */
+    RebeccaPurple = 'RebeccaPurple',
+    /**
+     * White.
+     */
+    White = 'White',
+}
+
+/**
+ * Kore's own: what {@link ScreenDisplay.setBossBar} shows.
+ */
+export interface BossBarOptions {
+    /**
+     * @remarks
+     * The text over the bar: plain text, with `§` codes.
+     */
+    title: string;
+    /**
+     * @remarks
+     * How full the bar is, from 0 to 100. 100 unless it's given.
+     */
+    progress?: number;
+    /**
+     * @remarks
+     * The bar's colour. {@link BossBarColor.Purple} unless it's given.
+     */
+    color?: BossBarColor;
+}
+
+/**
+ * Kore's own: one of the boss bars at the top of a player's screen, by the
+ * ID it was given, from {@link ScreenDisplay.setBossBar},
+ * {@link ScreenDisplay.getBossBar} or {@link ScreenDisplay.getBossBars}.
+ * Setting its title, progress or colour changes it on their screen at once.
+ *
+ * @example
+ * ```ts
+ * const bar = player.onScreenDisplay.getBossBar('raid');
+ * if (bar) bar.progress = 40;
+ * ```
+ */
+export class BossBar {
+    private constructor();
+    /**
+     * @remarks
+     * The ID it was given, which {@link ScreenDisplay.getBossBar} finds it
+     * by.
+     */
+    readonly id: string;
+    /**
+     * @remarks
+     * Whether it's still at the top of their screen: their boss bar hasn't
+     * been taken away, and they're still in the game. A bar shown again
+     * with the same ID is valid again.
+     */
+    readonly isValid: boolean;
+    /**
+     * @remarks
+     * The text over the bar: plain text, with `§` codes.
+     *
+     * @throws
+     * {@link InvalidBossBarError} once it's been taken away, a `TypeError`
+     * for rawtext, and {@link InvalidEntityError}.
+     */
+    title: string;
+    /**
+     * @remarks
+     * How full the bar is, from 0 to 100.
+     *
+     * @throws
+     * {@link ArgumentOutOfBoundsError} for a number under 0 or over 100,
+     * {@link InvalidBossBarError} once it's been taken away, and
+     * {@link InvalidEntityError}.
+     */
+    progress: number;
+    /**
+     * @remarks
+     * The bar's colour.
+     *
+     * @throws
+     * A `TypeError` for what isn't a {@link BossBarColor},
+     * {@link InvalidBossBarError} once it's been taken away, and
+     * {@link InvalidEntityError}.
+     */
+    color: BossBarColor;
+}
+
+/**
+ * Whether {@link ScreenDisplay.setHudVisibility} hides HUD elements or puts
+ * them back.
+ */
+export enum HudVisibility {
+    /**
+     * Hides them.
+     */
+    Hide = 0,
+    /**
+     * Puts them back, as the client has them.
+     */
+    Reset = 1,
+}
+
+/**
+ * How a title shows, for {@link ScreenDisplay.setTitle}.
+ */
+export interface TitleDisplayOptions {
+    /**
+     * @remarks
+     * How long it takes to fade in, in ticks.
+     */
+    fadeInDuration: number;
+    /**
+     * @remarks
+     * How long it stays, in ticks, once it's faded in.
+     */
+    stayDuration: number;
+    /**
+     * @remarks
+     * How long it takes to fade out, in ticks.
+     */
+    fadeOutDuration: number;
+    /**
+     * @remarks
+     * The smaller line under the title.
+     */
+    subtitle?: (RawMessage | string)[] | RawMessage | string;
+}
+
+/**
+ * What a player sees on their screen, over the world: titles, the action
+ * bar and the HUD. A player's is {@link Player.onScreenDisplay}.
+ *
+ * @example
+ * ```ts
+ * player.onScreenDisplay.setTitle('Chapter 1', {
+ *     fadeInDuration: 2,
+ *     stayDuration: 100,
+ *     fadeOutDuration: 4,
+ *     subtitle: 'Trouble in Block Town',
+ * });
+ * ```
+ */
+export class ScreenDisplay {
+    private constructor();
+    /**
+     * @remarks
+     * Whether its player is still in the game.
+     */
+    readonly isValid: boolean;
+    /**
+     * @remarks
+     * Shows a title in the middle of their screen, with a subtitle under it
+     * if `options` has one. Without `options`, it shows for as long as the
+     * last title did. An empty title takes the title off their screen.
+     *
+     * @throws
+     * A `TypeError` for options without all three durations,
+     * {@link ArgumentOutOfBoundsError} for a duration under 0, and
+     * {@link InvalidEntityError}.
+     */
+    setTitle(title: (RawMessage | string)[] | RawMessage | string, options?: TitleDisplayOptions): void;
+    /**
+     * @remarks
+     * Changes the subtitle under the title they're shown, if they're shown
+     * one, as for a countdown.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    updateSubtitle(subtitle: (RawMessage | string)[] | RawMessage | string): void;
+    /**
+     * @remarks
+     * Shows `text` above their hotbar, under any title.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    setActionBar(text: (RawMessage | string)[] | RawMessage | string): void;
+    /**
+     * @remarks
+     * Kore's own: shows `text` just above their hotbar, as a popup. It's
+     * plain text, with `§` codes, as the client can't show rawtext there.
+     *
+     * @throws
+     * A `TypeError` for rawtext, and {@link InvalidEntityError}.
+     */
+    setPopup(text: string): void;
+    /**
+     * @remarks
+     * Kore's own: shows `text` over their hotbar, as a jukebox shows what
+     * it's playing. It's plain text, with `§` codes.
+     *
+     * @example
+     * ```ts
+     * player.onScreenDisplay.setJukeboxPopup('Now playing: Pigstep');
+     * ```
+     *
+     * @throws
+     * A `TypeError` for rawtext, and {@link InvalidEntityError}.
+     */
+    setJukeboxPopup(text: string): void;
+    /**
+     * @remarks
+     * Kore's own: shows `text` over their hotbar, as a short hint. It's
+     * plain text, with `§` codes.
+     *
+     * @throws
+     * A `TypeError` for rawtext, and {@link InvalidEntityError}.
+     */
+    setTip(text: string): void;
+    /**
+     * @remarks
+     * Kore's own: slides a toast in at the top of their screen, as the
+     * game's achievements do, with `title` over `message`. Both are plain
+     * text, with `§` codes. A toast has no icon, and the client plays its
+     * own toast sound, which can't be turned off.
+     *
+     * @example
+     * ```ts
+     * player.onScreenDisplay.setToast('§6Quest complete', 'You found the lost sword');
+     * ```
+     *
+     * @throws
+     * A `TypeError` for rawtext, and {@link InvalidEntityError}.
+     */
+    setToast(title: string, message: string): void;
+    /**
+     * @remarks
+     * Kore's own: shows the boss bar `id` at the top of their screen. A new
+     * ID stacks a new bar under the bars they have; an ID they have already
+     * replaces that bar where it is. The client draws the first 6: those
+     * after wait, and move up as bars above them are taken away.
+     *
+     * @example
+     * ```ts
+     * const raid = player.onScreenDisplay.setBossBar('raid', { title: '§cThe Raid', color: BossBarColor.Red });
+     * player.onScreenDisplay.setBossBar('xp', { title: '§eDouble XP', progress: 75 });
+     * raid.progress = 40;
+     * ```
+     *
+     * @param id
+     * The bar's ID, any text but empty, to find it by again.
+     *
+     * @returns
+     * The bar, to change.
+     *
+     * @throws
+     * A `TypeError` for an empty ID, a title that isn't plain text or a
+     * colour that isn't a {@link BossBarColor},
+     * {@link ArgumentOutOfBoundsError} for a progress under 0 or over 100,
+     * and {@link InvalidEntityError}.
+     */
+    setBossBar(id: string, options: BossBarOptions): BossBar;
+    /**
+     * @remarks
+     * Kore's own: their boss bar `id`, to change, or `undefined` if they
+     * haven't one by that ID.
+     *
+     * @throws
+     * A `TypeError` for an empty ID, and {@link InvalidEntityError}.
+     */
+    getBossBar(id: string): BossBar | undefined;
+    /**
+     * @remarks
+     * Kore's own: all their boss bars, in the order they were first shown.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    getBossBars(): BossBar[];
+    /**
+     * @remarks
+     * Kore's own: takes their boss bar `id` away.
+     *
+     * @returns
+     * Whether they had it.
+     *
+     * @throws
+     * A `TypeError` for an empty ID, and {@link InvalidEntityError}.
+     */
+    removeBossBar(id: string): boolean;
+    /**
+     * @remarks
+     * Kore's own: shows a sidebar down the side of their screen, in place of
+     * the one they had, which only they see.
+     *
+     * @example
+     * ```ts
+     * const sidebar = player.onScreenDisplay.setSidebar({
+     *     title: '§6Mistvale',
+     *     lines: ['§7Coins: §e120', '§7Rank: §aVIP', '', '§7play.mistvale.net'],
+     * });
+     * sidebar.setLine(0, '§7Coins: §e125');
+     * ```
+     *
+     * @returns
+     * Their sidebar, to change.
+     *
+     * @throws
+     * A `TypeError` for a title or line that isn't plain text,
+     * {@link ArgumentOutOfBoundsError} for more than 15 lines, and
+     * {@link InvalidEntityError}.
+     */
+    setSidebar(options: SidebarOptions): Sidebar;
+    /**
+     * @remarks
+     * Kore's own: their sidebar, to change, or `undefined` if they haven't
+     * one.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    getSidebar(): Sidebar | undefined;
+    /**
+     * @remarks
+     * Kore's own: takes their sidebar away.
+     *
+     * @returns
+     * Whether they had one.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    removeSidebar(): boolean;
+    /**
+     * @remarks
+     * Kore's own: takes the title off their screen.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    clearTitle(): void;
+    /**
+     * @remarks
+     * Kore's own: takes the title off their screen, and puts its times and
+     * subtitle back as the client has them, as `/title @s reset` does.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    resetTitle(): void;
+    /**
+     * @remarks
+     * Hides parts of their HUD, or puts them back: `hudElements`, or every
+     * part for none.
+     *
+     * @throws
+     * A `TypeError` for a `visible` that isn't a {@link HudVisibility}, an
+     * `Error` for an element that isn't a {@link HudElement}, and
+     * {@link InvalidEntityError}.
+     */
+    setHudVisibility(visible: HudVisibility, hudElements?: HudElement[]): void;
+    /**
+     * @remarks
+     * Hides every part of their HUD but `hudElements`, putting those back if
+     * they were hidden.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    hideAllExcept(hudElements?: HudElement[]): void;
+    /**
+     * @remarks
+     * Puts every part of their HUD back.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    resetHudElementsVisibility(): void;
+    /**
+     * @remarks
+     * The parts of their HUD a plugin has hidden.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    getHiddenHudElements(): HudElement[];
+    /**
+     * @remarks
+     * Whether a plugin has hidden `hudElement` of their HUD.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    isForcedHidden(hudElement: HudElement): boolean;
+}
+
+/**
+ * The types of component an entity can have, for
+ * {@link Player.getComponent}, as Script API's `EntityComponentTypes`.
+ */
+export enum EntityComponentTypes {
+    /**
+     * Kore's own: whether a player may fly, and is, and how fast they fly.
+     */
+    Flight = 'kore:flight',
+}
+
+/**
+ * The component {@link Player.getComponent} gives for the type `T`.
+ */
+export type EntityComponentReturnType<T extends string> = T extends EntityComponentTypes.Flight | 'kore:flight' | 'flight'
+    ? EntityFlightComponent
+    : EntityComponent | undefined;
+
+/**
+ * What every component of an entity's has.
+ */
+export class EntityComponent {
+    private constructor();
+    /**
+     * @remarks
+     * Its type, one of {@link EntityComponentTypes}.
+     */
+    readonly typeId: string;
+    /**
+     * @remarks
+     * Whether its entity is still there: a player still in the game.
+     */
+    readonly isValid: boolean;
+}
+
+/**
+ * How fast a player flies.
+ */
+export interface FlySpeed {
+    /**
+     * @remarks
+     * Across, forwards, backwards and to the sides. The game's own is 0.05;
+     * 0 keeps them where they are.
+     */
+    horizontal: number;
+    /**
+     * @remarks
+     * Up and down, as they jump and sneak. The game's own is 1; 0 keeps them
+     * at the height they are.
+     */
+    vertical: number;
+}
+
+/**
+ * Kore's own: whether a player may fly, and is, and how fast they fly.
+ * Script API has nothing like it for players.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class EntityFlightComponent extends EntityComponent {
+    private constructor();
+    /**
+     * @remarks
+     * `kore:flight`.
+     */
+    readonly typeId: string;
+    /**
+     * @remarks
+     * Whether they may fly. Their game mode says, creative and spectator
+     * players may and the rest may not, until it's set: then it's what it's
+     * set to, until their game mode changes. A player stopped while they're
+     * flying falls.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    allowFlight: boolean;
+    /**
+     * @remarks
+     * Whether they're flying.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly isFlying: boolean;
+    /**
+     * @remarks
+     * Lets their game mode say whether they may fly again.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    resetAllowFlight(): void;
+    /**
+     * @remarks
+     * How fast they fly.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    getFlySpeed(): FlySpeed;
+    /**
+     * @remarks
+     * Makes them fly as fast as `speed` says: across, up and down, or either,
+     * keeping the other. Speeds stay as they're set until they leave, through
+     * game mode changes.
+     *
+     * @throws
+     * A `TypeError` for a speed that isn't a number, none or more, and
+     * {@link InvalidEntityError}.
+     */
+    setFlySpeed(speed: Partial<FlySpeed>): void;
+    /**
+     * @remarks
+     * Makes them fly at the game's own speeds again: 0.05 across, and 1 up and
+     * down.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    resetFlySpeed(): void;
+}
+
+/**
+ * A player in the game. What they are and where reads the server as it's
+ * asked; once they've left, only their `id` and `name` do, and the rest
+ * throws {@link InvalidEntityError}.
+ */
+export class Player {
+    private constructor();
+    /**
+     * @remarks
+     * Their ID while they're in the game, which reads even once they've left. Another player gets a new one.
+     */
+    readonly id: string;
+    /**
+     * @remarks
+     * `minecraft:player`.
+     */
+    readonly typeId: string;
+    /**
+     * @remarks
+     * Their name, as they logged in with it, which reads even once they've left.
+     */
+    readonly name: string;
+    /**
+     * @remarks
+     * Kore's own: their Xbox user ID, the same every time they join and
+     * through a change of gamertag, so the one to keep for bans and the
+     * like. Reads even once they've left. `undefined` for a player with
+     * none, which only happens with `online-mode` off and no proxy passing
+     * it on.
+     */
+    readonly xuid?: string;
+    /**
+     * @remarks
+     * Kore's own: the name of the world they're in, as `@kore-bds/admin`'s
+     * `server.transferPlayer` moves them by.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly worldName: string;
+    /**
+     * @remarks
+     * The name shown above their head: their name, so far.
+     */
+    readonly nameTag: string;
+    /**
+     * @remarks
+     * Whether they're still in the game.
+     */
+    readonly isValid: boolean;
+    /**
+     * @remarks
+     * Where their feet are.
+     */
+    readonly location: Vector3;
+    /**
+     * @remarks
+     * The dimension they're in.
+     */
+    readonly dimension: Dimension;
+    /**
+     * @remarks
+     * The way they're looking.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    getRotation(): Vector2;
+    /**
+     * @remarks
+     * Their game mode.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    getGameMode(): GameMode;
+    /**
+     * @remarks
+     * Changes their game mode, as `/gamemode` does.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    setGameMode(gameMode: GameMode): void;
+    /**
+     * @remarks
+     * Who they are on the world's scoreboard, or `undefined` if they've
+     * never held a score. It lasts between sessions.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly scoreboardIdentity?: ScoreboardIdentity;
+    /**
+     * @remarks
+     * Whether they're an operator, by the server's `permissions.json`.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    isOperator(): boolean;
+    /**
+     * @remarks
+     * Makes them an operator, or stops them being one, by the server's
+     * `permissions.json`, as `/op` and `/deop` do. They're told, as those
+     * commands tell them, and the commands they may run change at once.
+     *
+     * @returns
+     * Whether that changed anything: false for an operator made one again.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    setOperator(operator: boolean): boolean;
+    /**
+     * @remarks
+     * Gives them `tag`, as `/tag` does. Selectors pick them out by it,
+     * with `tag=`, and it's saved with them. Every player's client then
+     * completes `/tag`'s names with it.
+     *
+     * @returns
+     * Whether they hadn't it already.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    addTag(tag: string): boolean;
+    /**
+     * @remarks
+     * Takes `tag` off them, as `/tag` does.
+     *
+     * @returns
+     * Whether they had it.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    removeTag(tag: string): boolean;
+    /**
+     * @remarks
+     * Whether they have `tag`.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    hasTag(tag: string): boolean;
+    /**
+     * @remarks
+     * Their tags, in the order they were given.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    getTags(): string[];
+    /**
+     * @remarks
+     * Disconnects them, as `/kick` does, showing `reason` on their
+     * disconnect screen if there is one. Everyone hears they left.
+     *
+     * @example
+     * ```ts
+     * player.kick("Stop griefing.");
+     * ```
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    kick(reason?: string): void;
+    /**
+     * @remarks
+     * Shows them `message` in their chat: text, or rawtext, as `/tellraw` takes it.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    sendMessage(message: (RawMessage | string)[] | RawMessage | string): void;
+    /**
+     * @remarks
+     * What they see on their screen, over the world: titles, the action bar
+     * and the HUD.
+     *
+     * @example
+     * ```ts
+     * player.onScreenDisplay.setActionBar('§aYou found a secret!');
+     * ```
+     */
+    readonly onScreenDisplay: ScreenDisplay;
+    /**
+     * @remarks
+     * Their component of type `componentId`, by {@link EntityComponentTypes},
+     * or `undefined` if they haven't one. Every player has a flight
+     * component, so far.
+     *
+     * @example
+     * ```ts
+     * const flight = player.getComponent(EntityComponentTypes.Flight);
+     * flight.allowFlight = true;
+     * flight.setFlySpeed({ horizontal: 0.1 });
+     * ```
+     */
+    getComponent<T extends string>(componentId: T): EntityComponentReturnType<T>;
+    /**
+     * @remarks
+     * Every component they have.
+     */
+    getComponents(): EntityComponent[];
+    /**
+     * @remarks
+     * Whether they have a component of type `componentId`.
+     */
+    hasComponent(componentId: string): boolean;
+    /**
+     * @remarks
+     * Runs `commandString` as them, as if they'd typed it, whatever they
+     * may run.
+     */
+    runCommand(commandString: string): CommandResult;
+    /**
+     * @remarks
+     * Moves their feet to `location`, as `/tp` does, looking the way `teleportOptions` says, or as they did.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    teleport(location: Vector3, teleportOptions?: TeleportOptions): void;
+}
+
+/**
+ * One of the world's events, which callbacks subscribe to.
+ */
+export class WorldEventSignal<T> {
+    private constructor();
+    /**
+     * @remarks
+     * Adds `callback`, which is called each time the event fires, after those added before it.
+     *
+     * @returns
+     * The callback, to unsubscribe with.
+     */
+    subscribe(callback: (arg: T) => void): (arg: T) => void;
+    /**
+     * @remarks
+     * Removes `callback`, so it isn't called again.
+     */
+    unsubscribe(callback: (arg: T) => void): void;
+}
+
+/**
+ * A player about to send a chat message.
+ */
+export interface ChatSendBeforeEvent {
+    /**
+     * @remarks
+     * The player sending it.
+     */
+    readonly sender: Player;
+    /**
+     * @remarks
+     * What they're saying.
+     */
+    readonly message: string;
+    /**
+     * @remarks
+     * Set to keep the message from going out.
+     */
+    cancel: boolean;
+}
+
+/**
+ * A player who sent a chat message.
+ */
+export interface ChatSendAfterEvent {
+    /**
+     * @remarks
+     * The player who sent it.
+     */
+    readonly sender: Player;
+    /**
+     * @remarks
+     * What they said.
+     */
+    readonly message: string;
+}
+
+/**
+ * A player about to break a block.
+ */
+export interface PlayerBreakBlockBeforeEvent {
+    /**
+     * @remarks
+     * The player breaking it.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * The block about to break.
+     */
+    readonly block: Block;
+    /**
+     * @remarks
+     * Set to keep it whole.
+     */
+    cancel: boolean;
+}
+
+/**
+ * A player who broke a block.
+ */
+export interface PlayerBreakBlockAfterEvent {
+    /**
+     * @remarks
+     * The player who broke it.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * Where the block was, which is air now.
+     */
+    readonly block: Block;
+    /**
+     * @remarks
+     * The kind of block it was.
+     */
+    readonly brokenBlockPermutation: BlockPermutation;
+}
+
+/**
+ * A player about to place a block.
+ */
+export interface PlayerPlaceBlockBeforeEvent {
+    /**
+     * @remarks
+     * The player placing it.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * Where the block goes, which is what it replaces until it does.
+     */
+    readonly block: Block;
+    /**
+     * @remarks
+     * The kind of block about to be placed.
+     */
+    readonly permutationToPlace: BlockPermutation;
+    /**
+     * @remarks
+     * Set to keep it from being placed.
+     */
+    cancel: boolean;
+}
+
+/**
+ * A player who placed a block.
+ */
+export interface PlayerPlaceBlockAfterEvent {
+    /**
+     * @remarks
+     * The player who placed it.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * The block placed.
+     */
+    readonly block: Block;
+}
+
+/**
+ * A player who appeared in the world.
+ */
+export interface PlayerSpawnAfterEvent {
+    /**
+     * @remarks
+     * The player who appeared.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * Whether it's as they joined, rather than a respawn.
+     */
+    readonly initialSpawn: boolean;
+}
+
+/**
+ * A player who joined and has finished loading.
+ */
+export interface PlayerLoadAfterEvent {
+    /**
+     * @remarks
+     * The player, who can see and play in the world now.
+     */
+    readonly player: Player;
+}
+
+/**
+ * A player about to leave the game.
+ */
+export interface PlayerLeaveBeforeEvent {
+    /**
+     * @remarks
+     * The player, still in the game.
+     */
+    readonly player: Player;
+}
+
+/**
+ * A player who left the game.
+ */
+export interface PlayerLeaveAfterEvent {
+    /**
+     * @remarks
+     * The ID they had.
+     */
+    readonly playerId: string;
+    /**
+     * @remarks
+     * Their name.
+     */
+    readonly playerName: string;
+}
+
+/**
+ * The events that fire before something happens, which can stop it.
+ */
+export class WorldBeforeEvents {
+    private constructor();
+    /**
+     * @remarks
+     * A player about to send a chat message, before anyone sees it.
+     * Set `cancel` to keep it from going out.
+     */
+    readonly chatSend: WorldEventSignal<ChatSendBeforeEvent>;
+    /**
+     * @remarks
+     * A player about to break a block, before it breaks.
+     * Set `cancel` to keep it whole: the player sees it put back.
+     */
+    readonly playerBreakBlock: WorldEventSignal<PlayerBreakBlockBeforeEvent>;
+    /**
+     * @remarks
+     * A player about to leave the game, while they can still be reached.
+     * It can't be stopped.
+     */
+    readonly playerLeave: WorldEventSignal<PlayerLeaveBeforeEvent>;
+    /**
+     * @remarks
+     * A player about to place a block, before it's placed.
+     * Set `cancel` to keep it from being placed.
+     */
+    readonly playerPlaceBlock: WorldEventSignal<PlayerPlaceBlockBeforeEvent>;
+}
+
+/**
+ * The events that fire once something's happened.
+ */
+export class WorldAfterEvents {
+    private constructor();
+    /**
+     * @remarks
+     * A player sent a chat message, and everyone in the game has it.
+     */
+    readonly chatSend: WorldEventSignal<ChatSendAfterEvent>;
+    /**
+     * @remarks
+     * A player broke a block. Where it was is air now, and
+     * `brokenBlockPermutation` says what it was.
+     */
+    readonly playerBreakBlock: WorldEventSignal<PlayerBreakBlockAfterEvent>;
+    /**
+     * @remarks
+     * A player left the game. Only their ID and name are left.
+     */
+    readonly playerLeave: WorldEventSignal<PlayerLeaveAfterEvent>;
+    /**
+     * @remarks
+     * A player who joined has finished loading: their loading screen has
+     * closed, and they can see and play in the world. It comes after
+     * `playerSpawn`, once a join, so it's the moment for
+     * what they should see or feel, like a welcome or flight.
+     *
+     * @example
+     * ```ts
+     * world.afterEvents.playerLoad.subscribe(({ player }) => {
+     *     player.sendMessage('Welcome!');
+     * });
+     * ```
+     */
+    readonly playerLoad: WorldEventSignal<PlayerLoadAfterEvent>;
+    /**
+     * @remarks
+     * A player placed a block, and everyone around sees it.
+     */
+    readonly playerPlaceBlock: WorldEventSignal<PlayerPlaceBlockAfterEvent>;
+    /**
+     * @remarks
+     * A player appeared in the world: as they joined, when
+     * `initialSpawn` is true, or as they respawned.
+     */
+    readonly playerSpawn: WorldEventSignal<PlayerSpawnAfterEvent>;
+}
+
+/**
+ * The world the server plays, as Script API's `World`. It can be reached
+ * once the server's started: from events, and timers.
+ */
+export class World {
+    private constructor();
+    /**
+     * @remarks
+     * The events that fire before something happens, which can stop it.
+     */
+    readonly beforeEvents: WorldBeforeEvents;
+    /**
+     * @remarks
+     * The events that fire once something's happened.
+     */
+    readonly afterEvents: WorldAfterEvents;
+    /**
+     * @remarks
+     * The world's scoreboard: its objectives, their scores, and what's shown
+     * where. It's saved with the world, as BDS saves it.
+     */
+    readonly scoreboard: Scoreboard;
+    /**
+     * @remarks
+     * Every player in the game.
+     *
+     * @throws
+     * An `Error` before the world's open, as the server starts.
+     */
+    getAllPlayers(): Player[];
+    /**
+     * @remarks
+     * The players in the game, as {@link World.getAllPlayers} gives them.
+     */
+    getPlayers(): Player[];
+    /**
+     * @remarks
+     * The dimension `dimensionId` names: `overworld`, so far.
+     */
+    getDimension(dimensionId: string): Dimension;
+    /**
+     * @remarks
+     * Shows everyone in the game `message`.
+     */
+    sendMessage(message: (RawMessage | string)[] | RawMessage | string): void;
+}
+
+/**
+ * Thrown reaching a player who's left the game.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class InvalidEntityError extends Error {
+    private constructor();
+}
+
+/**
+ * Thrown for a number out of the range it can be, like a title's duration
+ * under 0.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class ArgumentOutOfBoundsError extends Error {
+    private constructor();
+}
+
+/**
+ * Kore's own: thrown using a {@link BossBar} that's been taken away.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class InvalidBossBarError extends Error {
+    private constructor();
+}
+
+/**
+ * Kore's own: thrown using a {@link Sidebar} that's been taken away.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class InvalidSidebarError extends Error {
+    private constructor();
+}
+
+/**
+ * Thrown reaching a block outside the world.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class LocationOutOfWorldBoundariesError extends Error {
+    private constructor();
+}
+
+/**
+ * Thrown by {@link WorldRegistry.registerWorld} for a world already
+ * registered.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class WorldAlreadyRegisteredError extends Error {
+    private constructor();
+}
+
+/**
+ * Thrown by {@link WorldRegistry.registerWorld} outside the startup event.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class WorldInvalidRegistryError extends Error {
+    private constructor();
+}
+
+/**
+ * Thrown by {@link WorldRegistry.registerWorld} for a name a world's folder
+ * can't have.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class WorldNameError extends Error {
+    private constructor();
+}
+
+/**
+ * Thrown by {@link WorldRegistry.registerWorld} for options a world can't
+ * have, like a biome the game doesn't have, or no room for any player.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class WorldOptionsError extends Error {
+    private constructor();
+}
+
+/**
+ * The server, as Script API's `system`.
+ */
+export declare const system: System;
+
+/**
+ * The world, as Script API's `world`.
+ */
+export declare const world: World;
+
+declare global {
+    /**
+     * What a plugin logs, which the server's console shows under the
+     * plugin's name. Objects are shown as JSON, and errors by their stack.
+     */
+    interface Console {
+        /**
+         * @remarks
+         * Logs `data` to the console, under the plugin's name.
+         */
+        log(...data: unknown[]): void;
+        /**
+         * @remarks
+         * Logs `data` to the console, as `log` does.
+         */
+        info(...data: unknown[]): void;
+        /**
+         * @remarks
+         * Logs `data` to the console as a warning, in yellow.
+         */
+        warn(...data: unknown[]): void;
+        /**
+         * @remarks
+         * Logs `data` to the console as an error, in red.
+         */
+        error(...data: unknown[]): void;
+        /**
+         * @remarks
+         * Logs `data` as detail, which the console only shows when kore.json's `logs.debug` is on.
+         */
+        debug(...data: unknown[]): void;
+    }
+    /**
+     * What the plugin logs to the server's console.
+     */
+    var console: Console;
+}

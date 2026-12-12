@@ -1,0 +1,27 @@
+{
+	"name": "@kore-bds/core",
+	"description": "Typings for Kore's plugin API, shaped after Script API's @minecraft/server",
+	"version": "1.0.0",
+	"types": "./index.d.ts",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/KoreMC/kore.git",
+		"directory": "packages/@kore-bds/core"
+	},
+	"homepage": "https://github.com/KoreMC/kore/tree/main/packages/@kore-bds/core#readme",
+	"files": [
+		"index.d.ts",
+		"README.md"
+	],
+	"keywords": [
+		"kore",
+		"minecraft",
+		"bedrock",
+		"plugins",
+		"script-api"
+	],
+	"publishConfig": {
+		"access": "public"
+	},
+	"license": "MIT"
+}

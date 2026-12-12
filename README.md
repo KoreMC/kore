@@ -111,7 +111,7 @@ The console also has the dedicated server's other owner commands:
 
 ### 🧩 Plugins
 
-Plugins are written in TypeScript or JavaScript, against an API shaped after Script API's `@minecraft/server`, typed by [`@kore-bds/core`](https://www.npmjs.com/package/@kore-bds/core). Each one is a folder in `plugins/` with a `plugin.json`:
+Plugins are written in TypeScript or JavaScript, against an API shaped after Script API's `@minecraft/server`, typed by [`@kore-bds/core`](packages/@kore-bds/core), and what administers the server by [`@kore-bds/admin`](packages/@kore-bds/admin). Both are in this repository's `packages` folder, to be published to npm. Each one is a folder in `plugins/` with a `plugin.json`:
 
 ```json
 {
@@ -151,7 +151,7 @@ system.runInterval(() => world.sendMessage('Remember to vote!'), 20 * 60 * 10);
 
 Plugins register commands at startup too, on `commandRegistry`, as Script API's custom commands are, but with subcommands that can have their own, as `/camera` does, each with its own parameters, callback and permission level, and Kore's `Message`, `Json` and `BlockLocation` parameter types besides Script API's.
 
-So far there are the `chatSend`, `playerBreakBlock`, `playerPlaceBlock`, `playerSpawn`, `playerLoad` and `playerLeave` events, `system.run`, `runTimeout`, `runInterval`, `waitTicks` and `runJob`, the world's scoreboard, commands, players' flight component and screen display, and players' and blocks' basics, kicking, opping and tags included. [`@kore-bds/core`'s README](https://www.npmjs.com/package/@kore-bds/core) lists them all.
+So far there are the `chatSend`, `playerBreakBlock`, `playerPlaceBlock`, `playerSpawn`, `playerLoad` and `playerLeave` events, `system.run`, `runTimeout`, `runInterval`, `waitTicks` and `runJob`, the world's scoreboard, commands, players' flight component and screen display, and players' and blocks' basics, kicking, opping and tags included. [`@kore-bds/core`'s README](packages/@kore-bds/core/README.md) lists them all.
 
 What administers the server comes from `@kore-bds/admin`, as Script API's `@minecraft/server-admin`, under one `server` object. So far that's `server.beforeEvents.asyncPlayerJoin`, which has each player wait at the door, signed in but before the resource packs, until every plugin's promise settles, and lets a plugin turn them away with a reason. With `allow-player-joining=false` in `server.properties`, only players a plugin lets in come in:
 

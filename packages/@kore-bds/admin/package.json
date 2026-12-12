@@ -1,0 +1,31 @@
+{
+	"name": "@kore-bds/admin",
+	"description": "Typings for Kore's server administration API, shaped after Script API's @minecraft/server-admin",
+	"version": "1.0.0",
+	"types": "./index.d.ts",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/KoreMC/kore.git",
+		"directory": "packages/@kore-bds/admin"
+	},
+	"homepage": "https://github.com/KoreMC/kore/tree/main/packages/@kore-bds/admin#readme",
+	"files": [
+		"index.d.ts",
+		"README.md"
+	],
+	"keywords": [
+		"kore",
+		"minecraft",
+		"bedrock",
+		"plugins",
+		"script-api",
+		"admin"
+	],
+	"publishConfig": {
+		"access": "public"
+	},
+	"peerDependencies": {
+		"@kore-bds/core": "^1.0.0"
+	},
+	"license": "MIT"
+}
