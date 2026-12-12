@@ -50,7 +50,9 @@ class MobSpawnersTest {
         assertTrue(world.mobs.isEmpty())
 
         assertTrue(world.setMobSpawnerMob(at, "minecraft:pig"))
-        assertEquals("minecraft:pig", world.mobSpawnerShown(at)?.getString("EntityIdentifier"))
+        val shown = assertNotNull(world.mobSpawnerShown(at))
+        assertEquals("minecraft:pig", shown.getString("EntityIdentifier"))
+        assertEquals(listOf(at.x, at.y, at.z), listOf("x", "y", "z").map(shown::getInt), "the client's told where it is, or draws no mob in it")
         assertFalse(world.setMobSpawnerMob(at.side(Face.UP), "minecraft:pig"), "there's no spawner there")
     }
 

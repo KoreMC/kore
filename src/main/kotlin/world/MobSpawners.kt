@@ -139,8 +139,12 @@ fun FlatWorld.setMobSpawnerMob(pos: BlockPos, type: String): Boolean {
     return true
 }
 
-/** What the monster spawner at [pos] shows clients, its whole block entity, as BDS sends it, if there's one there. */
-fun FlatWorld.mobSpawnerShown(pos: BlockPos): NbtMap? = mobSpawners[pos]?.data()
+/**
+ * What the monster spawner at [pos] shows clients, if there's one there:
+ * its whole block entity, as BDS sends it, with where it is, without which
+ * the client draws no mob in it.
+ */
+fun FlatWorld.mobSpawnerShown(pos: BlockPos): NbtMap? = mobSpawners[pos]?.data()?.toBuilder()?.putInt("x", pos.x)?.putInt("y", pos.y)?.putInt("z", pos.z)?.build()
 
 /** Whether a survival or adventure player's eyes, of [players], are within [range] of the block's middle: anywhere, for a negative range. */
 private fun playerWithin(pos: BlockPos, range: Int, players: List<Vec3>): Boolean {
