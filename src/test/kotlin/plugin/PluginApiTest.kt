@@ -778,6 +778,32 @@ class PluginApiTest {
     }
 
     @Test
+    fun `system waitTicks resolves after the ticks it's given, and waits at least one`() {
+        val plugins = load(
+            "waits" to """
+                import { system, world } from '@kore-bds/core';
+                const caught = (attempt) => { try { attempt(); return 'none'; } catch (e) { return e.constructor.name; } };
+                world.afterEvents.playerSpawn.subscribe(async () => {
+                    world.sendMessage('start ' + system.currentTick + ' ' + caught(() => system.waitTicks(0)) + ' ' + caught(() => system.waitTicks()));
+                    await system.waitTicks(1);
+                    world.sendMessage('one ' + system.currentTick);
+                    await system.waitTicks(3);
+                    world.sendMessage('three more ' + system.currentTick);
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+        assertEquals(listOf("start 0 TypeError TypeError"), told())
+        plugins.tick()
+        assertEquals(listOf("start 0 TypeError TypeError", "one 1"), told())
+        repeat(2) { plugins.tick() }
+        assertEquals(2, told().size)
+        plugins.tick()
+        assertEquals(listOf("start 0 TypeError TypeError", "one 1", "three more 4"), told())
+    }
+
+    @Test
     fun `plugins hear a player loaded, with the player`() {
         val plugins = load(
             "loads" to """

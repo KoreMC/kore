@@ -222,6 +222,7 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- `system.waitTicks` for plugins, as Script API's: a promise that resolves that many ticks on
 - `player.onScreenDisplay` for plugins, as Script API's: titles with subtitles and their times, the subtitle updated,
   the action bar, and parts of the HUD hidden and put back, with which a plugin has hidden. Kore's own `clearTitle()` and
   `resetTitle()` take the title off, as `/title` does, and its `setPopup`, `setJukeboxPopup`, `setTip` and `setToast`

@@ -287,6 +287,13 @@
         clearRun(runId) {
             runs.delete(runId);
         }
+
+        /** A promise that resolves [count] ticks from now, at least one. */
+        waitTicks(count) {
+            const delay = ticks(count, "ticks");
+            if (delay < 1) throw new TypeError("waitTicks waits at least 1 tick");
+            return new Promise((resolve) => schedule(resolve, delay, 0));
+        }
     }
 
     const system = new System(making);
