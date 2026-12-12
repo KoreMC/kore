@@ -2521,29 +2521,30 @@ class SessionTest {
     @Test
     fun `a plugin's sidebar is an objective of its own, its lines fake players, sending only the lines that change`() {
         spawn()
-        fun display(title: String) = SetDisplayObjectivePacket("sidebar", "kore:sidebar", title, "dummy", 0).encode().toList()
-        fun line(id: Long, score: Int, name: String) = ScoreEntry.FakePlayer(id, "kore:sidebar", score, name)
-        fun off(id: Long) = ScoreEntry.Remove(id, "kore:sidebar")
+        val base = 1L shl 40
+        fun display(title: String) = SetDisplayObjectivePacket("sidebar", "kore_sidebar", title, "dummy", 0).encode().toList()
+        fun line(id: Long, score: Int, name: String) = ScoreEntry.FakePlayer(id, "kore_sidebar", score, name)
+        fun off(id: Long) = ScoreEntry.Remove(id, "kore_sidebar")
         fun scores(vararg entries: ScoreEntry) = SetScore(entries.toList()).encode().toList()
-        val removed = RemoveObjectivePacket("kore:sidebar").encode().toList()
+        val removed = RemoveObjectivePacket("kore_sidebar").encode().toList()
 
         session.setSidebar(Sidebar("Mistvale", listOf("Coins: 120", "", "")))
         assertEquals(
-            listOf(display("Mistvale"), scores(line(-1, 1, "Coins: 120"), line(-2, 2, ""), line(-3, 3, "§2"))),
+            listOf(display("Mistvale"), scores(line(base + 1, 1, "Coins: 120"), line(base + 2, 2, "§1"), line(base + 3, 3, "§2"))),
             receivedPackets().map { it.toList() },
-            "a blank line like one above has a hidden colour code after it",
+            "a blank line has a hidden colour code, as no line's name is empty",
         )
 
         session.setSidebar(Sidebar("Mistvale", listOf("Coins: 125", "", "")))
         session.setSidebar(Sidebar("Mistvale", listOf("Coins: 125", "")))
         session.setSidebar(Sidebar("Mistvale", listOf("Coins: 125", "", "site")))
         assertEquals(
-            listOf(scores(off(-1), line(-4, 1, "Coins: 125")), scores(off(-3)), scores(line(-5, 3, "site"))),
+            listOf(scores(off(base + 1), line(base + 4, 1, "Coins: 125")), scores(off(base + 3)), scores(line(base + 5, 3, "site"))),
             receivedPackets().map { it.toList() },
         )
 
         session.setSidebar(Sidebar("Mistvale 2", listOf("Coins: 125")))
-        assertEquals(listOf(removed, display("Mistvale 2"), scores(line(-6, 1, "Coins: 125"))), receivedPackets().map { it.toList() }, "a new title is a new objective")
+        assertEquals(listOf(removed, display("Mistvale 2"), scores(line(base + 6, 1, "Coins: 125"))), receivedPackets().map { it.toList() }, "a new title is a new objective")
 
         session.setSidebar(null)
         session.setSidebar(null)

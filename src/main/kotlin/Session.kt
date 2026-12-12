@@ -1132,7 +1132,10 @@ private const val SERVER_FULL = "disconnectionScreen.serverFull"
 private const val BAR_OVERLAY = 0
 
 /** Plugins' sidebars' objective, which only its player is sent, in the sidebar, with the only criteria Bedrock has. */
-private const val SIDEBAR = "kore:sidebar"
+private const val SIDEBAR = "kore_sidebar"
+
+/** Where sidebars' lines' scoreboard IDs count up from. */
+private const val FIRST_LINE_ID = 1L shl 40
 private const val SIDEBAR_SLOT = "sidebar"
 private const val DUMMY_CRITERIA = "dummy"
 
@@ -5899,8 +5902,8 @@ class Session(
     private var sidebarSent = false
     private val sidebarIds = mutableListOf<Long>()
 
-    /** The scoreboard IDs of sidebars' lines, counted down from -1, as the world's scoreboard counts its own up from 0. */
-    private var lastLineId = 0L
+    /** The scoreboard IDs of sidebars' lines, counted up from far past the world's scoreboard's, as -1 is the client's for none. */
+    private var lastLineId = FIRST_LINE_ID
 
     override fun setSidebar(sidebar: Sidebar?) {
         val shown = this.sidebar.takeIf { sidebarSent }
@@ -5926,7 +5929,7 @@ class Session(
     private fun showSidebar(sidebar: Sidebar, again: Boolean) {
         sidebarIds.clear()
         val lines = lineNames(sidebar.lines).mapIndexed { at, name ->
-            ScoreEntry.FakePlayer(--lastLineId, SIDEBAR, at + 1, name).also { sidebarIds += it.scoreboardId }
+            ScoreEntry.FakePlayer(++lastLineId, SIDEBAR, at + 1, name).also { sidebarIds += it.scoreboardId }
         }
         sidebarSent = true
         tell(
@@ -5947,7 +5950,7 @@ class Session(
             if (was.getOrNull(at) == now.getOrNull(at)) continue
             if (at < was.size) entries += ScoreEntry.Remove(sidebarIds[at], SIDEBAR)
             if (at < now.size) {
-                val line = ScoreEntry.FakePlayer(--lastLineId, SIDEBAR, at + 1, now[at])
+                val line = ScoreEntry.FakePlayer(++lastLineId, SIDEBAR, at + 1, now[at])
                 if (at < sidebarIds.size) sidebarIds[at] = line.scoreboardId else sidebarIds += line.scoreboardId
                 entries += line
             }
@@ -5956,12 +5959,16 @@ class Session(
         if (entries.isNotEmpty()) tell(SetScore(entries))
     }
 
-    /** [lines] as their fake players' names, each different, as the client needs: a line like one above has hidden colour codes after it. */
+    /**
+     * [lines] as their fake players' names, each different and none empty,
+     * as the client needs: a blank line, or one like a line above, has
+     * hidden colour codes after it.
+     */
     private fun lineNames(lines: List<String>): List<String> {
         val seen = mutableSetOf<String>()
         return lines.mapIndexed { at, line ->
-            var name = line
             var code = at
+            var name = line.ifEmpty { "§" + HIDDEN_CODES[code++ % HIDDEN_CODES.length] }
             while (!seen.add(name)) name += "§" + HIDDEN_CODES[code++ % HIDDEN_CODES.length]
             name
         }

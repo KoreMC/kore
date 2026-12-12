@@ -6,9 +6,9 @@ private const val SET_SCORE = 108
 
 /**
  * Scores set on objectives, or taken off them. Since 26.70 each entry
- * says what it is, so one packet can take scores off and set others. It
- * says so twice, as [PlayerList]'s entries do: as a variant, its place in
- * Mojang's list, then as its action, which here numbers them the same.
+ * says what it is, so one packet can take scores off and set others: as a
+ * variant, its place in Mojang's list, then by name, as gophertunnel,
+ * which knows 26.70, writes them.
  */
 data class SetScore(val entries: List<ScoreEntry>) : ServerPacket {
     override val id get() = SET_SCORE
@@ -16,7 +16,7 @@ data class SetScore(val entries: List<ScoreEntry>) : ServerPacket {
     override fun encodeBody(out: ByteBuf) {
         out.writeVarUInt(entries.size)
         for (entry in entries) {
-            out.writeVarUInt(entry.kind).writeByte(entry.kind)
+            out.writeVarUInt(entry.kind).writeString(KINDS[entry.kind])
             out.writeVarLong(entry.scoreboardId)
             when (entry) {
                 // Only off this objective, which is optional, so it's there: with none, off every one.
@@ -24,6 +24,10 @@ data class SetScore(val entries: List<ScoreEntry>) : ServerPacket {
                 is ScoreEntry.FakePlayer -> out.writeString(entry.objective).writeIntLE(entry.score).writeString(entry.name)
             }
         }
+    }
+
+    private companion object {
+        val KINDS = listOf("remove", "changeplayer", "changeentity", "changefakeplayer")
     }
 }
 
