@@ -1125,6 +1125,17 @@ private const val SERVER_FULL = "disconnectionScreen.serverFull"
 
 /** A plugin's boss bar is one smooth bar, the progress overlay: the notched ones aren't Script API's or needed yet. */
 private const val BAR_OVERLAY = 0
+
+/** What plugins' boss bars' entities are: a mob the client has, with no sounds of its own while it stands still. */
+private const val BAR_ENTITY = "minecraft:creeper"
+
+/** A boss bar's entity's health, full and least: its bar's progress, out of 100. */
+private const val BAR_MOST = 100f
+private const val BAR_LEAST = 0.001f
+
+/** How far under the bottom of the world a boss bar's entity is kept, out of sight, and how far the player goes before it follows. */
+private const val BAR_DEPTH = 10
+private const val BAR_FOLLOW = 8f
 /** The device a player plays on, when their client doesn't say. */
 private const val UNKNOWN_PLATFORM = -1
 
@@ -5786,31 +5797,86 @@ class Session(
     override val bossBars: Map<String, BossBar> get() = shownBars
 
     /**
-     * The entity ID each of plugins' boss bars is shown on: an ID of the
-     * world's no entity has, which the client is never sent an entity for.
+     * The entity each of plugins' boss bars the client has is shown on, by
+     * the bar's ID: the client only draws a bar for an entity it knows, so
+     * each has one of its own, too small to see, silent and still, under the
+     * world beneath the player, where [tickBossBars] keeps it.
      */
     private val barEntities = mutableMapOf<String, Long>()
 
+    /** Where the bars' entities were last put. */
+    private var barsAt: Vec3? = null
+
     override fun setBossBar(id: String, bar: BossBar?) {
         val shown = shownBars[id]
-        if (bar == null && shown == null) return
         if (bar == null) shownBars.remove(id) else shownBars[id] = bar
-        val entity = if (bar == null) barEntities.remove(id)!! else barEntities.getOrPut(id) { world.newEntityId() }
-        fun event(type: Int, of: BossBar) = BossEventPacket(ProtocolTypes.ActorUniqueID(entity), type, of.title, of.title, of.progress / 100f, of.color, BAR_OVERLAY)
+        // A bar set before the player's in the game goes to them once they are.
+        if (!isInGame) return
+        val entity = barEntities[id]
         val update = ProtocolEnums.BossEventUpdateType
         when {
-            bar == null -> if (shown != null) tell(event(update.REMOVE, shown))
-            shown == null -> tell(event(update.ADD, bar))
+            bar == null -> if (entity != null && shown != null) {
+                barEntities.remove(id)
+                tell(barEvent(entity, update.REMOVE, shown), RemoveActor(entity))
+            }
+            entity == null -> showBar(id, bar)
+            shown == null -> return
             // Only what changed, as each update the client takes is one thing about the bar.
             else -> tell(
                 *listOfNotNull(
-                    event(update.UPDATE_NAME, bar).takeIf { bar.title != shown.title },
-                    event(update.UPDATE_PERCENT, bar).takeIf { bar.progress != shown.progress },
-                    event(update.UPDATE_STYLE, bar).takeIf { bar.color != shown.color },
+                    barEvent(entity, update.UPDATE_NAME, bar).takeIf { bar.title != shown.title },
+                    barHealth(entity, bar).takeIf { bar.progress != shown.progress },
+                    barEvent(entity, update.UPDATE_PERCENT, bar).takeIf { bar.progress != shown.progress },
+                    barEvent(entity, update.UPDATE_STYLE, bar).takeIf { bar.color != shown.color },
                 ).toTypedArray(),
             )
         }
     }
+
+    /** Sends the client [bar] on an entity of its own, which the bar's ADD must come after. */
+    private fun showBar(id: String, bar: BossBar) {
+        val entity = world.newEntityId()
+        barEntities[id] = entity
+        val at = barSpot().also { barsAt = it }
+        tell(
+            AddMob(
+                entity, BAR_ENTITY, at, Vec3(0f, 0f, 0f), 0f, barHealthOf(bar), BAR_MOST,
+                // No gravity, collision or walking: it hangs where it's put, and with no AI and silent it neither moves nor makes a sound.
+                flags = setOf(ActorFlag.INVISIBLE, ActorFlag.NO_AI, ActorFlag.SILENT),
+                scale = 0f, width = 0f, height = 0f, colour = null, properties = emptyList(),
+                extra = listOf(StringItem(ActorDataId.NAME, bar.title)),
+            ),
+            barEvent(entity, ProtocolEnums.BossEventUpdateType.ADD, bar),
+        )
+    }
+
+    /**
+     * Sends the bars set before the player was in the game, and keeps the
+     * bars' entities under them, as the client lets a bar go once its entity
+     * is too far away.
+     */
+    internal fun tickBossBars() {
+        if (!isInGame) return
+        for ((id, bar) in shownBars) if (id !in barEntities) showBar(id, bar)
+        if (barEntities.isEmpty()) return
+        val at = barSpot()
+        val last = barsAt
+        if (last != null && (at.x - last.x) * (at.x - last.x) + (at.z - last.z) * (at.z - last.z) < BAR_FOLLOW * BAR_FOLLOW) return
+        barsAt = at
+        tell(*barEntities.values.map { MoveActorAbsolute(it, at, onGround = false, teleport = true) }.toTypedArray())
+    }
+
+    private fun barSpot() = Vec3(position.x, (MIN_Y - BAR_DEPTH).toFloat(), position.z)
+
+    private fun barEvent(entity: Long, type: Int, bar: BossBar) =
+        BossEventPacket(ProtocolTypes.ActorUniqueID(entity), type, bar.title, bar.title, bar.progress / 100f, bar.color, BAR_OVERLAY)
+
+    /** The client fills a bar from its entity's health, which goes out before the bar's percent. */
+    private fun barHealth(entity: Long, bar: BossBar) =
+        UpdateAttributes(entity, listOf(Attribute("minecraft:health", 0f, BAR_MOST, barHealthOf(bar), BAR_MOST)))
+
+    // Never none at all, so the client never takes the entity for dead.
+    private fun barHealthOf(bar: BossBar) = bar.progress.coerceAtLeast(BAR_LEAST)
 
     override fun setHudVisibility(hide: Boolean, elements: List<Int>) {
         if (elements.isEmpty()) return
@@ -8549,6 +8615,7 @@ class Sessions(
         sessions.values.tickPower(game)
         sessions.values.forEach { it.tickHealth() }
         sessions.values.forEach { it.tickEffects() }
+        sessions.values.forEach { it.tickBossBars() }
         sessions.values.tickBeacons(game)
         game.world.tickOrbs(sessions.values.mapNotNull { it.orbTarget })
         sessions.values.flyProjectiles(game)

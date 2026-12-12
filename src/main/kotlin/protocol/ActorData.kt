@@ -124,6 +124,10 @@ enum class ActorFlag(val bit: Int) {
     INVISIBLE(5),
     SHOW_NAME(14),
     ALWAYS_SHOW_NAME(15),
+    /** A mob that stands still, as the client neither moves nor animates it. */
+    NO_AI(16),
+    /** An actor that makes no sound. */
+    SILENT(17),
     CAN_CLIMB(19),
     CAN_WALK(22),
     /** A sheep with its wool sheared off. */

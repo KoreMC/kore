@@ -151,8 +151,10 @@ import org.koremc.plugin.NOT_ALLOWED_TO_JOIN
 import org.koremc.plugin.ScreenText
 import org.koremc.plugin.TitleTimes
 import org.koremc.protocol.Ability
+import org.koremc.protocol.AddMob
 import org.koremc.protocol.BossEventPacket
 import org.koremc.protocol.Disconnect
+import org.koremc.protocol.MoveActorAbsolute
 import org.koremc.protocol.PermissionLevel
 import org.koremc.protocol.ProtocolEnums
 import org.koremc.protocol.ProtocolTypes
@@ -2462,34 +2464,65 @@ class SessionTest {
     }
 
     @Test
-    fun `plugins' boss bars each go on an entity ID no entity has, change only what changed, and go`() {
+    fun `plugins' boss bars each go on a hidden, silent, still entity of their own, change only what changed, and go`() {
         spawn()
         // The world's next two entity IDs, which the bars take, as no entity is made in between.
         val raidId = world.newEntityId() + 1
-        val eventId = raidId + 1
+        val xpId = raidId + 1
         fun event(on: Long, type: Int, title: String, progress: Float, color: Int) =
             BossEventPacket(ProtocolTypes.ActorUniqueID(on), type, title, title, progress, color, 0).encode().toList()
+        fun entity(on: Long, title: String, health: Float) = AddMob(
+            on, "minecraft:creeper", Vec3(session.position.x, -74f, session.position.z), Vec3(0f, 0f, 0f), 0f, health, 100f,
+            flags = setOf(ActorFlag.INVISIBLE, ActorFlag.NO_AI, ActorFlag.SILENT), scale = 0f, width = 0f, height = 0f, colour = null,
+            properties = emptyList(), extra = listOf(StringItem(ActorDataId.NAME, title)),
+        ).encode().toList()
+        fun health(on: Long, value: Float) = UpdateAttributes(on, listOf(Attribute("minecraft:health", 0f, 100f, value, 100f))).encode().toList()
         val update = ProtocolEnums.BossEventUpdateType
 
         session.setBossBar("raid", BossBar("Raid", 100f, 2))
-        session.setBossBar("event", BossBar("Double XP", 75f, 4))
-        assertEquals(listOf(event(raidId, update.ADD, "Raid", 1f, 2), event(eventId, update.ADD, "Double XP", 0.75f, 4)), receivedPackets().map { it.toList() })
+        session.setBossBar("xp", BossBar("Double XP", 75f, 4))
+        assertEquals(
+            listOf(entity(raidId, "Raid", 100f), event(raidId, update.ADD, "Raid", 1f, 2), entity(xpId, "Double XP", 75f), event(xpId, update.ADD, "Double XP", 0.75f, 4)),
+            receivedPackets().map { it.toList() },
+        )
 
         session.setBossBar("raid", BossBar("Raid", 40f, 2))
         session.setBossBar("raid", BossBar("Wave 2", 40f, 1))
         assertEquals(
-            listOf(event(raidId, update.UPDATE_PERCENT, "Raid", 0.4f, 2), event(raidId, update.UPDATE_NAME, "Wave 2", 0.4f, 1), event(raidId, update.UPDATE_STYLE, "Wave 2", 0.4f, 1)),
+            listOf(
+                health(raidId, 40f), event(raidId, update.UPDATE_PERCENT, "Raid", 0.4f, 2),
+                event(raidId, update.UPDATE_NAME, "Wave 2", 0.4f, 1), event(raidId, update.UPDATE_STYLE, "Wave 2", 0.4f, 1),
+            ),
             receivedPackets().map { it.toList() },
         )
-        assertEquals(listOf("raid", "event"), session.bossBars.keys.toList())
+        assertEquals(listOf("raid", "xp"), session.bossBars.keys.toList())
+
+        session.tickBossBars()
+        assertEquals(emptyList(), receivedPackets(), "the entities stay put while the player hasn't gone far")
+        session.teleport(Vec3(100f, 10f, 50f), 0f, 0f)
+        sent.clear()
+        session.tickBossBars()
+        assertEquals(
+            listOf(raidId, xpId).map { MoveActorAbsolute(it, Vec3(100f, -74f, 50f), onGround = false, teleport = true).encode().toList() },
+            receivedPackets().map { it.toList() },
+        )
 
         session.setBossBar("raid", null)
         session.setBossBar("raid", null)
-        assertEquals(listOf(event(raidId, update.REMOVE, "Wave 2", 0.4f, 1)), receivedPackets().map { it.toList() })
-        assertEquals(listOf("event"), session.bossBars.keys.toList())
+        assertEquals(listOf(event(raidId, update.REMOVE, "Wave 2", 0.4f, 1), RemoveActor(raidId).encode().toList()), receivedPackets().map { it.toList() })
+        assertEquals(listOf("xp"), session.bossBars.keys.toList())
+    }
 
-        session.setBossBar("raid", BossBar("Raid again", 100f, 2))
-        assertEquals(listOf(event(eventId + 1, update.ADD, "Raid again", 1f, 2)), receivedPackets().map { it.toList() }, "a bar shown again takes a new ID")
+    @Test
+    fun `a boss bar set before the player's in the game goes to them once they are`() {
+        loadWorld()
+        session.setBossBar("early", BossBar("Early", 50f, 0))
+        session.tickBossBars()
+        clientSends(requestChunkRadius(radius = 2, maxRadius = 2))
+        clientSends(setLocalPlayerAsInitialised(runtimeId = 7))
+        sent.clear()
+        session.tickBossBars()
+        assertEquals(listOf(13, 74), receivedPackets().map { it[0].toInt() }, "its entity, then the bar")
     }
 
     @Test
