@@ -798,6 +798,9 @@ private const val INTERACT_SWING = "interact"
 private const val OMINOUS_ITEM_WIDTH = 0.6f
 private const val OMINOUS_ITEM_HEIGHT = 1.8f
 
+/** What a respawn anchor's death message blames, as BDS's names it: "[Intentional Game Design]". */
+private const val BAD_RESPAWN_POINT_LINK = "%death.attack.badRespawnPoint.link"
+
 /** How often the brush's sound plays, at most, for one player brushing. */
 private const val BRUSH_SOUND_TICKS = 8
 
@@ -5398,7 +5401,15 @@ class Session(
             Difficulty.NORMAL -> base
             Difficulty.HARD -> base * 1.5f
         }
-        if (damage > 0f) hurt(damage, DamageCause.EXPLOSION, by = lighter.takeIf { by == null }, killer = by?.let { "%entity.${it.kind.entity.removePrefix("minecraft:")}.name" })
+        if (damage > 0f) {
+            val killer = by?.let { "%entity.${it.kind.entity.removePrefix("minecraft:")}.name" }
+            when {
+                killer != null || lighter != null -> hurt(damage, DamageCause.EXPLOSION, by = lighter.takeIf { by == null }, killer = killer)
+                // A block going off, a respawn anchor's, is the game's design, as BDS's message puts it.
+                blast.byBlock -> hurt(damage, DamageCause.BAD_RESPAWN_POINT, killer = BAD_RESPAWN_POINT_LINK)
+                else -> hurt(damage, DamageCause.BLAST)
+            }
+        }
         if (flying && gameMode == GameMode.CREATIVE) return
         val push = awayFrom(eyes(), blast.at, impact)
         send(SetActorMotion(entityId, Vec3(delta.x + push.x, delta.y + push.y, delta.z + push.z)))

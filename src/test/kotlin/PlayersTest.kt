@@ -1,5 +1,7 @@
 package org.koremc
 
+import org.koremc.world.ANCHOR_BLAST
+import org.koremc.world.Blast
 import io.netty.buffer.ByteBuf
 import io.netty.buffer.ByteBufUtil
 import io.netty.buffer.Unpooled
@@ -1286,6 +1288,25 @@ class PlayersTest {
         assertTrue(alex.session.dead)
         val slain = Text(Text.TRANSLATION, "%death.attack.player", parameters = listOf("Alex", "Steve"), needsTranslation = true)
         assertTrue(steve.received().any { it.contentEquals(slain.encode()) })
+    }
+
+    @Test
+    fun `a player a respawn anchor kills was killed by the game's design, as BDS says, and one TNT nobody lit kills blew up`() {
+        val steve = Client(1, "Steve", "1111")
+        val alex = Client(2, "Alex", "2222")
+        tick()
+        steve.received()
+
+        alex.session.vitals.health = 1f
+        alex.session.blownUpBy(Blast(alex.session.feet, ANCHOR_BLAST, fire = true, breaks = true, byBlock = true), null)
+        assertTrue(alex.session.dead)
+        val anchored = Text(Text.TRANSLATION, "%death.attack.badRespawnPoint.message", parameters = listOf("Alex", "%death.attack.badRespawnPoint.link"), needsTranslation = true)
+        assertTrue(steve.received().any { it.contentEquals(anchored.encode()) })
+
+        steve.session.vitals.health = 1f
+        steve.session.blownUpBy(Blast(steve.session.feet, 4f, fire = false, breaks = true, tnt = true), null)
+        val blew = Text(Text.TRANSLATION, "%death.attack.explosion", parameters = listOf("Steve"), needsTranslation = true)
+        assertTrue(alex.received().any { it.contentEquals(blew.encode()) })
     }
 
     @Test
