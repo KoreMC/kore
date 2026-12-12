@@ -49,6 +49,11 @@
         ProgressBar: 7, Hunger: 8, AirBubbles: 9, HorseHealth: 10, StatusEffects: 11, ItemText: 12,
     });
     const HudVisibility = Object.freeze({ Hide: 0, Reset: 1 });
+    // In the order the client numbers them, from pink, 0, to white, 7.
+    const BossBarColor = Object.freeze({
+        Pink: "Pink", Blue: "Blue", Red: "Red", Green: "Green", Yellow: "Yellow", Purple: "Purple", RebeccaPurple: "RebeccaPurple", White: "White",
+    });
+    const BAR_COLORS = Object.values(BossBarColor);
     const ALL_HUD = Object.values(HudElement);
     const CommandSource = Object.freeze({ Entity: "Entity", Server: "Server" });
     const CommandErrorReason = Object.freeze({
@@ -80,7 +85,11 @@
     const InvalidEntityError = error("InvalidEntityError");
     const LocationOutOfWorldBoundariesError = error("LocationOutOfWorldBoundariesError");
     const ArgumentOutOfBoundsError = error("ArgumentOutOfBoundsError");
-    const errors = { WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError, InvalidEntityError, LocationOutOfWorldBoundariesError, ArgumentOutOfBoundsError };
+    const InvalidBossBarError = error("InvalidBossBarError");
+    const errors = {
+        WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError, InvalidEntityError, LocationOutOfWorldBoundariesError,
+        ArgumentOutOfBoundsError, InvalidBossBarError,
+    };
 
     /** A command, or an enum, that can't be registered, and why, by one of CommandErrorReason. */
     class CommandError extends Error {
@@ -513,9 +522,70 @@
         return text;
     }
 
+    function barColor(color) {
+        const number = BAR_COLORS.indexOf(color);
+        if (number < 0) throw new TypeError(`${String(color)} isn't a BossBarColor`);
+        return number;
+    }
+
+    function barTitle(title) {
+        if (typeof title !== "string") throw new TypeError("A boss bar's title is plain text");
+        return title;
+    }
+
+    function barProgress(progress) {
+        if (typeof progress !== "number") throw new TypeError("A boss bar's progress is a number, from 0 to 100");
+        return progress;
+    }
+
+    /** The boss bar at the top of a player's screen: setting its title, progress or color changes it at once. */
+    class BossBar {
+        #id;
+
+        constructor(key, id) {
+            made(key);
+            this.#id = id;
+        }
+
+        #shown() {
+            const bar = call("player.bossBar", this.#id);
+            if (bar === null) throw new InvalidBossBarError("The player's boss bar has been taken away");
+            return bar;
+        }
+
+        get isValid() {
+            return call("player.valid", this.#id) && call("player.bossBar", this.#id) !== null;
+        }
+
+        get title() {
+            return this.#shown().title;
+        }
+
+        set title(title) {
+            call("player.changeBossBar", this.#id, "title", barTitle(title));
+        }
+
+        get progress() {
+            return this.#shown().progress;
+        }
+
+        set progress(progress) {
+            call("player.changeBossBar", this.#id, "progress", barProgress(progress));
+        }
+
+        get color() {
+            return BAR_COLORS[this.#shown().color];
+        }
+
+        set color(color) {
+            call("player.changeBossBar", this.#id, "color", barColor(color));
+        }
+    }
+
     /** What a player sees on their screen, over the world: titles, the action bar and the HUD. */
     class ScreenDisplay {
         #id;
+        #bar;
 
         constructor(key, id) {
             made(key);
@@ -564,6 +634,29 @@
         /** Kore's own: a toast sliding in at the top of the screen, [title] over [message]. */
         setToast(title, message) {
             call("player.toast", this.#id, plain(title, "A toast's title"), plain(message, "A toast's message"));
+        }
+
+        /** Kore's own: shows a boss bar at the top of their screen, in place of the one they had. */
+        setBossBar(options) {
+            if (options === null || typeof options !== "object") throw new TypeError("setBossBar takes { title, progress, color }");
+            const { title, progress = 100, color = BossBarColor.Purple } = options;
+            call("player.setBossBar", this.#id, barTitle(title), barProgress(progress), barColor(color));
+            return this.#boss();
+        }
+
+        /** Kore's own: the boss bar at the top of their screen, or undefined for none. */
+        getBossBar() {
+            return call("player.bossBar", this.#id) === null ? undefined : this.#boss();
+        }
+
+        /** Kore's own: takes their boss bar away. */
+        removeBossBar() {
+            call("player.removeBossBar", this.#id);
+        }
+
+        #boss() {
+            this.#bar ??= new BossBar(making, this.#id);
+            return this.#bar;
         }
 
         /** Kore's own: takes the title off their screen. */
@@ -1014,12 +1107,12 @@
     const core = Object.freeze({
         Difficulty, Experiment, FlatPreset, GameMode, Generator,
         CommandErrorReason, CommandParamType, CommandPermissionLevel, CommandSource, CommandStatus, EntityComponentTypes,
-        HudElement, HudVisibility,
-        EntityComponent, EntityFlightComponent, ScreenDisplay,
+        BossBarColor, HudElement, HudVisibility,
+        BossBar, EntityComponent, EntityFlightComponent, ScreenDisplay,
         Block, BlockPermutation, BlockType, Dimension, EntityType, ItemType, Player, World, WorldEventSignal,
         CommandError, CommandRegistry,
         StartupBeforeEventSignal, StartupEvent, System, SystemBeforeEvents, WorldRegistry,
-        ArgumentOutOfBoundsError, InvalidEntityError, LocationOutOfWorldBoundariesError,
+        ArgumentOutOfBoundsError, InvalidBossBarError, InvalidEntityError, LocationOutOfWorldBoundariesError,
         WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError,
         system, world,
     });

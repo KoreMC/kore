@@ -143,6 +143,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import org.koremc.plugin.BossBar
 import org.koremc.plugin.JOIN_TIMED_OUT
 import org.koremc.plugin.JOIN_TIMEOUT_TICKS
 import org.koremc.plugin.JoinGate
@@ -150,8 +151,11 @@ import org.koremc.plugin.NOT_ALLOWED_TO_JOIN
 import org.koremc.plugin.ScreenText
 import org.koremc.plugin.TitleTimes
 import org.koremc.protocol.Ability
+import org.koremc.protocol.BossEventPacket
 import org.koremc.protocol.Disconnect
 import org.koremc.protocol.PermissionLevel
+import org.koremc.protocol.ProtocolEnums
+import org.koremc.protocol.ProtocolTypes
 import org.koremc.protocol.SetHud
 import org.koremc.protocol.SetTitle
 import org.koremc.protocol.ToastRequestPacket
@@ -2455,6 +2459,30 @@ class SessionTest {
             receivedPackets().map { it.toList() },
         )
         assertFailsWith<IllegalArgumentException> { session.showHudText(Text.CHAT, "not over the hotbar") }
+    }
+
+    @Test
+    fun `a plugin's boss bar goes on the player's own entity, changes only what changed, and goes`() {
+        spawn()
+        sent.clear()
+        fun event(type: Int, title: String, progress: Float, color: Int) =
+            BossEventPacket(ProtocolTypes.ActorUniqueID(7), type, title, title, progress, color, 0).encode().toList()
+        val update = ProtocolEnums.BossEventUpdateType
+
+        session.setBossBar(BossBar("Raid", 100f, 2))
+        assertEquals(listOf(event(update.ADD, "Raid", 1f, 2)), receivedPackets().map { it.toList() })
+
+        session.setBossBar(BossBar("Raid", 40f, 2))
+        session.setBossBar(BossBar("Wave 2", 40f, 1))
+        assertEquals(
+            listOf(event(update.UPDATE_PERCENT, "Raid", 0.4f, 2), event(update.UPDATE_NAME, "Wave 2", 0.4f, 1), event(update.UPDATE_STYLE, "Wave 2", 0.4f, 1)),
+            receivedPackets().map { it.toList() },
+        )
+
+        session.setBossBar(null)
+        session.setBossBar(null)
+        assertEquals(listOf(event(update.REMOVE, "Wave 2", 0.4f, 1)), receivedPackets().map { it.toList() })
+        assertNull(session.bossBar)
     }
 
     @Test

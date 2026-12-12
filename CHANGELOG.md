@@ -225,7 +225,9 @@ Each release, newest first, with the client version it's for. What's done since 
 - `player.onScreenDisplay` for plugins, as Script API's: titles with subtitles and their times, the subtitle updated,
   the action bar, and parts of the HUD hidden and put back, with which a plugin has hidden. Kore's own `clearTitle()` and
   `resetTitle()` take the title off, as `/title` does, and its `setPopup`, `setJukeboxPopup`, `setTip` and `setToast`
-  show the client's other text, over the hotbar and in toasts
+  show the client's other text, over the hotbar and in toasts. A player's boss bar is Kore's own too: `setBossBar` gives back
+  a bar whose title, progress, from 0 to 100, and colour change it at once, shown on the player's own entity, so one at a
+  time
 - `@kore-bds/admin`, what administers the server, as Script API's `@minecraft/server-admin`, under one `server`
   object, starting with `server.beforeEvents.asyncPlayerJoin`: a signed-in player waits at the door, before the resource
   packs, until every plugin's promise settles, and a plugin can turn them away with a reason. A subscriber that throws,

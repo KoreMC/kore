@@ -663,8 +663,11 @@ import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
+import org.koremc.plugin.BossBar
 import org.koremc.plugin.ScreenText
 import org.koremc.plugin.TitleTimes
+import org.koremc.protocol.BossEventPacket
+import org.koremc.protocol.ProtocolEnums
 import org.koremc.protocol.SetHud
 import org.koremc.protocol.SetTitle
 import org.koremc.protocol.ToastRequestPacket
@@ -1119,6 +1122,9 @@ private const val FEET_SLOT = 3
 
 /** What a player turned away from a full server is told, in their own language. */
 private const val SERVER_FULL = "disconnectionScreen.serverFull"
+
+/** A plugin's boss bar is one smooth bar, the progress overlay: the notched ones aren't Script API's or needed yet. */
+private const val BAR_OVERLAY = 0
 /** The device a player plays on, when their client doesn't say. */
 private const val UNKNOWN_PLATFORM = -1
 
@@ -5775,6 +5781,29 @@ class Session(
     }
 
     override fun showToast(title: String, message: String) = tell(ToastRequestPacket(title, message))
+
+    /** The boss bar a plugin shows the player, on their own entity, as no boss of theirs needs it. */
+    override var bossBar: BossBar? = null
+        private set
+
+    override fun setBossBar(bar: BossBar?) {
+        val shown = bossBar
+        bossBar = bar
+        fun event(type: Int, of: BossBar) = BossEventPacket(ProtocolTypes.ActorUniqueID(entityId), type, of.title, of.title, of.progress / 100f, of.color, BAR_OVERLAY)
+        val update = ProtocolEnums.BossEventUpdateType
+        when {
+            bar == null -> if (shown != null) tell(event(update.REMOVE, shown))
+            shown == null -> tell(event(update.ADD, bar))
+            // Only what changed, as each update the client takes is one thing about the bar.
+            else -> tell(
+                *listOfNotNull(
+                    event(update.UPDATE_NAME, bar).takeIf { bar.title != shown.title },
+                    event(update.UPDATE_PERCENT, bar).takeIf { bar.progress != shown.progress },
+                    event(update.UPDATE_STYLE, bar).takeIf { bar.color != shown.color },
+                ).toTypedArray(),
+            )
+        }
+    }
 
     override fun setHudVisibility(hide: Boolean, elements: List<Int>) {
         if (elements.isEmpty()) return

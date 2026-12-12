@@ -83,7 +83,21 @@ interface PluginPlayer {
 
     /** Slides a toast in at the top of their screen, with [title] over [message]. */
     fun showToast(title: String, message: String)
+
+    /** The boss bar a plugin shows them, if any. */
+    val bossBar: BossBar?
+
+    /** Shows them [bar] at the top of their screen, in place of the one they had, or with null takes it away. */
+    fun setBossBar(bar: BossBar?)
 }
+
+/**
+ * A boss bar at the top of a player's screen: [title] over it, filled
+ * [progress] out of 100, in [color], a `BossBarColor` from pink, 0, to
+ * white, 7. It's shown on the player's own entity, as a boss's bar is on
+ * its boss's, so a player has one at a time.
+ */
+data class BossBar(val title: String, val progress: Float, val color: Int)
 
 /** Text for a player's screen: plain, or rawtext, as JSON, when [raw]. */
 data class ScreenText(val text: String, val raw: Boolean = false)

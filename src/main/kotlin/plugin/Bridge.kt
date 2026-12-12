@@ -119,6 +119,38 @@ internal class PluginOps(private val server: () -> PluginServer?) {
             "player.jukeboxPopup" -> player().showHudText(Text.JUKEBOX_POPUP, text(1)).let { JsonNull }
             "player.tip" -> player().showHudText(Text.TIP, text(1)).let { JsonNull }
             "player.toast" -> player().showToast(text(1), text(2)).let { JsonNull }
+            "player.bossBar" -> player().bossBar?.let { bar ->
+                buildJsonObject {
+                    put("title", bar.title)
+                    put("progress", bar.progress)
+                    put("color", bar.color)
+                }
+            } ?: JsonNull
+            "player.setBossBar" -> {
+                val player = player()
+                val progress = number(2)
+                if (!progress.isFinite() || progress < 0 || progress > 100) throw CallFailure("ArgumentOutOfBoundsError", "A boss bar's progress is 0 to 100, not $progress")
+                val color = number(3).toInt().takeIf { it in 0..7 } ?: throw IllegalArgumentException("${number(3)} isn't a BossBarColor")
+                player.setBossBar(BossBar(text(1), progress.toFloat(), color))
+                JsonNull
+            }
+            // Only the bar the player has changes: one taken away since stays away.
+            "player.changeBossBar" -> {
+                val player = player()
+                val bar = player.bossBar ?: throw CallFailure("InvalidBossBarError", "The player's boss bar has been taken away")
+                val changed = when (text(1)) {
+                    "title" -> bar.copy(title = text(2))
+                    "progress" -> number(2).let {
+                        if (!it.isFinite() || it < 0 || it > 100) throw CallFailure("ArgumentOutOfBoundsError", "A boss bar's progress is 0 to 100, not $it")
+                        bar.copy(progress = it.toFloat())
+                    }
+                    "color" -> bar.copy(color = number(2).toInt().takeIf { it in 0..7 } ?: throw IllegalArgumentException("${number(2)} isn't a BossBarColor"))
+                    else -> throw IllegalArgumentException("A boss bar has no ${text(1)}")
+                }
+                player.setBossBar(changed)
+                JsonNull
+            }
+            "player.removeBossBar" -> player().setBossBar(null).let { JsonNull }
             "player.setOperator" -> {
                 val operator = args.getOrNull(1)?.takeIf { it.isBoolean }?.asBoolean() ?: throw IllegalArgumentException("setOperator takes true or false")
                 JsonPrimitive(player().setOperator(operator))
