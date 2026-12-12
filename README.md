@@ -100,7 +100,7 @@ Kore writes three kinds of settings file on first run:
 Who may play is kept as the dedicated server keeps it, so its files carry over as they are:
 
 - **`permissions.json`** lists the operators.
-- **`allowlist.json`** lists the players let in while `allow-list=true` in `server.properties`. The console's `allowlist on`, `off`, `add <name>`, `remove <name>`, `list` and `reload` manage it. An entry added by name takes the player's XUID the first time they join, so they keep their place through a change of gamertag, and nobody else can take it by taking the name. `ignoresPlayerLimit` lets a player into a full server. The allowlist needs `online-mode` on.
+- **`allowlist.json`** lists the players let in while `allow-list=true` in `server.properties`. The console's `allowlist on`, `off`, `add <name>`, `remove <name>`, `list` and `reload` manage it. An entry added by name takes the player's XUID the first time they join, so they keep their place through a change of gamertag, and nobody else can take it by taking the name. `ignoresPlayerLimit` lets a player into a full server, even with the allowlist off, as a Realm lets its owner in past its limit. The allowlist needs `online-mode` on.
 
 ### 🧩 Plugins
 
