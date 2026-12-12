@@ -1,0 +1,45 @@
+name: Typings
+
+# The plugin typings in packages/@kore-bds, published to npm by trusted publishing: npm trusts this workflow, in
+# this repository, so no token is kept anywhere. A package whose version isn't on npm yet is published as it's
+# pushed to main, core first, which admin needs; one already there is left be, so bump its version to publish.
+on:
+  push:
+    branches:
+      - main
+    paths:
+      - 'packages/@kore-bds/**'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  id-token: write
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+
+      # Trusted publishing needs npm 11.5.1 or later.
+      - name: Update npm
+        run: npm install --global npm@latest
+
+      - name: Publish what npm doesn't have
+        run: |
+          for package in core admin; do
+            cd "packages/@kore-bds/$package"
+            name=$(node -p "require('./package.json').name")
+            version=$(node -p "require('./package.json').version")
+            if npm view "$name@$version" version > /dev/null 2>&1; then
+              echo "$name $version is on npm already"
+            else
+              npm publish --access public
+            fi
+            cd - > /dev/null
+          done
