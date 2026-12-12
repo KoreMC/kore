@@ -663,6 +663,7 @@ import kotlin.math.floor
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
+import org.koremc.command.OBJECTIVE_NAMES
 import org.koremc.plugin.BossBar
 import org.koremc.plugin.ScreenText
 import org.koremc.plugin.Sidebar
@@ -676,6 +677,7 @@ import org.koremc.protocol.SetHud
 import org.koremc.protocol.SetScore
 import org.koremc.protocol.SetTitle
 import org.koremc.protocol.ToastRequestPacket
+import org.koremc.protocol.UpdateSoftEnumPacket
 import org.koremc.world.stackOf
 import org.koremc.world.ArmourTaker
 import org.koremc.world.tickBells
@@ -5696,6 +5698,7 @@ class Session(
         }
         state = State.IN_GAME
         send(*playerState(), commands.map.availableTo(permission), SetTime(world.time), *weatherNow())
+        if (world.scoreboard.all.isNotEmpty()) objectiveNamesChanged()
         spawnPoint?.let { send(SetSpawnPosition(SetSpawnPosition.PLAYER, it)) }
         spawnBed?.let { bed -> send(SetSpawnPosition(SetSpawnPosition.PLAYER, bedStand ?: bed, bed)) }
         viewers().showSleepers(world)
@@ -6005,6 +6008,11 @@ class Session(
      * shown since Mojang's new pause screen, and the sidebar isn't while a
      * plugin shows them a sidebar of their own.
      */
+    /** Tells the client the objectives' names, which it completes `/scoreboard`'s from, in place of those it knew. */
+    internal fun objectiveNamesChanged() {
+        if (isInGame) send(UpdateSoftEnumPacket(OBJECTIVE_NAMES, world.scoreboard.all.map { it.name }, ProtocolEnums.SoftEnumUpdateType.REPLACE))
+    }
+
     internal fun showScoreboard() {
         if (!isInGame) return
         val board = world.scoreboard
@@ -6071,6 +6079,7 @@ class Session(
     fun permissionsChanged() {
         if (!isInGame) return
         send(abilities(), commands.map.availableTo(permission))
+        if (world.scoreboard.all.isNotEmpty()) objectiveNamesChanged()
         log.info("{} is {}", name, if (isOperator) "an operator" else "no longer an operator")
     }
 
@@ -8846,6 +8855,8 @@ class Sessions(
     init {
         // Players see what changes on the world's scoreboard as it does.
         game.world.scoreboard.listener = object : ScoreboardListener {
+            override fun objectivesChanged() = sessions.values.forEach { it.objectiveNamesChanged() }
+
             override fun displaysChanged() = sessions.values.forEach { it.showScoreboard() }
 
             override fun scoreChanged(objective: Objective, id: Long, score: Int?) = sessions.values.forEach { it.scoreChanged(objective, id, score) }

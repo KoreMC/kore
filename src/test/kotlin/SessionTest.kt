@@ -167,6 +167,7 @@ import org.koremc.protocol.SetScore
 import org.koremc.protocol.SetTitle
 import org.koremc.protocol.ToastRequestPacket
 import org.koremc.protocol.UpdateAbilities
+import org.koremc.protocol.UpdateSoftEnumPacket
 import org.koremc.protocol.abilitiesFor
 import org.koremc.world.Display
 import org.koremc.world.DisplaySlot
@@ -2586,6 +2587,13 @@ class SessionTest {
 
         session.setSidebar(null)
         assertEquals(listOf(RemoveObjectivePacket("kore_sidebar").encode().toList()) + shown, receivedPackets().map { it.toList() })
+        board.addObjective("deaths")
+        session.objectiveNamesChanged()
+        assertEquals(
+            listOf(UpdateSoftEnumPacket("ScoreboardObjectives", listOf("kills", "deaths"), 2).encode().toList()),
+            receivedPackets().map { it.toList() },
+            "the client completes /scoreboard's objectives from their names",
+        )
     }
 
     @Test

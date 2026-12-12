@@ -142,6 +142,11 @@ class CommandCall(val source: CommandSource, private val values: Map<String, Any
         successes++
     }
 
+    /** Adds a line to what the command shows, which isn't counted as a success, as a list's entries aren't. */
+    fun line(key: String, vararg params: Any) {
+        messages += CommandMessage(key, success = true, params.map(Any::toString))
+    }
+
     /** Adds a message that part of the command didn't work, and goes on with the rest. */
     fun error(key: String, vararg params: Any) {
         messages += CommandMessage(key, success = false, params.map(Any::toString))

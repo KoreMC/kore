@@ -46,6 +46,9 @@ data class Display(val objective: Objective, val ascending: Boolean)
 
 /** Hears what changed on a [Scoreboard] that players may need to see. */
 interface ScoreboardListener {
+    /** An objective was added or removed. */
+    fun objectivesChanged() {}
+
     /** An objective was shown, or stopped being shown, in a slot. */
     fun displaysChanged()
 
@@ -81,7 +84,10 @@ class Scoreboard {
     fun addObjective(name: String, displayName: String = name): Objective? {
         if (name in objectives) return null
         unsaved = true
-        return Objective(name, displayName, DUMMY_CRITERIA).also { objectives[name] = it }
+        return Objective(name, displayName, DUMMY_CRITERIA).also {
+            objectives[name] = it
+            listener?.objectivesChanged()
+        }
     }
 
     /** Takes the objective [name] away, with its scores and wherever it's shown, and says whether there was one. */
@@ -89,6 +95,7 @@ class Scoreboard {
         val objective = objectives.remove(name) ?: return false
         unsaved = true
         if (displays.values.removeIf { it.objective === objective }) listener?.displaysChanged()
+        listener?.objectivesChanged()
         return true
     }
 

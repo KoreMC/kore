@@ -91,6 +91,11 @@ import org.koremc.protocol.CommandPermission
 import org.koremc.plugin.PluginControl
 import org.koremc.plugin.PluginException
 import org.koremc.plugin.Reload
+import org.koremc.world.DUMMY_CRITERIA
+import org.koremc.world.Display
+import org.koremc.world.DisplaySlot
+import org.koremc.world.Objective
+import org.koremc.world.Participant
 
 /** Which Kore this is, as its jar says; run from the build, there's no telling. */
 private val KORE_VERSION = listOfNotNull("Kore", Commands::class.java.`package`?.implementationVersion).joinToString(" ")
@@ -172,6 +177,9 @@ class Commands(
 ) {
     private val world get() = game.world
 
+    /** The world's scoreboard, which `/scoreboard` changes. */
+    private val board get() = world.scoreboard
+
     /** The players in the game. */
     private val players get() = sessions().filter { it.isInGame }
 
@@ -246,7 +254,7 @@ class Commands(
             list(), me(), tell(), tellRaw(), say(), title(), titleRaw(), gameMode(), give(), clear(), teleport(), kill(), effect(), xp(), enchant(),
             time(), weather(), toggleDownfall(), dayLock(), difficulty(), gameRule(), setWorldSpawn(), spawnPoint(), clearSpawnPoint(),
             setBlock(), fill(), clone(), testForBlock(), testForBlocks(), testFor(), playSound(), stopSound(), particle(), summon(),
-            kick(), op(), deop(), setMaxPlayers(), stop(),
+            kick(), op(), deop(), setMaxPlayers(), stop(), scoreboard(),
         ) + listOfNotNull(about().takeIf { config.koreCommands.about }, reload().takeIf { config.koreCommands.reload })
         val all = commands + fromPlugins(commands.flatMap { listOf(it.name) + it.aliases }.toSet() + setOf("help", "?"))
         return all + help(all.flatMap { listOf(it.name) + it.aliases } + listOf("help", "?"))
@@ -1246,6 +1254,199 @@ class Commands(
         }
     }
 
+    /**
+     * `/scoreboard`, as Bedrock's, on the world's scoreboard: its objectives,
+     * added, removed, listed and shown, and players' scores. A name that's
+     * no online player is a fake player's, and `*` is everyone with a score.
+     * The pause screen's list isn't a slot, as Mojang's new pause screen no
+     * longer shows scores.
+     */
+    private fun scoreboard() = command("scoreboard", GAME_DIRECTORS, cheat = true) {
+        val objectives = EnumType("ScoreboardObjectivesCategory", listOf("objectives"))
+        val playersWord = EnumType("ScoreboardPlayersCategory", listOf("players"))
+        // The client hears of objectives' names as they change, to complete them. Kore reads any word, and says if there's no such objective.
+        val objective = SoftEnumType(OBJECTIVE_NAMES, emptyList(), anyWord = true)
+
+        overload(
+            required("category", objectives), required("action", EnumType("ScoreboardAddAction", listOf("add"))), required("objective", objective),
+            required("criteria", EnumType("ScoreboardCriteria", listOf(DUMMY_CRITERIA))), optional("displayName", MessageType),
+        ) {
+            val name = string("objective")
+            if (name.length > MAX_OBJECTIVE_NAME) fail("commands.scoreboard.objectives.add.tooLong", name, MAX_OBJECTIVE_NAME)
+            val shown = stringOrNull("displayName")?.trim()?.removeSurrounding("\"")?.ifEmpty { null } ?: name
+            board.addObjective(name, shown) ?: fail("commands.scoreboard.objectives.add.alreadyExists", name)
+            success("commands.scoreboard.objectives.add.success", name)
+        }
+        overload(required("category", objectives), required("action", EnumType("ScoreboardRemoveAction", listOf("remove"))), required("objective", objective)) {
+            val name = string("objective")
+            if (!board.removeObjective(name)) fail(NO_OBJECTIVE, name)
+            success("commands.scoreboard.objectives.remove.success", name)
+        }
+        overload(required("category", objectives), required("action", EnumType("ScoreboardListAction", listOf("list")))) {
+            if (board.all.isEmpty()) fail("commands.scoreboard.objectives.list.empty")
+            success("commands.scoreboard.objectives.list.count", board.all.size)
+            for (each in board.all) line("commands.scoreboard.objectives.list.entry", each.name, each.displayName, each.criteria)
+        }
+        val setDisplay = EnumType("ScoreboardDisplayAction", listOf("setdisplay"))
+        overload(
+            required("category", objectives), required("action", setDisplay), required("displaySlot", EnumType("DisplaySlot", listOf("sidebar"))),
+            optional("objective", objective), optional("sortOrder", EnumType("ObjectiveSortOrder", listOf("ascending", "descending"))),
+        ) {
+            showIn(DisplaySlot.SIDEBAR, stringOrNull("objective"), ascending = stringOrNull("sortOrder") == "ascending")
+        }
+        overload(
+            required("category", objectives), required("action", setDisplay), required("displaySlot", EnumType("DisplaySlotBelowName", listOf("belowname"))),
+            optional("objective", objective),
+        ) {
+            showIn(DisplaySlot.BELOW_NAME, stringOrNull("objective"), ascending = false)
+        }
+
+        overload(required("category", playersWord), required("action", EnumType("ScoreboardPlayersList", listOf("list"))), optional("entity", WildcardTargetType)) {
+            val target = targetOrNull("entity")
+            if (target == null) {
+                val holders = board.participants()
+                if (holders.isEmpty()) fail("commands.scoreboard.players.list.empty")
+                success("commands.scoreboard.players.list.count", holders.size)
+                line(holders.joinToString(", ") { nameOf(board.participant(it)!!) })
+                return@overload
+            }
+            for ((holder, name) in holders(target, null)) {
+                val scores = board.all.mapNotNull { each -> board.score(each, holder)?.let { each to it } }
+                if (scores.isEmpty()) {
+                    success("commands.scoreboard.players.list.player.empty", name)
+                    continue
+                }
+                success("commands.scoreboard.players.list.player.count", scores.size, name)
+                for ((each, score) in scores) line("commands.scoreboard.players.list.player.entry", score, each.displayName, each.name)
+            }
+        }
+        overload(required("category", playersWord), required("action", EnumType("ScoreboardPlayersReset", listOf("reset"))), required("entity", WildcardTargetType), optional("objective", objective)) {
+            val only = stringOrNull("objective")?.let { board.objective(it) ?: fail(NO_OBJECTIVE, it) }
+            for ((holder, name) in holders(target("entity"), only)) {
+                if (only != null) {
+                    board.removeScore(only, holder)
+                    success("commands.scoreboard.players.resetscore.success", only.name, name)
+                } else {
+                    board.all.forEach { board.removeScore(it, holder) }
+                    success("commands.scoreboard.players.reset.success", name)
+                }
+            }
+        }
+        overload(
+            required("category", playersWord), required("action", EnumType("ScoreboardPlayersSet", listOf("set", "add", "remove"))), required("entity", WildcardTargetType),
+            required("objective", objective), required("count", IntType),
+        ) {
+            val action = string("action")
+            val on = objectiveNamed(string("objective"))
+            val count = int("count")
+            val found = holders(target("entity"), on)
+            var now = 0
+            for ((holder, _) in found) {
+                val before = board.score(on, holder) ?: 0
+                // Past the most a score can be, it wraps, as BDS's do.
+                now = when (action) {
+                    "set" -> count
+                    "add" -> before + count
+                    else -> before - count
+                }
+                board.setScore(on, holder, now)
+            }
+            val single = found.singleOrNull()?.second
+            when {
+                action == "set" && single != null -> success("commands.scoreboard.players.set.success", on.name, single, count)
+                action == "set" -> success("commands.scoreboard.players.set.multiple.success", on.name, found.size, count)
+                single != null -> success("commands.scoreboard.players.$action.success", count, on.name, single, now)
+                else -> success("commands.scoreboard.players.$action.multiple.success", count, on.name, found.size)
+            }
+        }
+        overload(
+            required("category", playersWord), required("action", EnumType("ScoreboardPlayersRandom", listOf("random"))), required("entity", WildcardTargetType),
+            required("objective", objective), required("min", IntType), required("max", IntType),
+        ) {
+            val on = objectiveNamed(string("objective"))
+            val (least, most) = int("min") to int("max")
+            if (least > most) fail("commands.scoreboard.players.random.invalidRange", least, most)
+            val found = holders(target("entity"), on)
+            var rolled = 0
+            for ((holder, _) in found) {
+                rolled = kotlin.random.Random.nextLong(least.toLong(), most.toLong() + 1).toInt()
+                board.setScore(on, holder, rolled)
+            }
+            found.singleOrNull()?.let { (_, name) -> success("commands.scoreboard.players.set.success", on.name, name, rolled) }
+                ?: success("commands.scoreboard.players.set.multiple.success", on.name, found.size, rolled)
+        }
+        overload(
+            required("category", playersWord), required("action", EnumType("ScoreboardPlayersTest", listOf("test"))), required("entity", WildcardTargetType),
+            required("objective", objective), required("min", WildcardIntType), optional("max", WildcardIntType),
+        ) {
+            val on = objectiveNamed(string("objective"))
+            val least = value("min") as? Int ?: Int.MIN_VALUE
+            val most = value("max") as? Int ?: Int.MAX_VALUE
+            for ((holder, name) in holders(target("entity"), on)) {
+                val score = board.score(on, holder) ?: fail("commands.scoreboard.players.score.notFound", on.name, name)
+                if (score !in least..most) fail("commands.scoreboard.players.test.failed", score, least, most)
+                success("commands.scoreboard.players.test.success", score, least, most)
+            }
+        }
+        overload(
+            required("category", playersWord), required("action", EnumType("ScoreboardPlayersOperation", listOf("operation"))), required("targetName", WildcardTargetType),
+            required("targetObjective", objective), required("operation", OperatorType), required("selector", WildcardTargetType),
+            required("objective", objective),
+        ) {
+            val on = objectiveNamed(string("targetObjective"))
+            val from = objectiveNamed(string("objective"))
+            val operation = string("operation")
+            if (operation !in SCORE_OPERATIONS) fail("commands.scoreboard.players.operation.invalidOperation", operation)
+            val targets = holders(target("targetName"), on)
+            val sources = holders(target("selector"), from)
+            for ((holder, _) in targets) {
+                for ((other, otherName) in sources) {
+                    val theirs = board.score(from, other) ?: fail("commands.scoreboard.players.operation.notFound", from.name, otherName)
+                    val (mine, swapped) = operate(operation, board.score(on, holder) ?: 0, theirs)
+                    board.setScore(on, holder, mine)
+                    if (swapped != theirs) board.setScore(from, other, swapped)
+                }
+            }
+            // One target is answered with its new score, as BDS answers one.
+            targets.singleOrNull()?.let { (holder, name) -> success("commands.scoreboard.players.set.success", on.name, name, board.score(on, holder) ?: 0) }
+                ?: success("commands.scoreboard.players.operation.success", on.name, targets.size)
+        }
+    }
+
+    /** Shows the objective [name] in [slot], or with none, nothing there. */
+    private fun CommandCall.showIn(slot: DisplaySlot, name: String?, ascending: Boolean) {
+        if (name == null) {
+            board.setDisplay(slot, null)
+            return success("commands.scoreboard.objectives.setdisplay.successCleared", slot.wire)
+        }
+        board.setDisplay(slot, Display(board.objective(name) ?: fail(NO_OBJECTIVE, name), ascending))
+        success("commands.scoreboard.objectives.setdisplay.successSet", slot.wire, name)
+    }
+
+    private fun CommandCall.objectiveNamed(name: String) = board.objective(name) ?: fail(NO_OBJECTIVE, name)
+
+    /**
+     * Who [target] means on the scoreboard, with the names messages show
+     * them by: `*`, everyone with a score on [objective], or on any; a
+     * selector or an online player's name, players; and any other name, a
+     * fake player.
+     */
+    private fun CommandCall.holders(target: Target, objective: Objective?): List<Pair<Participant, String>> {
+        if (target is Target.Name && target.name == "*") {
+            return board.participants(objective).map { id -> board.participant(id)!!.let { it to nameOf(it) } }.ifEmpty { fail("commands.generic.noTargetMatch") }
+        }
+        val found = pick(target)
+        if (found.isEmpty() && target is Target.Name) return listOf(Participant.Fake(target.name) to target.name)
+        return found.ifEmpty { fail("commands.generic.noTargetMatch") }.map { Participant.Player(it.uniqueId) to it.name }
+    }
+
+    /** What messages call [holder]: an online player's name, a fake player's own, or for anyone else, as BDS calls them. */
+    private fun nameOf(holder: Participant): String = when (holder) {
+        is Participant.Fake -> holder.name
+        is Participant.Player -> players.find { it.uniqueId == holder.uniqueId }?.name ?: "%commands.scoreboard.players.offlinePlayerName"
+        is Participant.Entity -> holder.uniqueId.toString()
+    }
+
     private fun kick() = command("kick", GAME_DIRECTORS, cheat = false) {
         overload(required("name", TargetType), required("reason", MessageType)) {
             val target = target("name")
@@ -1440,4 +1641,32 @@ private class WorldEntity(
     override val yaw get() = 0f
     override val pitch get() = 0f
     override val gameMode: GameMode? get() = null
+}
+
+/** The soft enum of the objectives' names, which players' clients complete `/scoreboard`'s objectives from. */
+const val OBJECTIVE_NAMES = "ScoreboardObjectives"
+
+/** The longest objective name Bedrock takes. */
+private const val MAX_OBJECTIVE_NAME = 32
+
+private const val NO_OBJECTIVE = "commands.scoreboard.objectiveNotFound"
+
+/** How `/scoreboard players operation` can put two scores together. */
+private val SCORE_OPERATIONS = listOf("+=", "-=", "*=", "/=", "%=", "=", "<", ">", "><")
+
+/**
+ * [operation] on a target's score, [mine], and another's, [theirs], as
+ * BDS's do: what each is after. Dividing by 0 leaves the score, and `/=`
+ * and `%=` go toward 0, as -7 / 2 is -3. Only `><` changes theirs, swapping.
+ */
+internal fun operate(operation: String, mine: Int, theirs: Int): Pair<Int, Int> = when (operation) {
+    "+=" -> mine + theirs to theirs
+    "-=" -> mine - theirs to theirs
+    "*=" -> mine * theirs to theirs
+    "/=" -> (if (theirs == 0) mine else mine / theirs) to theirs
+    "%=" -> (if (theirs == 0) mine else mine % theirs) to theirs
+    "=" -> theirs to theirs
+    "<" -> minOf(mine, theirs) to theirs
+    ">" -> maxOf(mine, theirs) to theirs
+    else -> theirs to mine
 }

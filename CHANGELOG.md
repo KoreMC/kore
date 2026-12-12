@@ -222,6 +222,10 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- `/scoreboard`, as Bedrock's, on the world's scoreboard: `objectives add, remove, list` and `setdisplay` for the sidebar and
+  under names, and `players set, add, remove, reset, list, random, test` and `operation`. A name that's no online player is a
+  fake player's, and `*` is everyone with a score. Players' clients complete objectives' names as they're added and removed.
+  There's no `list` slot, as Mojang's new pause screen no longer shows scores
 - `world.scoreboard` for plugins, as Script API's: objectives, scores of players and fake players, and what's shown in
   the sidebar and under players' names, saved with the world as BDS saves it. Script API's `List` slot is left out, as
   Mojang's new pause screen no longer shows scores. Players are saved with BDS's `UniqueID`, which the scoreboard knows

@@ -77,6 +77,7 @@ import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.serialization.json.Json
 import kotlinx.serialization.json.JsonArray
@@ -99,6 +100,9 @@ import org.koremc.protocol.CommandPermission.ANY
 import org.koremc.protocol.CommandPermission.OWNER
 import org.koremc.world.PrimedTnt
 import org.koremc.world.CartKind
+import org.koremc.world.Display
+import org.koremc.world.DisplaySlot
+import org.koremc.world.Participant
 
 private const val PROTOCOL = 2259
 
@@ -488,6 +492,106 @@ class CommandsTest {
         assertTrue(operators.contains("steve", "1111"))
         assertFalse(operators.contains("Steve", "9999"))
         assertFalse(operators.contains("Steve", null))
+    }
+
+    @Test
+    fun `scoreboard adds, shows and removes objectives, and sets, adds to and resets players' and fake players' scores`() {
+        val (steve, alex) = steveAndAlex()
+        fun ok(key: String, vararg params: Any) = CommandMessage(key, true, params.map(Any::toString))
+        fun no(key: String, vararg params: Any) = CommandMessage(key, false, params.map(Any::toString))
+        val board = world.scoreboard
+
+        steve.runs("/scoreboard objectives list")
+        assertEquals(listOf(no("commands.scoreboard.objectives.list.empty")), steve.output())
+        steve.runs("/scoreboard objectives add kills dummy \"§cKills\"")
+        assertEquals(listOf(ok("commands.scoreboard.objectives.add.success", "kills")), steve.output())
+        assertEquals("§cKills", board.objective("kills")!!.displayName)
+        steve.runs("/scoreboard objectives add kills dummy")
+        assertEquals(listOf(no("commands.scoreboard.objectives.add.alreadyExists", "kills")), steve.output())
+        steve.runs("/scoreboard objectives add ${"a".repeat(33)} dummy")
+        assertEquals(listOf(no("commands.scoreboard.objectives.add.tooLong", "a".repeat(33), 32)), steve.output())
+        steve.runs("/scoreboard objectives add deaths dummy")
+        steve.runs("/scoreboard objectives list")
+        assertEquals(
+            listOf(
+                ok("commands.scoreboard.objectives.list.count", 2),
+                ok("commands.scoreboard.objectives.list.entry", "kills", "§cKills", "dummy"),
+                ok("commands.scoreboard.objectives.list.entry", "deaths", "deaths", "dummy"),
+            ),
+            steve.output(),
+        )
+
+        steve.runs("/scoreboard objectives setdisplay sidebar kills ascending")
+        assertEquals(listOf(ok("commands.scoreboard.objectives.setdisplay.successSet", "sidebar", "kills")), steve.output())
+        assertEquals(Display(board.objective("kills")!!, ascending = true), board.display(DisplaySlot.SIDEBAR))
+        steve.runs("/scoreboard objectives setdisplay belowname deaths")
+        assertEquals(Display(board.objective("deaths")!!, ascending = false), board.display(DisplaySlot.BELOW_NAME))
+        steve.runs("/scoreboard objectives setdisplay belowname")
+        assertEquals(listOf(ok("commands.scoreboard.objectives.setdisplay.successCleared", "belowname")), steve.output())
+        assertNull(board.display(DisplaySlot.BELOW_NAME))
+        steve.runs("/scoreboard objectives setdisplay list kills")
+        assertTrue(steve.output().single().message == "commands.generic.syntax")
+        steve.runs("/scoreboard objectives setdisplay sidebar nothing")
+        assertEquals(listOf(no("commands.scoreboard.objectiveNotFound", "nothing")), steve.output())
+
+        steve.runs("/scoreboard players set @a kills 3")
+        assertEquals(listOf(ok("commands.scoreboard.players.set.multiple.success", "kills", 2, 3)), steve.output())
+        steve.runs("/scoreboard players add Alex kills 2")
+        assertEquals(listOf(ok("commands.scoreboard.players.add.success", 2, "kills", "Alex", 5)), steve.output())
+        steve.runs("/scoreboard players remove Herobrine kills 4")
+        assertEquals(listOf(ok("commands.scoreboard.players.remove.success", 4, "kills", "Herobrine", -4)), steve.output())
+        assertEquals(5, board.score(board.objective("kills")!!, Participant.Player(alex.session.uniqueId)))
+        assertEquals(-4, board.score(board.objective("kills")!!, Participant.Fake("Herobrine")))
+        steve.runs("/scoreboard players add * kills 1")
+        assertEquals(listOf(ok("commands.scoreboard.players.add.multiple.success", 1, "kills", 3)), steve.output())
+        steve.runs("/scoreboard players set Steve kills ${Int.MAX_VALUE}")
+        steve.runs("/scoreboard players add Steve kills 1")
+        assertEquals(listOf(ok("commands.scoreboard.players.add.success", 1, "kills", "Steve", Int.MIN_VALUE)), steve.output())
+
+        steve.runs("/scoreboard players operation Alex deaths = Alex kills")
+        assertEquals(listOf(ok("commands.scoreboard.players.set.success", "deaths", "Alex", 6)), steve.output())
+        steve.runs("/scoreboard players operation Alex deaths /= Herobrine kills")
+        assertEquals(listOf(ok("commands.scoreboard.players.set.success", "deaths", "Alex", -2)), steve.output())
+        steve.runs("/scoreboard players operation Alex deaths >< Herobrine kills")
+        assertEquals(listOf(ok("commands.scoreboard.players.set.success", "deaths", "Alex", -3)), steve.output())
+        assertEquals(-2, board.score(board.objective("kills")!!, Participant.Fake("Herobrine")))
+        steve.runs("/scoreboard players operation Alex deaths ** Alex kills")
+        assertEquals(listOf(no("commands.scoreboard.players.operation.invalidOperation", "**")), steve.output())
+        steve.runs("/scoreboard players operation Alex deaths += Nobody kills")
+        assertEquals(listOf(no("commands.scoreboard.players.operation.notFound", "kills", "Nobody")), steve.output())
+
+        steve.runs("/scoreboard players test Alex kills 0 *")
+        assertEquals(listOf(ok("commands.scoreboard.players.test.success", 6, 0, Int.MAX_VALUE)), steve.output())
+        steve.runs("/scoreboard players test Alex kills 7")
+        assertEquals(listOf(no("commands.scoreboard.players.test.failed", 6, 7, Int.MAX_VALUE)), steve.output())
+        steve.runs("/scoreboard players random Alex deaths 4 4")
+        assertEquals(listOf(ok("commands.scoreboard.players.set.success", "deaths", "Alex", 4)), steve.output())
+        steve.runs("/scoreboard players random Alex deaths 5 4")
+        assertEquals(listOf(no("commands.scoreboard.players.random.invalidRange", 5, 4)), steve.output())
+
+        steve.runs("/scoreboard players list Alex")
+        assertEquals(
+            listOf(
+                ok("commands.scoreboard.players.list.player.count", 2, "Alex"),
+                ok("commands.scoreboard.players.list.player.entry", 6, "§cKills", "kills"),
+                ok("commands.scoreboard.players.list.player.entry", 4, "deaths", "deaths"),
+            ),
+            steve.output(),
+        )
+        steve.runs("/scoreboard players list")
+        assertEquals(listOf(ok("commands.scoreboard.players.list.count", 3), ok("Steve, Alex, Herobrine")), steve.output())
+        steve.runs("/scoreboard players reset Alex kills")
+        assertEquals(listOf(ok("commands.scoreboard.players.resetscore.success", "kills", "Alex")), steve.output())
+        steve.runs("/scoreboard players reset Alex")
+        assertEquals(listOf(ok("commands.scoreboard.players.reset.success", "Alex")), steve.output())
+        steve.runs("/scoreboard players list Alex")
+        assertEquals(listOf(ok("commands.scoreboard.players.list.player.empty", "Alex")), steve.output())
+
+        steve.runs("/scoreboard objectives remove kills")
+        assertEquals(listOf(ok("commands.scoreboard.objectives.remove.success", "kills")), steve.output())
+        assertNull(board.display(DisplaySlot.SIDEBAR))
+        steve.runs("/scoreboard objectives remove kills")
+        assertEquals(listOf(no("commands.scoreboard.objectiveNotFound", "kills")), steve.output())
     }
 
     @Test

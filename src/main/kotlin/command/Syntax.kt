@@ -107,6 +107,31 @@ object TargetType : BasicType(0x08, "target") {
     override fun read(reader: CommandReader): Target = readTarget(reader)
 }
 
+/** A player by name or selector, as [TargetType] reads one, or `*`, which `/scoreboard` takes for everyone with a score. */
+object WildcardTargetType : BasicType(0x0A, "target") {
+    override fun read(reader: CommandReader): Target = readTarget(reader)
+}
+
+/** A whole number, or `*`, for none, as [WILDCARD]. */
+object WildcardIntType : BasicType(0x05, "int") {
+    override fun read(reader: CommandReader): Any {
+        val start = reader.skipSpaces().cursor
+        val word = reader.word()
+        return if (word == WILDCARD) WILDCARD else word.toIntOrNull() ?: reader.failAt(start)
+    }
+}
+
+/** What a [WildcardIntType] reads `*` as. */
+const val WILDCARD = "*"
+
+/** An operator, like `/scoreboard players operation`'s `+=`, which the command checks. */
+object OperatorType : BasicType(0x06, "operator") {
+    override fun read(reader: CommandReader): String {
+        val start = reader.skipSpaces().cursor
+        return reader.word().ifEmpty { reader.failAt(start) }
+    }
+}
+
 /** A word, or text in quotes. */
 object StringType : BasicType(0x38, "string") {
     override fun read(reader: CommandReader): String {
