@@ -1,5 +1,6 @@
 package org.koremc.world
 
+import org.koremc.entity.Dweller
 import org.koremc.entity.BoostItem
 import org.koremc.entity.Angry
 import org.koremc.entity.Brain
@@ -594,6 +595,8 @@ private class MobProbeWorld(override val random: Random, private val tags: Map<S
     override val overworld get() = dimension == Dimension.OVERWORLD
     /** The world's one climate's temperature. */
     var heat: Float? = null
+    /** The time of day, 0 to 23999, which the scheduler's `hourly_clock_time` reads. */
+    override var timeOfDay = 0
     override fun temperature(entity: EntityView) = heat
 }
 
@@ -1132,6 +1135,40 @@ class Mob(
     /** What it trades, if its file makes it a trader, as a villager. */
     val trading = Trading()
 
+    /** Its village state, kept whether or not its file makes it a dweller now. */
+    internal val dwelling = Dweller()
+
+    override val dweller get() = dwelling.takeIf { traits.dweller != null }
+
+    override fun mob(id: Long): org.koremc.entity.GoalMob? = others(id)
+
+    override val hasBreedFood get() = breedFoodSlot() != null
+
+    /** The first slot with food enough to breed: three bread, or twelve carrots, potatoes or beetroots. */
+    private fun breedFoodSlot() = inventory.indices.firstOrNull { slot -> inventory[slot]?.let { breedNeed(it.item.name)?.let { need -> it.count >= need } } == true }
+
+    override fun eatBreedFood() {
+        val slot = breedFoodSlot() ?: return
+        val stack = inventory[slot] ?: return
+        val need = breedNeed(stack.item.name) ?: return
+        inventory[slot] = stack.copy(count = stack.count - need).takeIf { it.count > 0 }
+    }
+
+    override fun compostable(keep: Int): Pair<Int, Int>? {
+        for (slot in inventory.indices.reversed()) {
+            val stack = inventory[slot] ?: continue
+            if (!composts(stack.item.name)) continue
+            val total = inventory.sumOf { other -> other?.takeIf { it.item.name == stack.item.name }?.count ?: 0 }
+            val spare = total - keep
+            if (spare > 0) return slot to minOf(spare, stack.count)
+        }
+        return null
+    }
+
+    override fun healFully() {
+        health = maxHealth
+    }
+
     override val tradingWith get() = trading.player
 
     /** Its trading as those around were last shown it: who it trades with, its level, its last level and its experience. */
@@ -1154,6 +1191,34 @@ class Mob(
     }
 
     private fun angryTime(angry: Angry, random: Random) = (angry.duration + if (angry.delta > 0) random.nextInt(-angry.delta, angry.delta + 1) else 0) * 20
+
+    /**
+     * `minecraft:scheduler`, a villager's day: the event that fired last
+     * stays while its filters pass; else the first whose filters pass
+     * fires, which moves it on to working, wandering, gathering or bed.
+     */
+    private var scheduleFrom: List<org.koremc.entity.Trigger>? = null
+
+    private fun scheduleTick() {
+        val events = traits.scheduler
+        if (events.isEmpty()) {
+            dwelling.scheduled = null
+            return
+        }
+        // A new schedule, as a new profession brings, starts afresh.
+        if (scheduleFrom !== events) {
+            scheduleFrom = events
+            dwelling.scheduled = null
+        }
+        dwelling.scheduled?.let { current -> if (events.getOrNull(current)?.passes(probe()) == true) return }
+        dwelling.scheduled = null
+        for ((i, trigger) in events.withIndex()) {
+            if (!trigger.passes(probe())) continue
+            dwelling.scheduled = i
+            runTrigger(trigger)
+            return
+        }
+    }
 
     /** Who it was after last tick, and what its target sensor last found: seen, inside and outside. */
     private var hadTarget: Long? = null
@@ -1182,6 +1247,7 @@ class Mob(
             run.tickTimer(now, probe())
             takeUpTraits()
         }
+        scheduleTick()
         entitySensorTick(cx)
         auraTick(cx, news)
         rollCounter = if (brain.flag(org.koremc.entity.ROLLING_FLAG)) rollCounter + 1 else 0
@@ -1709,7 +1775,8 @@ class Mob(
     }
 
     /** Tells it the world's difficulty and whether it's day, which its file's filters test. */
-    internal fun sense(difficulty: Int, daytime: Boolean, temperature: Float? = null, dimension: Dimension = Dimension.OVERWORLD) {
+    internal fun sense(difficulty: Int, daytime: Boolean, temperature: Float? = null, dimension: Dimension = Dimension.OVERWORLD, timeOfDay: Int = 0) {
+        probeWorld.timeOfDay = timeOfDay
         probeWorld.difficulty = difficulty
         probeWorld.daytime = daytime
         probeWorld.dimension = dimension
@@ -3019,7 +3086,7 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen:
     tickLeads(players, Minds(mobTerrain, mobFinder, GoalWorld(players), random), items, random)
     val darkness = skyDarkening()
     flockTick(random)
-    val minds = Minds(mobTerrain, mobFinder, GoalWorld(players, mobs.map { it.kin() }, ++mobTicks, skyDarkness = darkness, mobGriefing = rules.mobGriefing, thundering = weather.thundering), random)
+    val minds = Minds(mobTerrain, mobFinder, GoalWorld(players, mobs.map { it.kin() }, ++mobTicks, skyDarkness = darkness, mobGriefing = rules.mobGriefing, thundering = weather.thundering, raining = weather.raining), random)
     val day = (time % DAY_TICKS) !in NIGHT
     val others: (Long) -> Mob? = ::mobWith
     for (mob in mobs.toList()) {
@@ -3027,7 +3094,7 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen:
         // Its owner, by the UUID it's saved by, and where they stand while they're here.
         mob.ownerUuid?.let { uuid -> players.firstOrNull { it.uuid == uuid }?.let { mob.owner = it.id } }
         mob.ownerAt = mob.owner?.let { id -> players.firstOrNull { it.id == id } }?.let { Vec3(it.feet[0], it.feet[1], it.feet[2]) }
-        mob.sense(difficulty.ordinal, day, climate.temperature, dimension)
+        mob.sense(difficulty.ordinal, day, climate.temperature, dimension, (time % DAY_TICKS).toInt())
         if (!mob.geared) gear(mob, items, random)
         // Its roll to pick up loot, once: the regional difficulty's special multiplier times 0.55. Only a mob that picks up
         // loot by chance rolls, so the others draw on chance as they did.
@@ -3042,6 +3109,8 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen:
         // Just dead: what fought it thanks its killer, as an axolotl does.
         if (mob.dying == 0) combatRegeneration(mob, news)
         if (mob.traits.tradeTable != null || mob.trading.offers != null) tradeTick(mob, items, random)
+        // A dweller checks in with its village every few seconds.
+        mob.traits.dweller?.let { config -> if (mob.dwelling.due(config, random)) villages.dwellerTick(mob, mobTicks) }
         val acts = mob.tick(this, items, minds, news)
         if (acts == null) {
             // A lead on one that dies drops where it was held: at the knot, if it was tied.
@@ -3067,6 +3136,7 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen:
     keepMobRiders()
     keepShoulders(players)
     tickHives(items, random, news)
+    tickVillages(random, news)
     return news
 }
 
@@ -3103,6 +3173,29 @@ private fun FlatWorld.raid(mob: Mob, at: BlockPos, news: MutableList<MobNews>) {
     val eaten = blocks.find(crop.name, crop.properties + ("growth" to maxOf(growth, 1) - 1)) ?: return
     this[at] = eaten
     news += MobNews(mob, changed = at)
+}
+
+/** What a villager breeds with: three bread, or twelve carrots, potatoes or beetroots. */
+private fun breedNeed(item: String) = when (item) {
+    "minecraft:bread" -> 3
+    "minecraft:carrot", "minecraft:potato", "minecraft:beetroot" -> 12
+    else -> null
+}
+
+/**
+ * The villages' part of the world's tick: each village, its scan, claims
+ * and losses, then the events those run on their villagers, and the
+ * particles and sounds they show.
+ */
+private fun FlatWorld.tickVillages(random: Random, news: MutableList<MobNews>) {
+    villages.tick(this, mobTicks, random)
+    for ((id, event) in villages.events) mobWith(id)?.runEvent(event)
+    villages.events.clear()
+    val anyone = mobs.firstOrNull()
+    for ((particle, at) in villages.particles) anyone?.let { news += MobNews(it, event = Triple(PARTICLE_EVENT, at, particle)) }
+    villages.particles.clear()
+    for (id in villages.sounds) mobWith(id)?.let { news += MobNews(it, sound = "haggle.no") }
+    villages.sounds.clear()
 }
 
 /** Regeneration I for 200 ticks, a trader's reward for going up a level. */
@@ -3177,6 +3270,18 @@ fun FlatWorld.transform(mob: Mob): Mob? {
 private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews>, random: Random, items: ItemStacks, players: List<Seen>) {
     when (act) {
         is GoalAct.Breed -> mobWith(act.partner)?.let { breed(mob, it, news, random) }
+        is GoalAct.VillagerBaby -> mobWith(act.partner)?.takeIf { !it.dead }?.let {
+            val baby = spawnMob(mob.kind, mob.position, random.nextFloat() * 360f, baby = true, random = random, spawnEvent = "minecraft:entity_born")
+            news += MobNews(baby, doing = MobDoing.HEARTS)
+        }
+        is GoalAct.Compost -> {
+            val slot = act.slot
+            val stack = slot?.let { mob.inventory.getOrNull(it) }
+            val (emptied, used) = villagerComposts(BlockPos(act.x, act.y, act.z), act.empty, stack, act.count, mob.position, items, random)
+            if (stack != null && used > 0) mob.inventory[slot] = stack.copy(count = stack.count - used).takeIf { it.count > 0 }
+            if (emptied || used > 0) news += MobNews(mob, changed = BlockPos(act.x, act.y, act.z))
+            else if (act.sound.isNotEmpty()) news += MobNews(mob, sound = act.sound)
+        }
         GoalAct.EatGrass -> news += MobNews(mob, doing = MobDoing.EAT_GRASS)
         is GoalAct.Eat -> {
             val at = BlockPos(act.x, act.y, act.z)

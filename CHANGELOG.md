@@ -10,6 +10,7 @@ Each release, newest first, with the client version it's for. What's done since 
 - Axolotls give Regeneration to the player who finishes off what they were fighting
 - Mobs ignore the effects they're immune to
 - Villagers, and trading with them
+- Villagers claim beds and job sites, take up jobs, work, sleep and have babies
 
 ## 0.2.0
 

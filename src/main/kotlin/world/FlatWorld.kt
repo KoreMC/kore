@@ -142,6 +142,12 @@ class FlatWorld(
     /** The game's enchantments, which loot puts on what it gives. */
     var enchantments: Enchantments = Enchantments.NONE
 
+    /** Its villages, found round their villagers. */
+    val villages = Villages()
+
+    /** Whether the chunk holding [pos] has been changed, so may hold a village's places: a flat world's untouched ones hold none. */
+    internal fun loaded(pos: BlockPos) = chunks.containsKey(ChunkPos(pos.x shr 4, pos.z shr 4))
+
     /** The game's trade tables, which its villagers' offers come from. */
     var trades: TradeTables = TradeTables.NONE
 

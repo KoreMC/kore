@@ -74,8 +74,7 @@ class SkeletonHorseTrapGoal(v: JsonElement?) : Goal(0) {
 
 /**
  * A goal that never starts in Kore, as Basalt has them: BDS never starts
- * `move_through_village`; `defend_village_target`,
- * `move_towards_dwelling_restriction` and `offer_flower` need a village
+ * `move_through_village`; `defend_village_target` and `offer_flower` need a village
  * and its villagers, and `target_when_pushed` a push, which Kore's mobs
  * don't give each other yet.
  */

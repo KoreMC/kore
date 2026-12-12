@@ -455,6 +455,8 @@ internal fun savedMob(mob: Mob, id: Long): NbtMap {
         .apply { mob.tiedAt?.takeIf { mob.leashHolder != null }?.let { putList("LeashFence", NbtType.INT, listOf(it.x, it.y, it.z)) } }
         // A trader's level, experience and offers.
         .apply { mob.trading.save(this) }
+        // A villager's profession from its job site, which it keeps.
+        .apply { mob.dwelling.profession?.let { putString("PreferredProfession", it) } }
         .build()
 }
 
@@ -517,6 +519,7 @@ internal fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, v
     if (data.containsKey("GoatHornCount")) mob.horns = data.getInt("GoatHornCount")
     mob.trusted += data.getList("TrustedPlayerUUIDs", org.cloudburstmc.nbt.NbtType.STRING, emptyList())
     mob.trading.load(data, items)
+    data.getString("PreferredProfession", "").takeIf { it.isNotEmpty() }?.let { mob.dwelling.profession = it }
     if (data.containsKey("canPickupItems")) {
         mob.picksUpLoot = data.getBoolean("canPickupItems")
         mob.picksUpRolled = true

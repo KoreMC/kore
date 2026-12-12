@@ -56,6 +56,9 @@ private fun compostChance(item: String): Double? = COMPOSTABLE[item] ?: when {
 
 val BlockState.isComposter get() = name == COMPOSTER
 
+/** Whether [item] goes in a composter. */
+internal fun composts(item: String) = compostChance(item) != null
+
 private val BlockState.compostLevel get() = properties[LEVEL] as? Int ?: 0
 
 /** The composter [state] at [level]. */
@@ -134,4 +137,29 @@ internal fun FlatWorld.emptyCompost(pos: BlockPos, changed: MutableList<BlockPos
     withLevel(pos, state, 0)
     changed += pos
     sounds += BlockSound(pos, "block.composter.empty", -1)
+}
+
+/**
+ * A villager's use of the composter at [pos], as a farmer at work: a
+ * ready one gives up its bone meal, dropped at [dropAt], if it may
+ * [empty] it, and one not full takes up to [count] of [stack] one by
+ * one, each by its chance, until they're in or it's full. Returns whether
+ * it emptied it, and how many went in.
+ */
+internal fun FlatWorld.villagerComposts(pos: BlockPos, empty: Boolean, stack: ItemStack?, count: Int, dropAt: Vec3, items: ItemStacks, random: Random): Pair<Boolean, Int> {
+    var state = stateAt(pos)?.takeIf { it.isComposter } ?: return false to 0
+    val emptied = empty && state.compostLevel == READY
+    if (emptied) {
+        withLevel(pos, state, 0)
+        items.of(BONE_MEAL)?.let { spawnItem(it, dropAt, Vec3(0f, 0.1f, 0f), pickupDelay = 10) }
+        state = stateAt(pos) ?: return true to 0
+    }
+    val chance = stack?.let { compostChance(it.item.name) } ?: return emptied to 0
+    var used = 0
+    while (used < count) {
+        val now = stateAt(pos)?.takeIf { it.isComposter && it.compostLevel < FULL } ?: break
+        compost(pos, now, chance, random)
+        used++
+    }
+    return emptied to used
 }

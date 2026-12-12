@@ -181,6 +181,10 @@ sealed interface GoalAct {
     data class BlockEvent(val x: Int, val y: Int, val z: Int, val event: String) : GoalAct
     /** `minecraft:grows_crop` grows the crop at a place a stage. */
     data class GrowCrop(val x: Int, val y: Int, val z: Int) : GoalAct
+    /** `behavior.make_love`'s pair have a baby, beside [partner]. */
+    data class VillagerBaby(val partner: Long) : GoalAct
+    /** A farmer's use of the composter at a block: emptying it if full and it may, then filling it with [count] from its inventory's [slot], making [sound]. */
+    data class Compost(val x: Int, val y: Int, val z: Int, val empty: Boolean, val slot: Int?, val count: Int, val sound: String) : GoalAct
     /** One of everything it carries thrown towards [to], at [force], [up] times that upwards, with now and then [sound]. */
     class ThrowAll(val to: FloatArray, val force: Float, val up: Float, val sound: String) : GoalAct
 }
@@ -197,6 +201,8 @@ class GoalWorld(
     val mobGriefing: Boolean = true,
     /** A thunderstorm's on, its thunder past 0.9, as a panda hides from. */
     val thundering: Boolean = false,
+    /** It's raining, which keeps villagers from working out in it. */
+    val raining: Boolean = false,
 ) {
     fun find(id: Long): Seen? = players.firstOrNull { it.id == id } ?: kin.firstOrNull { it.id == id }?.seen()
     fun kin(id: Long): Kin? = kin.firstOrNull { it.id == id }
@@ -250,6 +256,18 @@ interface GoalMob {
     val sitting: Boolean get() = false
     /** The player trading with it, by entity ID, as a villager's window has them. */
     val tradingWith: Long? get() = null
+    /** Its village state, with `minecraft:dweller`. */
+    val dweller: Dweller? get() = null
+    /** Another mob of its world, by entity ID, as a villager's partner. */
+    fun mob(id: Long): GoalMob? = null
+    /** Whether it has food enough to breed, as a villager: three bread, or twelve carrots, potatoes or beetroots. */
+    val hasBreedFood: Boolean get() = false
+    /** Eats the food it breeds with. */
+    fun eatBreedFood() {}
+    /** The last slot of its inventory with something compostable, of which it has more than [keep], and how many more. */
+    fun compostable(keep: Int): Pair<Int, Int>? = null
+    /** Heals it all the way, as a night's sleep does. */
+    fun healFully() {}
     /** Its health now. */
     val healthNow: Float get() = 1f
     /** Its air, in ticks, which `swim_up_for_breath` watches. */

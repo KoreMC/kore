@@ -500,6 +500,10 @@ data class Traits(
     val effectImmune: Set<String> = emptySet(),
     /** `minecraft:economy_trade_table`, which makes it a trader. */
     val tradeTable: TradeTableComponent? = null,
+    /** `minecraft:dweller`, which makes it one of a village's. */
+    val dweller: DwellerConfig? = null,
+    /** `minecraft:scheduler`'s events, each with the filters that pick it: a villager's day. */
+    val scheduler: List<Trigger> = emptyList(),
     /** `minecraft:skin_id`, which picks the skin it's drawn in, as a villager's. */
     val skinId: Int? = null,
     /** `minecraft:combat_regeneration`'s ticks of Regeneration for the player who kills what it was fighting, as an axolotl gives. */
@@ -695,9 +699,12 @@ data class Traits(
                     )
                 },
                 tradeTable = get("minecraft:economy_trade_table")?.obj?.let { t ->
-                    fun pair(key: String) = t[key].range(0f to 0f).let { it.first.toInt() to it.second.toInt() }
-                    t["table"].text?.let { TradeTableComponent(it, t["display_name"].text.orEmpty(), pair("cured_discount"), pair("max_cured_discount"), t["nearby_cured_discount"].int(0)) }
+                    // The discounts left out are -25 for the low tiers and -20 for the high, and -20 for a cure nearby.
+                    fun pair(key: String) = t[key].range(-25f to -20f).let { it.first.toInt() to it.second.toInt() }
+                    t["table"].text?.let { TradeTableComponent(it, t["display_name"].text.orEmpty(), pair("cured_discount"), pair("max_cured_discount"), t["nearby_cured_discount"].int(-20)) }
                 },
+                dweller = get("minecraft:dweller")?.let(DwellerConfig::parse),
+                scheduler = get("minecraft:scheduler")?.obj?.get("scheduled_events").objects().mapNotNull { Trigger.parse(it) },
                 skinId = get("minecraft:skin_id")?.unwrapped()?.int(0),
                 combatRegeneration = get("minecraft:combat_regeneration")?.obj?.let { (it["regeneration_duration"].float(5f) * 20).toInt() },
                 effectImmune = get("minecraft:mob_effect_immunity")?.obj?.get("mob_effects").strings().mapTo(HashSet()) { it.removePrefix("minecraft:") },
