@@ -2174,6 +2174,7 @@ class Session(
             if (sneaking && !flying) sprinting = false
         }
 
+        if (sneaking != wasSneaking) events.sneaking(this, sneaking)
         if (sprinting == wasSprinting && sneaking == wasSneaking && swimming == wasSwimming && gliding == wasGliding) return
         send(SetActorData(entityId, listOf(flagsItem(playerFlags()), FloatItem(ActorDataId.HEIGHT, playerHeight())), packet.tick))
         log.debug("{} is now {}", player?.displayName, listOf("sprinting" to sprinting, "sneaking" to sneaking, "swimming" to swimming, "gliding" to gliding).joinToString { (what, doing) -> if (doing) what else "not $what" })
@@ -3492,15 +3493,22 @@ class Session(
      * their walk, sprinting or not, which the walking speed Kore gives them
      * would undo.
      */
-    internal fun giveEffect(given: EffectLevel, ticks: Int, ambient: Boolean) {
+    internal fun giveEffect(given: EffectLevel, asked: Int, ambient: Boolean) {
         if (tookInstantly(given)) return
+        val name = effectName(given.effect)
+        // Plugins hear of it, and can change how long it lasts, or stop it.
+        val ticks = name?.let { events.addingEffect(this, it, given.amplifier, asked) ?: return } ?: asked
         val had = effects[given.effect] != null
         val visible = effects.visible()
         if (!effects.give(given, ticks, ambient)) return
         send(MobEffect(entityId, if (had) MobEffect.MODIFY else MobEffect.ADD, given.effect, given.amplifier, ticks, ambient))
         if (effects.visible() != visible) send(visibleEffects())
         effectStarted(given)
+        name?.let { events.addedEffect(this, it, given.amplifier, ticks) }
     }
+
+    /** The effect numbered [effect], by its name with the game's namespace, as Script API names effects. */
+    private fun effectName(effect: Int) = EFFECT_KINDS.find { it.id == effect }?.let { "minecraft:${it.name}" }
 
     /**
      * Gives the player [given] for [ticks], or for ever, for
@@ -3508,12 +3516,15 @@ class Session(
      * [particles] showing or not. They see it start, or change. Instant
      * Health and Instant Damage heal or hurt them at once, and are gone.
      */
-    fun setEffect(given: EffectLevel, ticks: Int, particles: Boolean) {
+    fun setEffect(given: EffectLevel, asked: Int, particles: Boolean) {
         if (tookInstantly(given)) return
+        val name = effectName(given.effect)
+        val ticks = name?.let { events.addingEffect(this, it, given.amplifier, asked) ?: return } ?: asked
         val had = effects[given.effect] != null
         effects.set(given, ticks, particles)
         send(MobEffect(entityId, if (had) MobEffect.MODIFY else MobEffect.ADD, given.effect, given.amplifier, ticks, particles = particles), visibleEffects())
         effectStarted(given)
+        name?.let { events.addedEffect(this, it, given.amplifier, ticks) }
     }
 
     /**
@@ -3527,7 +3538,7 @@ class Session(
         val strength = 1 shl minOf(given.amplifier, MAX_DOUBLINGS)
         fun shared(amount: Float) = floor(share * amount * strength + 0.5).toFloat()
         when (given.effect) {
-            Effect.INSTANT_HEALTH -> shared(INSTANT_HEALTH).takeIf { it > 0 }?.let(::heal)
+            Effect.INSTANT_HEALTH -> shared(INSTANT_HEALTH).takeIf { it > 0 }?.let { heal(it, "Heal") }
             Effect.INSTANT_DAMAGE -> shared(INSTANT_DAMAGE).takeIf { it > 0 }?.let { hurt(it, DamageCause.MAGIC, by = by) }
             else -> return false
         }
@@ -3648,7 +3659,7 @@ class Session(
     private fun onClick(use: ItemUse) {
         val face = Face.of(use.face)
         if (face == null || dead || gameMode == GameMode.SPECTATOR) return clickBlock(use)
-        val click = BlockClick(face.name.lowercase().replaceFirstChar(Char::uppercase), use.clickPosition, first = !use.repeated)
+        val click = BlockClick(face.scriptName, use.clickPosition, first = !use.repeated)
         val before = pluginItem(heldStack?.takeIf { it.item.runtimeId == use.heldItem })
         if (!events.interactingWithBlock(this, use.position, click, before)) {
             val beside = use.position.side(face)
@@ -4372,7 +4383,9 @@ class Session(
             send(*slots.map(::slotOf).toTypedArray())
             showAround(item.position.toBlockPos(), TakeItemActor(item.id, entityId))
             log.debug("{} picked up {} {}", player?.displayName, item.stack.count - left, item.stack.item.name)
+            val picked = item.stack.copy(count = item.stack.count - left)
             if (left == 0) world.removeItem(item.id) else item.stack = item.stack.copy(count = left)
+            events.pickedUp(this, listOfNotNull(pluginItem(picked)))
         }
     }
 
@@ -5955,7 +5968,7 @@ class Session(
             if (action.action == PlayerAction.START_DESTROY_BLOCK && putOutFire(action.position, action.face)) continue
             if (gameMode != GameMode.SURVIVAL) continue
             when (action.action) {
-                PlayerAction.START_DESTROY_BLOCK -> startBreaking(action.position, tick)
+                PlayerAction.START_DESTROY_BLOCK -> startBreaking(action.position, tick, action.face)
                 PlayerAction.CRACK_BLOCK -> crack(action.position, action.face)
                 PlayerAction.ABORT_DESTROY_BLOCK, PlayerAction.STOP_DESTROY_BLOCK -> stopBreaking()
             }
@@ -5972,7 +5985,7 @@ class Session(
         return true
     }
 
-    private fun startBreaking(pos: BlockPos, tick: Long) {
+    private fun startBreaking(pos: BlockPos, tick: Long, face: Int = -1) {
         stopBreaking()
         val state = world.stateAt(pos)?.takeIf { it.name != AIR } ?: return
         // In Bedrock, punching a lectern knocks its book off, and punching a frame with an item in it knocks the item out, leaving the frame.
@@ -5983,6 +5996,7 @@ class Session(
         val ticks = ticksToBreak(state.name)
         breaking = Breaking(pos, tick, ticks)
         if (ticks != null && ticks > 0) showAround(pos, LevelEvent(LevelEvent.START_BLOCK_CRACKING, pos.corner, CRACKED / ticks))
+        Face.of(face)?.let { events.startedBreaking(this, pos, state.name, it.scriptName, pluginItem(heldStack)) }
     }
 
     private fun crack(pos: BlockPos, face: Int) {
@@ -6095,6 +6109,8 @@ class Session(
             return
         }
         state = State.IN_GAME
+        // Plugins hear of their health changing from what it is as they come in.
+        heardHealth = vitals.health
         send(*playerState(), commands.map.availableTo(permission), SetTime(world.time), *weatherNow())
         if (world.scoreboard.all.isNotEmpty()) objectiveNamesChanged()
         tagNamesChanged()
@@ -6108,6 +6124,7 @@ class Session(
         showScoreboard()
         everyone().filter { it !== this && it.home === home }.forEach { it.scoreHolderCame(this) }
         announceJoin()
+        events.playerJoined(entityId, name, worldName)
         events.playerSpawned(this, initial = true)
         loaded()
     }
@@ -6650,6 +6667,9 @@ class Session(
         everyone().filter { it !== this && it.home === left }.forEach { it.scoreHolderWent(this) }
         everyone().filter { it !== this && it.home === home }.forEach { it.scoreHolderCame(this) }
         events.playerLeft(entityId, identity.displayName, from)
+        // Their health in the new world is where its plugins start from.
+        heardHealth = vitals.health
+        events.playerJoined(entityId, identity.displayName, worldName)
         events.playerSpawned(this, initial = true)
         return true
     }
@@ -6723,6 +6743,7 @@ class Session(
         val target = game.overworld.inside(dimension) ?: return
         if (target.world === world) return teleport(feet, yaw, pitch)
         val from = world.dimension
+        val fromFeet = feet
         if (window != null) closeWindow(reply = true, byServer = true)
         wake()
         leaveVehicle(land = false)
@@ -6739,6 +6760,7 @@ class Session(
         arriving = true
         chunkRadius?.let { updateView(it) }
         log.info("{} went from the {} to the {}", name, from.title, dimension.title)
+        events.changedDimension(this, from, fromFeet, dimension, feet, if (respawn) "PlayerRespawn" else "Portal")
     }
 
     /**
@@ -6859,7 +6881,10 @@ class Session(
      */
     fun hurt(amount: Float, cause: DamageCause, by: Session? = null, weapon: ItemStack? = null, killer: String? = null): Boolean {
         if (!isInGame || dead || !hurtable) return false
-        val damage = damageAfter(amount, cause, inventory.armour.contents().map { it?.stack }, effects.level(Effect.RESISTANCE), breach = weapon?.levelOf(BREACH) ?: 0)
+        val armoured = damageAfter(amount, cause, inventory.armour.contents().map { it?.stack }, effects.level(Effect.RESISTANCE), breach = weapon?.levelOf(BREACH) ?: 0)
+        // Plugins hear of a hurt that would land, and can change how much it is, or stop it.
+        if (!vitals.wouldHurt(armoured)) return false
+        val damage = events.hurting(this, armoured, cause.scriptName, by) ?: return false
         val fresh = !vitals.inGrace
         vitals.hurt(damage) ?: return false
         if (cause.armour && amount > 0) {
@@ -7550,9 +7575,17 @@ class Session(
         if (!burning && vitals.fireTicks > 0) send(SetActorData(entityId, listOf(flagsItem(playerFlags()))))
     }
 
-    /** Heals the player by [amount], up to as many hearts as they can have. */
-    fun heal(amount: Float) {
-        if (!dead && vitals.heal(amount)) sendHealth()
+    /**
+     * Heals the player by [amount], up to as many hearts as they can have,
+     * of [cause], as Script API's `EntityHealCause` names it. Plugins hear
+     * of it, and can change how much it is, or stop it.
+     */
+    fun heal(amount: Float, cause: String = "Heal") {
+        if (dead || vitals.health >= vitals.maxHealth) return
+        val healing = events.healing(this, amount, cause) ?: return
+        if (!vitals.heal(healing)) return
+        sendHealth()
+        events.healed(this, healing, cause)
     }
 
     /**
@@ -7623,6 +7656,8 @@ class Session(
         private set
 
     fun tickHealth() {
+        // Health that changed without being sent, as a player respawns.
+        heedHealth()
         if (state != State.IN_GAME || dead) return
         aliveTicks++
         // The ticks since they rested, which phantoms come by, back to one asleep or without doInsomnia.
@@ -7752,7 +7787,7 @@ class Session(
             val ticks = if (on.ticksLeft == INFINITE_EFFECT) aliveTicks else on.ticksLeft
             return interval <= 0 || ticks % interval == 0
         }
-        if (due(Effect.REGENERATION, REGENERATION_EVERY)) heal(1f)
+        if (due(Effect.REGENERATION, REGENERATION_EVERY)) heal(1f, "Regeneration")
         if (due(Effect.POISON, POISON_EVERY) && vitals.health > 1) hurt(1f, DamageCause.MAGIC)
         if (due(Effect.FATAL_POISON, POISON_EVERY)) hurt(1f, DamageCause.MAGIC)
         if (due(Effect.WITHER, WITHER_EVERY)) hurt(1f, DamageCause.WITHER)
@@ -7768,7 +7803,7 @@ class Session(
     private fun regenerate() {
         val rules = world.rules
         val difficulty = world.difficulty
-        if (difficulty == Difficulty.PEACEFUL && rules.naturalRegeneration && aliveTicks % PEACEFUL_REGENERATION_INTERVAL == 0) heal(1f)
+        if (difficulty == Difficulty.PEACEFUL && rules.naturalRegeneration && aliveTicks % PEACEFUL_REGENERATION_INTERVAL == 0) heal(1f, "SelfHeal")
         val regenerating = rules.naturalRegeneration && hunger.food >= WELL_FED && vitals.health < vitals.maxHealth
         val starving = hunger.food <= 0
         if (!regenerating && !starving) {
@@ -7778,7 +7813,7 @@ class Session(
         if (++sinceRegeneration < REGENERATION_INTERVAL) return
         sinceRegeneration = 0
         if (regenerating) {
-            heal(1f)
+            heal(1f, "SelfHeal")
             exhaust(REGENERATION_EXHAUSTION)
         } else if (difficulty == Difficulty.HARD || vitals.health > STARVES_DOWN_TO.getValue(difficulty)) {
             hurt(1f, DamageCause.STARVATION)
@@ -7793,6 +7828,19 @@ class Session(
 
     private fun sendHealth() {
         if (isInGame) send(UpdateAttributes(entityId, healthAttributes()))
+        heedHealth()
+    }
+
+    /** The player's health as plugins last heard of it. */
+    private var heardHealth: Float? = null
+
+    /** Tells plugins the player's health changed, if it has since they last heard, in the game. */
+    private fun heedHealth() {
+        if (!isInGame) return
+        val now = vitals.health
+        val was = heardHealth
+        heardHealth = now
+        if (was != null && was != now) events.healthChanged(this, was, now)
     }
 
     /** The player's food bar, saturation and exhaustion, as their client shows them. */
@@ -9851,15 +9899,16 @@ class Sessions(
 
         override fun runCommand(line: String) = commands.run(console, line)
 
-        override fun blockAt(pos: BlockPos): String? = home.world.stateAt(pos)?.name
+        override fun blockAt(pos: BlockPos, dimension: Dimension): String? = home.inside(dimension)?.world?.stateAt(pos)?.name
 
-        override fun setBlock(pos: BlockPos, name: String) {
-            require(pos.y in MIN_Y..MAX_Y) { "${pos.x}, ${pos.y}, ${pos.z} is outside the world" }
-            val state = home.world.blocks.defaultOf(name) ?: throw IllegalArgumentException("There's no block called $name")
-            val changes = home.world.fill(BlockBox(pos, pos), state).changes
-            // As /setblock shows its change: to everyone with the chunk, what broke with it dropping, and any window on it closing.
-            inGame.showAround(home.world.packetsFor(changes))
-            changes.broken.forEach { (at, broken) -> home.dropBroken(at, broken, harvested = true) }
+        override fun setBlock(pos: BlockPos, name: String, dimension: Dimension) {
+            val there = home.inside(dimension) ?: throw IllegalArgumentException("This world has no ${dimension.title}")
+            require(pos.y in dimension.minY..dimension.maxY) { "${pos.x}, ${pos.y}, ${pos.z} is outside the ${dimension.title}" }
+            val state = there.world.blocks.defaultOf(name) ?: throw IllegalArgumentException("There's no block called $name")
+            val changes = there.world.fill(BlockBox(pos, pos), state).changes
+            // As /setblock shows its change: to everyone in the dimension with the chunk, what broke with it dropping, and any window on it closing.
+            inGame.filter { it.world === there.world }.showAround(there.world.packetsFor(changes))
+            changes.broken.forEach { (at, broken) -> there.dropBroken(at, broken, harvested = true) }
             val changed = (changes.broken.keys + changes.reshaped).toSet()
             sessions.values.forEach { it.containerBroke(changed) }
         }
@@ -9867,6 +9916,11 @@ class Sessions(
 
     /** What plugins reach of each world, by its name. */
     private val worldServers = worlds.mapValues { (_, home) -> WorldServer(home) }
+
+    init {
+        // Plugins hear of each world's weather about to change, and can change it, or stop it.
+        for ((name, home) in worlds) home.world.weatherChanging = { events.changingWeather(name, it) }
+    }
 
     /** What plugins in the world called [name] reach, or the world players join, for a name the server doesn't play. */
     fun pluginServer(name: String): PluginServer = worldServers[name] ?: worldServers.values.first()
@@ -9902,9 +9956,9 @@ class Sessions(
 
     override fun runCommand(line: String) = firstServer.runCommand(line)
 
-    override fun blockAt(pos: BlockPos) = firstServer.blockAt(pos)
+    override fun blockAt(pos: BlockPos, dimension: Dimension) = firstServer.blockAt(pos, dimension)
 
-    override fun setBlock(pos: BlockPos, name: String) = firstServer.setBlock(pos, name)
+    override fun setBlock(pos: BlockPos, name: String, dimension: Dimension) = firstServer.setBlock(pos, name, dimension)
 
     fun connect(connection: NetherNetConnection) {
         sessions[connection] = Session(

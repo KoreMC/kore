@@ -60,6 +60,39 @@ class WeatherTest {
     }
 
     @Test
+    fun `a hook hears the weather about to change, by itself or set, and can change it, or stop it`() {
+        val heard = mutableListOf<String>()
+        var verdict: (WeatherChange) -> Unit = {}
+        world.weatherChanging = { change ->
+            heard += "${change.wasRaining}/${change.wasThundering} to ${change.raining}/${change.thundering}"
+            verdict(change)
+        }
+
+        // Stopped, it stays clear, and picks a while of its own again.
+        verdict = { it.cancelled = true }
+        world.weather.rainTime = 1
+        assertFalse(tick().single().weatherChanged)
+        assertFalse(world.weather.raining)
+        assertEquals(0, world.weather.rainTime)
+
+        // Changed to thunder, for a while of the hook's.
+        verdict = { it.thundering = true; it.ticks = 500 }
+        world.weather.rainTime = 1
+        assertTrue(tick().single().weatherChanged)
+        assertTrue(world.weather.raining && world.weather.thundering)
+        assertEquals(500 to 500, world.weather.rainTime to world.weather.thunderTime)
+
+        // Set, as /weather sets it, it's heard of too.
+        verdict = {}
+        world.setWeather(raining = false, thundering = false, ticks = 100)
+        assertFalse(world.weather.raining)
+        verdict = { it.cancelled = true }
+        world.setWeather(raining = true, thundering = false, ticks = 100)
+        assertFalse(world.weather.raining)
+        assertEquals(listOf("false/false to true/false", "false/false to true/false", "true/true to false/false", "false/false to true/false"), heard)
+    }
+
+    @Test
     fun `thunder comes with rain, and the weather can be set for a while`() {
         world.setWeather(raining = false, thundering = true, ticks = 300)
         assertTrue(world.weather.raining && world.weather.thundering)

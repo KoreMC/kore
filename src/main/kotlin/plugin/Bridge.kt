@@ -6,6 +6,7 @@ import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonObject
 import org.graalvm.polyglot.Value
@@ -15,6 +16,8 @@ import org.koremc.protocol.Text
 import org.koremc.title
 import org.koremc.world.BlockPos
 import org.koremc.world.DamageCause
+import org.koremc.world.Dimension
+import org.koremc.world.Face
 import org.koremc.world.Display
 import org.koremc.world.DisplaySlot
 import org.koremc.world.Objective
@@ -45,13 +48,17 @@ internal fun playerRef(player: PluginPlayer): JsonObject = buildJsonObject {
 }
 
 /** The block at [pos] as plugins are given it, which reads what's there as they ask. */
-internal fun blockRef(pos: BlockPos): JsonObject = buildJsonObject {
+internal fun blockRef(pos: BlockPos, dimension: Dimension = Dimension.OVERWORLD): JsonObject = buildJsonObject {
     putJsonObject("\$block") {
         put("x", pos.x)
         put("y", pos.y)
         put("z", pos.z)
+        put("dimension", dimension.scriptName)
     }
 }
+
+/** [dimension] as an event gives it, for a `Dimension`. */
+internal fun dimensionRef(dimension: Dimension): JsonObject = buildJsonObject { put("\$dimension", dimension.scriptName) }
 
 /** A kind of block, the block called [name] as Script API's `BlockPermutation`, which keeps it. */
 internal fun permutationRef(name: String): JsonObject = buildJsonObject { put("\$permutation", name) }
@@ -88,6 +95,7 @@ internal class PluginOps(private val server: () -> PluginServer?) {
         fun number(at: Int) = args.getOrNull(at)?.takeIf { it.isNumber }?.asDouble() ?: throw IllegalArgumentException("$op needs a number as its argument ${at + 1}")
         fun player(): PluginPlayer = text(0).toLongOrNull()?.let(server::player) ?: throw CallFailure("InvalidEntityError", "The player is no longer in the game")
         fun block() = BlockPos(number(0).toInt(), number(1).toInt(), number(2).toInt())
+        fun dimension(at: Int) = args.getOrNull(at)?.takeIf { it.isString }?.asString()?.let { dimensionNamed(it) ?: throw IllegalArgumentException("There's no dimension called $it") } ?: Dimension.OVERWORLD
         fun message(kind: Int, at: Int) = Text(if (text(kind) == "json") Text.OBJECT else Text.RAW, text(at))
         fun screen(kind: Int, at: Int) = ScreenText(text(at), raw = text(kind) == "json")
         fun ticks(at: Int) = number(at).let { if (it.isFinite() && it >= 0 && it <= Int.MAX_VALUE) it.toInt() else throw CallFailure("ArgumentOutOfBoundsError", "A title's times are ticks, none or more") }
@@ -337,13 +345,16 @@ internal class PluginOps(private val server: () -> PluginServer?) {
                 player.teleport(Vec3(number(1).toFloat(), number(2).toFloat(), number(3).toFloat()), yaw, pitch)
                 JsonNull
             }
-            "block.typeId" -> server.blockAt(block())?.let(::JsonPrimitive) ?: JsonNull
+            // A block's dimension comes after where it is, the overworld if it's left out.
+            "block.typeId" -> server.blockAt(block(), dimension(3))?.let(::JsonPrimitive) ?: JsonNull
             "block.setType" -> {
                 val pos = block()
-                if (server.blockAt(pos) == null) throw CallFailure("LocationOutOfWorldBoundariesError", "${pos.x}, ${pos.y}, ${pos.z} is outside the world")
-                server.setBlock(pos, text(3).let { if (':' in it) it else "minecraft:$it" })
+                val dimension = dimension(4)
+                if (server.blockAt(pos, dimension) == null) throw CallFailure("LocationOutOfWorldBoundariesError", "${pos.x}, ${pos.y}, ${pos.z} is outside the ${dimension.title}")
+                server.setBlock(pos, text(3).let { if (':' in it) it else "minecraft:$it" }, dimension)
                 JsonNull
             }
+            "player.dimension" -> JsonPrimitive(player().dimension.scriptName)
             else -> throw IllegalArgumentException("Kore has no $op")
         }
     }
@@ -357,9 +368,6 @@ internal fun itemRef(item: PluginItem): JsonObject = buildJsonObject {
         item.nameTag?.let { put("nameTag", it) }
     }
 }
-
-/** The overworld, as an event's `dimension`: the one a plugin's blocks are in, so far. */
-internal val OVERWORLD: JsonObject = buildJsonObject { put("\$dimension", "minecraft:overworld") }
 
 /** What hurt someone, as Script API's `EntityDamageCause` names it. */
 internal val DamageCause.scriptName: String
@@ -384,3 +392,28 @@ internal val DamageCause.scriptName: String
         DamageCause.WITHER -> "wither"
         DamageCause.STARVATION -> "starve"
     }
+
+/** A block's face, as Script API's `Direction` names it. */
+internal val Face.scriptName: String get() = name.lowercase().replaceFirstChar(Char::uppercase)
+
+/** The dimension, as Script API names it. */
+internal val Dimension.scriptName: String get() = "minecraft:$title"
+
+/** The dimension Script API names [name], with or without its namespace. */
+internal fun dimensionNamed(name: String): Dimension? = Dimension.entries.find { it.scriptName == name || it.title == name }
+
+/** The weather's kinds, as Script API's `WeatherType` names them. */
+internal val WEATHER_TYPES = setOf("Clear", "Rain", "Thunder")
+
+/** The weather, [raining], and [thundering] with it, as Script API's `WeatherType` names it. */
+internal fun weatherType(raining: Boolean, thundering: Boolean) = if (raining && thundering) "Thunder" else if (raining) "Rain" else "Clear"
+
+/** [this] as text, if it's text. */
+internal val JsonElement.text: String? get() = (this as? JsonPrimitive)?.takeIf { it.isString }?.content
+
+/** [this] as a whole number, if it's one. */
+internal val JsonElement.wholeNumber: Long?
+    get() = (this as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.takeIf { it.isFinite() && it == Math.floor(it) && kotlin.math.abs(it) <= Long.MAX_VALUE }?.toLong()
+
+/** Whether [value] is an amount of health: a number, none or more. */
+internal fun amount(value: JsonElement) = (value as? JsonPrimitive)?.takeIf { !it.isString }?.doubleOrNull?.let { it.isFinite() && it >= 0 && it <= Float.MAX_VALUE } == true

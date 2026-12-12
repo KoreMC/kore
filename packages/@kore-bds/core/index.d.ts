@@ -996,6 +996,28 @@ export class EntityType {
 }
 
 /**
+ * An effect given to a player, as Script API's `Effect`.
+ */
+export class Effect {
+    private constructor();
+    /**
+     * @remarks
+     * Which effect, like `minecraft:speed`.
+     */
+    readonly typeId: string;
+    /**
+     * @remarks
+     * How strong, 0 for level I.
+     */
+    readonly amplifier: number;
+    /**
+     * @remarks
+     * How long it was given for, in ticks, or -1 for ever.
+     */
+    readonly duration: number;
+}
+
+/**
  * Some of an item, as Script API's `ItemStack`: what it is, how many, and
  * its name, if it was given one. Events give a copy of what a player held,
  * so changing it changes no one's items.
@@ -1144,18 +1166,20 @@ export class Block {
 }
 
 /**
- * The world's dimension. Kore has the overworld, so far.
+ * One of the world's dimensions: the overworld, the Nether or the End.
+ * Each is one object, so two can be compared with `===`.
  */
 export class Dimension {
     private constructor();
     /**
      * @remarks
-     * `minecraft:overworld`.
+     * `minecraft:overworld`, `minecraft:nether` or `minecraft:the_end`.
      */
     readonly id: string;
     /**
      * @remarks
-     * The block at `location`, or `undefined` outside the world.
+     * The block at `location`, or `undefined` outside the dimension, or
+     * in one the world hasn't got.
      */
     getBlock(location: Vector3): Block | undefined;
     /**
@@ -1165,7 +1189,8 @@ export class Dimension {
     getPlayers(): Player[];
     /**
      * @remarks
-     * Runs `commandString` as the server, as the console does.
+     * Runs `commandString` as the server, as the console does, from the
+     * overworld's spawn, whichever dimension it's run on.
      */
     runCommand(commandString: string): CommandResult;
 }
@@ -1205,6 +1230,60 @@ export enum Direction {
      * Its side facing west, towards negative x.
      */
     West = 'West',
+}
+
+/**
+ * What healed someone, by the same values as Script API's
+ * `EntityHealCause`.
+ */
+export enum EntityHealCause {
+    /**
+     * @remarks
+     * Something that heals at once, like a potion of healing.
+     */
+    Heal = 'Heal',
+    /**
+     * @remarks
+     * The Regeneration effect.
+     */
+    Regeneration = 'Regeneration',
+    /**
+     * @remarks
+     * Healing by themselves, being well fed, or in peaceful.
+     */
+    SelfHeal = 'SelfHeal',
+    /**
+     * @remarks
+     * A Totem of Undying. Kore doesn't give it, so far.
+     */
+    TotemOfUndying = 'TotemOfUndying',
+}
+
+/**
+ * How a player came to another dimension, by the same values as Script
+ * API's `PlayerDimensionChangeSource`.
+ */
+export enum PlayerDimensionChangeSource {
+    /**
+     * @remarks
+     * Respawning in a dimension other than the one they died in.
+     */
+    PlayerRespawn = 'PlayerRespawn',
+    /**
+     * @remarks
+     * A nether or end portal.
+     */
+    Portal = 'Portal',
+    /**
+     * @remarks
+     * A teleport command. Kore doesn't give it, so far.
+     */
+    TeleportCommand = 'TeleportCommand',
+    /**
+     * @remarks
+     * Something else.
+     */
+    Unknown = 'Unknown',
 }
 
 /**
@@ -3121,6 +3200,306 @@ export interface WeatherChangeAfterEvent {
 }
 
 /**
+ * A player about to be hurt.
+ */
+export interface EntityHurtBeforeEvent {
+    /**
+     * @remarks
+     * The player about to be hurt. Only players, so far.
+     */
+    readonly hurtEntity: Player;
+    /**
+     * @remarks
+     * How much health they'll lose, in half hearts, after their armour.
+     * Set it to change how much: none or more. Any other value is left as
+     * it was, which the server's log says.
+     */
+    damage: number;
+    /**
+     * @remarks
+     * What's hurting them.
+     */
+    readonly damageSource: EntityDamageSource;
+    /**
+     * @remarks
+     * Set to keep them from being hurt.
+     */
+    cancel: boolean;
+}
+
+/**
+ * What healed someone.
+ */
+export interface EntityHealSource {
+    /**
+     * @remarks
+     * What it was.
+     */
+    readonly cause: EntityHealCause;
+}
+
+/**
+ * A player about to heal.
+ */
+export interface EntityHealBeforeEvent {
+    /**
+     * @remarks
+     * The player about to heal. Only players, so far.
+     */
+    readonly healedEntity: Player;
+    /**
+     * @remarks
+     * How much health they'll get back, in half hearts, up to what they
+     * can have. Set it to change how much: none or more.
+     */
+    healing: number;
+    /**
+     * @remarks
+     * What's healing them.
+     */
+    readonly healSource: EntityHealSource;
+    /**
+     * @remarks
+     * Set to keep them from healing.
+     */
+    cancel: boolean;
+}
+
+/**
+ * A player who healed.
+ */
+export interface EntityHealAfterEvent {
+    /**
+     * @remarks
+     * The player who healed. Only players, so far.
+     */
+    readonly healedEntity: Player;
+    /**
+     * @remarks
+     * How much health they were given, in half hearts, before it was
+     * capped at what they can have.
+     */
+    readonly healing: number;
+    /**
+     * @remarks
+     * What healed them.
+     */
+    readonly healSource: EntityHealSource;
+}
+
+/**
+ * A player whose health changed.
+ */
+export interface EntityHealthChangedAfterEvent {
+    /**
+     * @remarks
+     * The player. Only players, so far.
+     */
+    readonly entity: Player;
+    /**
+     * @remarks
+     * Their health before, in half hearts.
+     */
+    readonly oldValue: number;
+    /**
+     * @remarks
+     * Their health now, in half hearts.
+     */
+    readonly newValue: number;
+}
+
+/**
+ * A player about to be given an effect.
+ */
+export interface EffectAddBeforeEvent {
+    /**
+     * @remarks
+     * The player. Only players, so far.
+     */
+    readonly entity: Player;
+    /**
+     * @remarks
+     * Which effect, like `minecraft:speed`.
+     */
+    readonly effectType: string;
+    /**
+     * @remarks
+     * How long they'll have it, in ticks, or -1 for ever. Set it to change
+     * how long: 1 tick or more, or -1.
+     */
+    duration: number;
+    /**
+     * @remarks
+     * Set to keep them from getting it.
+     */
+    cancel: boolean;
+}
+
+/**
+ * A player who was given an effect.
+ */
+export interface EffectAddAfterEvent {
+    /**
+     * @remarks
+     * The player. Only players, so far.
+     */
+    readonly entity: Player;
+    /**
+     * @remarks
+     * The effect they were given.
+     */
+    readonly effect: Effect;
+}
+
+/**
+ * A player who picked up items.
+ */
+export interface EntityItemPickupAfterEvent {
+    /**
+     * @remarks
+     * The player. Only players, so far.
+     */
+    readonly entity: Player;
+    /**
+     * @remarks
+     * What they picked up: as many as fit, which may be fewer than lay there.
+     */
+    readonly items: ItemStack[];
+}
+
+/**
+ * A player who started sneaking.
+ */
+export interface EntityStartSneakingAfterEvent {
+    /**
+     * @remarks
+     * The player. Only players, so far.
+     */
+    readonly entity: Player;
+}
+
+/**
+ * A player who stopped sneaking.
+ */
+export interface EntityStopSneakingAfterEvent {
+    /**
+     * @remarks
+     * The player. Only players, so far.
+     */
+    readonly entity: Player;
+}
+
+/**
+ * A player joining the world.
+ */
+export interface PlayerJoinAfterEvent {
+    /**
+     * @remarks
+     * The ID they have.
+     */
+    readonly playerId: string;
+    /**
+     * @remarks
+     * Their name.
+     */
+    readonly playerName: string;
+}
+
+/**
+ * A player who started breaking a block.
+ */
+export interface PlayerStartBreakingBlockAfterEvent {
+    /**
+     * @remarks
+     * The player.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * The block they're breaking.
+     */
+    readonly block: Block;
+    /**
+     * @remarks
+     * The kind of block it is.
+     */
+    readonly blockPermutation: BlockPermutation;
+    /**
+     * @remarks
+     * The face of it they hit.
+     */
+    readonly face: Direction;
+    /**
+     * @remarks
+     * What they hold, or undefined for nothing.
+     */
+    readonly heldItemStack?: ItemStack;
+}
+
+/**
+ * A player who went to another dimension.
+ */
+export interface PlayerDimensionChangeAfterEvent {
+    /**
+     * @remarks
+     * The player.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * The dimension they left.
+     */
+    readonly fromDimension: Dimension;
+    /**
+     * @remarks
+     * Where their feet were in it.
+     */
+    readonly fromLocation: Vector3;
+    /**
+     * @remarks
+     * The dimension they're in now.
+     */
+    readonly toDimension: Dimension;
+    /**
+     * @remarks
+     * Where their feet are in it.
+     */
+    readonly toLocation: Vector3;
+    /**
+     * @remarks
+     * How they came there.
+     */
+    readonly source: PlayerDimensionChangeSource;
+}
+
+/**
+ * The world's weather, about to change.
+ */
+export interface WeatherChangeBeforeEvent {
+    /**
+     * @remarks
+     * The weather it is.
+     */
+    readonly previousWeather: WeatherType;
+    /**
+     * @remarks
+     * The weather it's changing to. Set it to change to other weather.
+     */
+    newWeather: WeatherType;
+    /**
+     * @remarks
+     * How long the new weather lasts, in ticks, before it changes by
+     * itself. Set it to change how long: 1 tick or more.
+     */
+    duration: number;
+    /**
+     * @remarks
+     * Set to keep the weather as it is.
+     */
+    cancel: boolean;
+}
+
+/**
  * The events that fire before something happens, which can stop it.
  */
 export class WorldBeforeEvents {
@@ -3131,6 +3510,34 @@ export class WorldBeforeEvents {
      * Set `cancel` to keep it from going out.
      */
     readonly chatSend: WorldEventSignal<ChatSendBeforeEvent>;
+    /**
+     * @remarks
+     * A player about to be given an effect, by a potion, food, a beacon,
+     * `/effect` or anything else. Set `duration` to change how long they
+     * have it, or `cancel` to keep them from getting it. Effects that act
+     * at once, like Instant Health, come as `entityHeal` or `entityHurt`.
+     */
+    readonly effectAdd: WorldEventSignal<EffectAddBeforeEvent>;
+    /**
+     * @remarks
+     * A player about to heal. Set `healing` to change how much, or
+     * `cancel` to keep them from healing.
+     */
+    readonly entityHeal: WorldEventSignal<EntityHealBeforeEvent>;
+    /**
+     * @remarks
+     * A player about to be hurt, after their armour, by a hurt that will
+     * land. Set `damage` to change how much, or `cancel` to keep them from
+     * being hurt.
+     *
+     * @example
+     * ```ts
+     * world.beforeEvents.entityHurt.subscribe((event) => {
+     *     if (event.damageSource.cause === EntityDamageCause.fall) event.damage /= 2;
+     * });
+     * ```
+     */
+    readonly entityHurt: WorldEventSignal<EntityHurtBeforeEvent>;
     /**
      * @remarks
      * A player about to use what they hold in the air: eat it, throw it,
@@ -3178,6 +3585,13 @@ export class WorldBeforeEvents {
      * Set `cancel` to keep it from being placed.
      */
     readonly playerPlaceBlock: WorldEventSignal<PlayerPlaceBlockBeforeEvent>;
+    /**
+     * @remarks
+     * The world's weather about to change, by its own cycle or
+     * `/weather`. Set `newWeather` or `duration` to change it, or `cancel`
+     * to keep the weather as it is.
+     */
+    readonly weatherChange: WorldEventSignal<WeatherChangeBeforeEvent>;
 }
 
 /**
@@ -3197,6 +3611,11 @@ export class WorldAfterEvents {
     readonly chatSend: WorldEventSignal<ChatSendAfterEvent>;
     /**
      * @remarks
+     * A player was given an effect.
+     */
+    readonly effectAdd: WorldEventSignal<EffectAddAfterEvent>;
+    /**
+     * @remarks
      * A player died, of whatever `damageSource` says. Only players, so far.
      *
      * @example
@@ -3210,10 +3629,36 @@ export class WorldAfterEvents {
     readonly entityDie: WorldEventSignal<EntityDieAfterEvent>;
     /**
      * @remarks
+     * A player healed. Only players, so far.
+     */
+    readonly entityHeal: WorldEventSignal<EntityHealAfterEvent>;
+    /**
+     * @remarks
+     * A player's health changed, by a hurt, healing, or anything else,
+     * like respawning. Only players, so far.
+     */
+    readonly entityHealthChanged: WorldEventSignal<EntityHealthChangedAfterEvent>;
+    /**
+     * @remarks
      * A player was hurt, and lost `damage` health. It comes before
      * `entityDie`, for the hurt that kills them. Only players, so far.
      */
     readonly entityHurt: WorldEventSignal<EntityHurtAfterEvent>;
+    /**
+     * @remarks
+     * A player picked up items from the ground. Only players, so far.
+     */
+    readonly entityItemPickup: WorldEventSignal<EntityItemPickupAfterEvent>;
+    /**
+     * @remarks
+     * A player started sneaking. Only players, so far.
+     */
+    readonly entityStartSneaking: WorldEventSignal<EntityStartSneakingAfterEvent>;
+    /**
+     * @remarks
+     * A player stopped sneaking. Only players, so far.
+     */
+    readonly entityStopSneaking: WorldEventSignal<EntityStopSneakingAfterEvent>;
     /**
      * @remarks
      * A player used what they hold in the air: ate it, threw it, drew it,
@@ -3233,6 +3678,12 @@ export class WorldAfterEvents {
     readonly playerBreakBlock: WorldEventSignal<PlayerBreakBlockAfterEvent>;
     /**
      * @remarks
+     * A player went to another dimension, through a portal or as they
+     * respawned.
+     */
+    readonly playerDimensionChange: WorldEventSignal<PlayerDimensionChangeAfterEvent>;
+    /**
+     * @remarks
      * A player changed game mode, and their client has it.
      */
     readonly playerGameModeChange: WorldEventSignal<PlayerGameModeChangeAfterEvent>;
@@ -3247,6 +3698,13 @@ export class WorldAfterEvents {
      * A player clicked a block, and what the click does is done.
      */
     readonly playerInteractWithBlock: WorldEventSignal<PlayerInteractWithBlockAfterEvent>;
+    /**
+     * @remarks
+     * A player is joining the world, from outside the server or another
+     * world: only their ID and name, as they aren't in it yet.
+     * `playerSpawn` comes next.
+     */
+    readonly playerJoin: WorldEventSignal<PlayerJoinAfterEvent>;
     /**
      * @remarks
      * A player left the game. Only their ID and name are left.
@@ -3278,6 +3736,11 @@ export class WorldAfterEvents {
      * `initialSpawn` is true, or as they respawned.
      */
     readonly playerSpawn: WorldEventSignal<PlayerSpawnAfterEvent>;
+    /**
+     * @remarks
+     * A player started breaking a block, in survival, hitting it.
+     */
+    readonly playerStartBreakingBlock: WorldEventSignal<PlayerStartBreakingBlockAfterEvent>;
     /**
      * @remarks
      * The world's weather changed, by its own cycle or `/weather`.
@@ -3322,7 +3785,11 @@ export class World {
     getPlayers(): Player[];
     /**
      * @remarks
-     * The dimension `dimensionId` names: `overworld`, so far.
+     * The dimension `dimensionId` names: `overworld`, `nether` or
+     * `the_end`, with `minecraft:` before it or not.
+     *
+     * @throws
+     * An `Error` for any other name.
      */
     getDimension(dimensionId: string): Dimension;
     /**

@@ -670,6 +670,11 @@ class FlatWorld(
         get() = home?.weather ?: field
         set(value) { if (home != null) home.weather = value else field = value }
 
+    /** What hears of the weather about to change, which can change it, or stop it: the plugins, once they run. */
+    var weatherChanging: ((WeatherChange) -> Unit)? = null
+        get() = home?.weatherChanging ?: field
+        set(value) { if (home != null) home.weatherChanging = value else field = value }
+
     /** The lightning bolts striking, by their entity IDs. */
     internal val bolts = LinkedHashMap<Long, LightningBolt>()
 

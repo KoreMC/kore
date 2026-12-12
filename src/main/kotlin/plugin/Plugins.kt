@@ -5,7 +5,11 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.float
+import kotlinx.serialization.json.putJsonObject
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.intOrNull
 import kotlinx.serialization.json.put
@@ -25,6 +29,10 @@ import org.koremc.parse
 import org.koremc.protocol.GameMode
 import org.koremc.title
 import org.koremc.world.BlockPos
+import org.koremc.world.Dimension
+import org.koremc.world.INFINITE_EFFECT
+import org.koremc.world.Vec3
+import org.koremc.world.WeatherChange
 import org.slf4j.LoggerFactory
 import java.nio.file.Files
 import java.nio.file.Path
@@ -159,6 +167,7 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
     private val fireStartup: Value
     private val commandRunner: Value
     private val dispatch: Value
+    private val amender: Value
     private val ticker: Value
 
     /** The running server, once its world is open, which the plugin's calls reach. */
@@ -194,6 +203,7 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
         fireStartup = made.getMember("fireStartup")
         commandRunner = made.getMember("runCommand")
         dispatch = made.getMember("dispatch")
+        amender = made.getMember("amend")
         ticker = made.getMember("tick")
         context.getBindings("js").putMember("console", made.getMember("console"))
     }
@@ -332,6 +342,29 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
     } catch (e: PolyglotException) {
         log("error", "The $name event failed: ${shown(e)}")
         cancelled
+    }
+
+    /**
+     * Fires the before event [name] at the plugin's subscribers, with what
+     * it's about, [payload], whose fields [checks] names they can change,
+     * and cancel. Returns those fields as the subscribers left them, each
+     * that isn't what its check takes as it was, [was], which it says.
+     */
+    fun amend(name: String, payload: String, checks: Map<String, (JsonElement) -> Boolean>, was: JsonObject): JsonObject = try {
+        val left = org.koremc.settingsJson.parseToJsonElement(amender.execute(name, payload, JsonArray(checks.keys.map(::JsonPrimitive)).toString()).asString()) as? JsonObject ?: was
+        JsonObject(
+            was.mapValues { (field, before) ->
+                val now = left[field] ?: before
+                when {
+                    field == "cancel" -> if ((now as? JsonPrimitive)?.booleanOrNull == true) JsonPrimitive(true) else JsonPrimitive(false)
+                    checks.getValue(field)(now) -> now
+                    else -> before.also { log("warn", "A $name subscriber set $field to $now, which it can't be: it's left $before") }
+                }
+            },
+        )
+    } catch (e: PolyglotException) {
+        log("error", "The $name event failed: ${shown(e)}")
+        was
     }
 
     /** Ticks the plugin's timers, running those due. */
@@ -527,16 +560,16 @@ class Plugins private constructor(
     override fun chatted(player: PluginPlayer, message: String) = after(player.worldName, "chatSend", chat(player, message))
 
     override fun breaking(player: PluginPlayer, pos: BlockPos, block: String) =
-        before(player.worldName, "playerBreakBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos))))
+        before(player.worldName, "playerBreakBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos, player.dimension))))
 
     override fun broke(player: PluginPlayer, pos: BlockPos, block: String) =
-        after(player.worldName, "playerBreakBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos), "brokenBlockPermutation" to permutationRef(block))))
+        after(player.worldName, "playerBreakBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos, player.dimension), "brokenBlockPermutation" to permutationRef(block))))
 
     override fun placing(player: PluginPlayer, pos: BlockPos, block: String, replaced: String) =
-        before(player.worldName, "playerPlaceBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos), "permutationToPlace" to permutationRef(block))))
+        before(player.worldName, "playerPlaceBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos, player.dimension), "permutationToPlace" to permutationRef(block))))
 
     override fun placed(player: PluginPlayer, pos: BlockPos, block: String) =
-        after(player.worldName, "playerPlaceBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos))))
+        after(player.worldName, "playerPlaceBlock", JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos, player.dimension))))
 
     override fun changingGameMode(player: PluginPlayer, from: GameMode, to: GameMode) = before(player.worldName, "playerGameModeChange", gameModes(player, from, to))
 
@@ -571,15 +604,110 @@ class Plugins private constructor(
         after(player.worldName, "entityDie", JsonObject(mapOf("deadEntity" to playerRef(player), "damageSource" to damageSource(cause, by))))
 
     override fun pushedButton(player: PluginPlayer, pos: BlockPos) =
-        after(player.worldName, "buttonPush", JsonObject(mapOf("source" to playerRef(player), "block" to blockRef(pos), "dimension" to OVERWORLD)))
+        after(player.worldName, "buttonPush", JsonObject(mapOf("source" to playerRef(player), "block" to blockRef(pos, player.dimension), "dimension" to dimensionRef(player.dimension))))
 
     override fun pulledLever(player: PluginPlayer, pos: BlockPos, powered: Boolean) = after(
         player.worldName, "leverAction",
-        JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos), "dimension" to OVERWORLD, "isPowered" to JsonPrimitive(powered))),
+        JsonObject(mapOf("player" to playerRef(player), "block" to blockRef(pos, player.dimension), "dimension" to dimensionRef(player.dimension), "isPowered" to JsonPrimitive(powered))),
     )
 
     override fun weatherChanged(world: String, from: String, to: String) =
-        after(world, "weatherChange", JsonObject(mapOf("dimension" to OVERWORLD, "previousWeather" to JsonPrimitive(from), "newWeather" to JsonPrimitive(to))))
+        after(world, "weatherChange", JsonObject(mapOf("dimension" to dimensionRef(Dimension.OVERWORLD), "previousWeather" to JsonPrimitive(from), "newWeather" to JsonPrimitive(to))))
+
+    override fun changingWeather(world: String, change: WeatherChange) {
+        val left = amended(
+            world, "weatherChange",
+            JsonObject(
+                mapOf(
+                    "dimension" to dimensionRef(Dimension.OVERWORLD),
+                    "previousWeather" to JsonPrimitive(weatherType(change.wasRaining, change.wasThundering)),
+                    "newWeather" to JsonPrimitive(weatherType(change.raining, change.thundering)),
+                    "duration" to JsonPrimitive(change.ticks),
+                ),
+            ),
+            mapOf("newWeather" to { it.text in WEATHER_TYPES }, "duration" to { it.wholeNumber?.let { ticks -> ticks in 1..Int.MAX_VALUE } == true }),
+        ) ?: return run { change.cancelled = true }
+        val weather = left.getValue("newWeather").text
+        change.raining = weather != "Clear"
+        change.thundering = weather == "Thunder"
+        change.ticks = left.getValue("duration").wholeNumber!!.toInt()
+    }
+
+    override fun hurting(player: PluginPlayer, damage: Float, cause: String, by: PluginPlayer?) = amended(
+        player.worldName, "entityHurt",
+        JsonObject(mapOf("hurtEntity" to playerRef(player), "damage" to JsonPrimitive(damage), "damageSource" to damageSource(cause, by))),
+        mapOf("damage" to ::amount),
+    )?.getValue("damage")?.let { (it as JsonPrimitive).float }
+
+    override fun healing(player: PluginPlayer, amount: Float, cause: String) = amended(
+        player.worldName, "entityHeal",
+        JsonObject(mapOf("healedEntity" to playerRef(player), "healing" to JsonPrimitive(amount), "healSource" to healSource(cause))),
+        mapOf("healing" to ::amount),
+    )?.getValue("healing")?.let { (it as JsonPrimitive).float }
+
+    override fun healed(player: PluginPlayer, amount: Float, cause: String) =
+        after(player.worldName, "entityHeal", JsonObject(mapOf("healedEntity" to playerRef(player), "healing" to JsonPrimitive(amount), "healSource" to healSource(cause))))
+
+    override fun healthChanged(player: PluginPlayer, from: Float, to: Float) =
+        after(player.worldName, "entityHealthChanged", JsonObject(mapOf("entity" to playerRef(player), "oldValue" to JsonPrimitive(from), "newValue" to JsonPrimitive(to))))
+
+    override fun addingEffect(player: PluginPlayer, effect: String, amplifier: Int, ticks: Int) = amended(
+        player.worldName, "effectAdd",
+        JsonObject(mapOf("entity" to playerRef(player), "effectType" to JsonPrimitive(effect), "duration" to JsonPrimitive(ticks))),
+        mapOf("duration" to { it.wholeNumber?.let { ticks -> ticks == INFINITE_EFFECT.toLong() || ticks in 1..Int.MAX_VALUE } == true }),
+    )?.getValue("duration")?.wholeNumber?.toInt()
+
+    override fun addedEffect(player: PluginPlayer, effect: String, amplifier: Int, ticks: Int) = after(
+        player.worldName, "effectAdd",
+        JsonObject(
+            mapOf(
+                "entity" to playerRef(player),
+                "effect" to buildJsonObject { putJsonObject("\$effect") { put("typeId", effect); put("amplifier", amplifier); put("duration", ticks) } },
+            ),
+        ),
+    )
+
+    override fun pickedUp(player: PluginPlayer, items: List<PluginItem>) =
+        after(player.worldName, "entityItemPickup", JsonObject(mapOf("entity" to playerRef(player), "items" to JsonArray(items.map(::itemRef)))))
+
+    override fun sneaking(player: PluginPlayer, started: Boolean) =
+        after(player.worldName, if (started) "entityStartSneaking" else "entityStopSneaking", JsonObject(mapOf("entity" to playerRef(player))))
+
+    override fun playerJoined(entityId: Long, name: String, world: String) = after(world, "playerJoin", idAndName(entityId, name))
+
+    override fun startedBreaking(player: PluginPlayer, pos: BlockPos, block: String, face: String, item: PluginItem?) = after(
+        player.worldName, "playerStartBreakingBlock",
+        JsonObject(
+            mapOf("player" to playerRef(player), "block" to blockRef(pos, player.dimension), "blockPermutation" to permutationRef(block), "face" to JsonPrimitive(face)) +
+                listOfNotNull(item?.let { "heldItemStack" to itemRef(it) }),
+        ),
+    )
+
+    override fun changedDimension(player: PluginPlayer, from: Dimension, fromFeet: Vec3, to: Dimension, toFeet: Vec3, how: String) = after(
+        player.worldName, "playerDimensionChange",
+        JsonObject(
+            mapOf(
+                "player" to playerRef(player),
+                "fromDimension" to dimensionRef(from), "fromLocation" to vectorOf(fromFeet),
+                "toDimension" to dimensionRef(to), "toLocation" to vectorOf(toFeet),
+                "source" to JsonPrimitive(how),
+            ),
+        ),
+    )
+
+    /**
+     * Fires the before event [name] at each plugin of the world [world] in
+     * turn, which can change the fields of [payload] that [checks] names,
+     * each to what its check takes, and cancel it: each sees what those
+     * before did. Returns the fields as they're left, or null if it's cancelled.
+     */
+    private fun amended(world: String, name: String, payload: JsonObject, checks: Map<String, (JsonElement) -> Boolean>): JsonObject? {
+        var fields = JsonObject(checks.keys.associateWith { payload.getValue(it) } + ("cancel" to JsonPrimitive(false)))
+        inPlugins {
+            for (plugin in inWorld(world)) fields = plugin.amend(name, JsonObject(payload + fields).toString(), checks, fields)
+        }
+        return fields.takeUnless { (it.getValue("cancel") as JsonPrimitive).boolean }
+    }
 
     /** Fires the before event [name] at each plugin of the world [world] in turn, each seeing whether those before cancelled it. Returns whether it goes ahead. */
     private fun before(world: String, name: String, payload: JsonObject): Boolean {
@@ -594,12 +722,14 @@ class Plugins private constructor(
 
     private fun idAndName(entityId: Long, name: String) = JsonObject(mapOf("playerId" to JsonPrimitive(entityId.toString()), "playerName" to JsonPrimitive(name)))
 
+    private fun healSource(cause: String) = JsonObject(mapOf("cause" to JsonPrimitive(cause)))
+
     private fun gameModes(player: PluginPlayer, from: GameMode, to: GameMode) =
         JsonObject(mapOf("player" to playerRef(player), "fromGameMode" to JsonPrimitive(from.title), "toGameMode" to JsonPrimitive(to.title)))
 
     private fun blockClick(player: PluginPlayer, pos: BlockPos, click: BlockClick) = mapOf(
         "player" to playerRef(player),
-        "block" to blockRef(pos),
+        "block" to blockRef(pos, player.dimension),
         "blockFace" to JsonPrimitive(click.face),
         "faceLocation" to vectorOf(click.faceLocation),
         "isFirstEvent" to JsonPrimitive(click.first),

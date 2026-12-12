@@ -106,19 +106,35 @@ world.beforeEvents.playerBreakBlock.subscribe((event) => {
 | `playerInteractWithBlock` | `player`, `block`, `blockFace`, `faceLocation`, `itemStack`, `isFirstEvent`, `cancel` | `player`, `block`, `blockFace`, `faceLocation`, `beforeItemStack`, `itemStack`, `isFirstEvent` |
 | `itemUse` | `source`, `itemStack`, `cancel` | `source`, `itemStack` |
 | `playerHotbarSelectedSlotChange` | | `player`, `previousSlotSelected`, `newSlotSelected`, `itemStack` |
-| `entityHurt` | | `hurtEntity`, `damage`, `damageSource` |
+| `entityHurt` | `hurtEntity`, `damage`, `damageSource`, `cancel` | `hurtEntity`, `damage`, `damageSource` |
+| `entityHeal` | `healedEntity`, `healing`, `healSource`, `cancel` | `healedEntity`, `healing`, `healSource` |
+| `entityHealthChanged` | | `entity`, `oldValue`, `newValue` |
+| `effectAdd` | `entity`, `effectType`, `duration`, `cancel` | `entity`, `effect` |
+| `entityItemPickup` | | `entity`, `items` |
+| `entityStartSneaking`, `entityStopSneaking` | | `entity` |
+| `playerJoin` | | `playerId`, `playerName` |
+| `playerStartBreakingBlock` | | `player`, `block`, `blockPermutation`, `face`, `heldItemStack` |
+| `playerDimensionChange` | | `player`, `fromDimension`, `fromLocation`, `toDimension`, `toLocation`, `source` |
 | `entityDie` | | `deadEntity`, `damageSource` |
 | `buttonPush` | | `source`, `block`, `dimension` |
 | `leverAction` | | `player`, `block`, `dimension`, `isPowered` |
-| `weatherChange` | | `dimension`, `previousWeather`, `newWeather` |
+| `weatherChange` | `previousWeather`, `newWeather`, `duration`, `cancel` | `dimension`, `previousWeather`, `newWeather` |
 
 `playerLoad` comes last as a player joins, after `playerSpawn`, once their loading screen has closed: the moment for what they should see or feel, like a welcome or flight.
 
-`entityHurt` and `entityDie` are for players only, so far: a `damageSource` names its `cause`, and the player who did it as `damagingEntity`. Items come as an `ItemStack`, a copy of what the player held, with its `typeId`, `amount` and `nameTag`.
+Some before events can change what happens, not just stop it: `entityHurt`'s `damage`, `entityHeal`'s `healing`, `effectAdd`'s `duration`, and `weatherChange`'s `newWeather` and `duration`. A value they can't take is left as it was, and the server's log says so.
+
+The entity events (`entityHurt`, `entityHeal`, `effectAdd` and the rest) are for players only, so far: a `damageSource` names its `cause`, and the player who did it as `damagingEntity`. Items come as an `ItemStack`, a copy of what the player held, with its `typeId`, `amount` and `nameTag`.
 
 ```ts
+import { world, EntityDamageCause } from '@kore-bds/core';
+
 world.beforeEvents.playerInteractWithBlock.subscribe((event) => {
 	if (event.block.typeId === 'minecraft:chest' && !event.player.hasTag('trusted')) event.cancel = true;
+});
+
+world.beforeEvents.entityHurt.subscribe((event) => {
+	if (event.damageSource.cause === EntityDamageCause.fall) event.damage /= 2;
 });
 
 world.afterEvents.entityDie.subscribe(({ deadEntity, damageSource }) => {
@@ -132,9 +148,9 @@ With several plugins, each sees a before event cancelled by one before it, and c
 
 Once the server has started, `world` reaches its players and blocks. At startup, before the world opens, it throws, so reach it from events and timers.
 
-- `world.getAllPlayers()`, `world.sendMessage(message)`, `world.getDimension('overworld')`.
+- `world.getAllPlayers()`, `world.sendMessage(message)`, `world.getDimension('overworld')`, `'nether'` or `'the_end'`.
 - A `Player` has `name`, `id`, `xuid` (Kore's own: their Xbox user ID, which stays the same through a gamertag change), `worldName` (Kore's own: the world they're in), `location`, `isValid`, `getRotation()`, `getGameMode()`, `setGameMode(mode)`, `isOperator()`, `setOperator(operator)`, `addTag(tag)`, `removeTag(tag)`, `hasTag(tag)`, `getTags()`, `kick(reason)`, `sendMessage(message)`, `runCommand(command)` and `teleport(location, { rotation })`. Once they've left, only `id`, `name` and `xuid` still read; the rest throws `InvalidEntityError`.
-- A `Dimension` has `getBlock(location)` and `runCommand(command)`, which runs as the server.
+- A `Dimension` has `getBlock(location)`, `getPlayers()` and `runCommand(command)`, which runs as the server. A player's `dimension`, and a block's, is the one they're in.
 - A `Block` has `location`, `typeId`, `isAir`, `permutation`, `setType(type)` and `setPermutation(permutation)`. It reads what's there as you ask, so it's always what's there now.
 
 What a player sees over the world is `player.onScreenDisplay`, as in Script API: titles, subtitles, the action bar and the HUD.

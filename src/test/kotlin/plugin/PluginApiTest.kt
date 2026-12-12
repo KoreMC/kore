@@ -8,6 +8,8 @@ import org.koremc.command.CommandResult
 import org.koremc.protocol.GameMode
 import org.koremc.protocol.Text
 import org.koremc.world.BlockPos
+import org.koremc.world.Dimension
+import org.koremc.world.WeatherChange
 import org.koremc.world.Vec3
 import kotlin.io.path.createDirectories
 import kotlin.io.path.createTempDirectory
@@ -28,6 +30,7 @@ private class FakePlayer(override val entityId: Long, override val name: String)
     override var feet = Vec3(1.5f, -60f, 2.5f)
     override var yaw = 90f
     override var pitch = 10f
+    override var dimension = Dimension.OVERWORLD
     override var gameMode = GameMode.SURVIVAL
     override var isOperator = entityId == 1L
     var kicked: String? = "not kicked"
@@ -145,11 +148,18 @@ private class FakeServer(override val players: MutableList<PluginPlayer>) : Plug
         return CommandResult(emptyList(), successes = 2)
     }
 
-    override fun blockAt(pos: BlockPos) = if (pos.y in -64..319) blocks[pos] ?: "minecraft:air" else null
+    /** The Nether's blocks: the test's world has no End. */
+    val nether = HashMap<BlockPos, String>()
 
-    override fun setBlock(pos: BlockPos, name: String) {
+    override fun blockAt(pos: BlockPos, dimension: Dimension) = when (dimension) {
+        Dimension.OVERWORLD -> if (pos.y in -64..319) blocks[pos] ?: "minecraft:air" else null
+        Dimension.NETHER -> if (pos.y in 0..127) nether[pos] ?: "minecraft:netherrack" else null
+        Dimension.THE_END -> null
+    }
+
+    override fun setBlock(pos: BlockPos, name: String, dimension: Dimension) {
         require(name != "minecraft:moon_rock") { "There's no block called $name" }
-        blocks[pos] = name
+        if (dimension == Dimension.NETHER) nether[pos] = name else blocks[pos] = name
     }
 
     override val worldNames = listOf("Bedrock level", "arena")
@@ -1177,6 +1187,114 @@ class PluginApiTest {
 
         plugins.weatherChanged("", "Clear", "Thunder")
         assertEquals("weather Clear to thunder over minecraft:overworld", told().last())
+    }
+
+    @Test
+    fun `before events can change hurts, healing, effects and the weather, each plugin seeing what those before did, and what can't be is left`() {
+        val plugins = load(
+            "halves" to """
+                import { world, EntityDamageCause, EntityHealCause, WeatherType } from '@kore-bds/core';
+                world.beforeEvents.entityHurt.subscribe((event) => {
+                    if (event.damageSource.cause === EntityDamageCause.fall) event.damage /= 2;
+                    if (event.hurtEntity.hasTag('god')) event.cancel = true;
+                });
+                world.beforeEvents.entityHeal.subscribe((event) => {
+                    if (event.healSource.cause === EntityHealCause.Regeneration) event.healing = 'lots';
+                    else event.healing *= 3;
+                });
+                world.beforeEvents.effectAdd.subscribe((event) => {
+                    if (event.effectType === 'minecraft:poison') event.cancel = true;
+                    else event.duration = 100;
+                });
+                world.beforeEvents.weatherChange.subscribe((event) => {
+                    if (event.previousWeather === WeatherType.Clear && event.newWeather === WeatherType.Rain) {
+                        event.newWeather = WeatherType.Thunder;
+                        event.duration = 1200;
+                    }
+                    if (event.newWeather === WeatherType.Clear) event.cancel = true;
+                });
+            """.trimIndent(),
+            "adds" to """
+                import { world } from '@kore-bds/core';
+                world.beforeEvents.entityHurt.subscribe((event) => { event.damage += 1; });
+            """.trimIndent(),
+        )
+
+        // Plugins run in the order of their IDs, adds before halves.
+        assertEquals(5.5f, plugins.hurting(steve, 10f, "fall", null), "one more, then halved")
+        assertEquals(5f, plugins.hurting(steve, 4f, "entityAttack", alex))
+        alex.addTag("god")
+        assertEquals(null, plugins.hurting(alex, 4f, "fall", null))
+
+        assertEquals(6f, plugins.healing(steve, 2f, "SelfHeal"))
+        assertEquals(1f, plugins.healing(steve, 1f, "Regeneration"), "healing can't be text, so it's left")
+
+        assertEquals(null, plugins.addingEffect(steve, "minecraft:poison", 0, 200))
+        assertEquals(100, plugins.addingEffect(steve, "minecraft:speed", 1, 200))
+
+        val rain = WeatherChange(raining = true, thundering = false, ticks = 6000, wasRaining = false, wasThundering = false)
+        plugins.changingWeather("", rain)
+        assertEquals(Triple(true, true, 1200), Triple(rain.raining, rain.thundering, rain.ticks))
+        assertFalse(rain.cancelled)
+        val clear = WeatherChange(raining = false, thundering = false, ticks = 6000, wasRaining = true, wasThundering = false)
+        plugins.changingWeather("", clear)
+        assertTrue(clear.cancelled)
+    }
+
+    @Test
+    fun `plugins hear healing, health, effects, pickups, sneaking, joins, breaking and dimension changes, and reach other dimensions' blocks`() {
+        val plugins = load(
+            "watch" to """
+                import { world, Effect, ItemStack, PlayerDimensionChangeSource } from '@kore-bds/core';
+                const say = (text) => world.sendMessage(text);
+                world.afterEvents.entityHeal.subscribe(({ healedEntity, healing, healSource }) => say(`${'$'}{healedEntity.name} healed ${'$'}{healing} by ${'$'}{healSource.cause}`));
+                world.afterEvents.entityHealthChanged.subscribe(({ entity, oldValue, newValue }) => say(`${'$'}{entity.name} health ${'$'}{oldValue} to ${'$'}{newValue}`));
+                world.afterEvents.effectAdd.subscribe(({ entity, effect }) =>
+                    say(`${'$'}{entity.name} got ${'$'}{effect.typeId} ${'$'}{effect.amplifier} ${'$'}{effect.duration} ${'$'}{effect instanceof Effect}`));
+                world.afterEvents.entityItemPickup.subscribe(({ entity, items }) =>
+                    say(`${'$'}{entity.name} picked up ${'$'}{items.map((item) => item.amount + ' ' + item.typeId).join(', ')} ${'$'}{items[0] instanceof ItemStack}`));
+                world.afterEvents.entityStartSneaking.subscribe(({ entity }) => say(`${'$'}{entity.name} sneaks`));
+                world.afterEvents.entityStopSneaking.subscribe(({ entity }) => say(`${'$'}{entity.name} stands`));
+                world.afterEvents.playerJoin.subscribe(({ playerId, playerName }) => say(`join ${'$'}{playerName} ${'$'}{playerId}`));
+                world.afterEvents.playerStartBreakingBlock.subscribe(({ player, block, blockPermutation, face, heldItemStack }) =>
+                    say(`${'$'}{player.name} hits ${'$'}{blockPermutation.type.id} ${'$'}{face} in ${'$'}{block.dimension.id} with ${'$'}{heldItemStack?.typeId}`));
+                world.afterEvents.playerDimensionChange.subscribe(({ player, fromDimension, toDimension, toLocation, source }) => {
+                    const nether = world.getDimension('nether');
+                    say(`${'$'}{player.name} ${'$'}{fromDimension.id} to ${'$'}{toDimension.id} at ${'$'}{toLocation.y} by portal ${'$'}{source === PlayerDimensionChangeSource.Portal}, there ${'$'}{toDimension === nether}, in ${'$'}{player.dimension.id}`);
+                    nether.getBlock({ x: 1, y: 70, z: 1 }).setType('glowstone');
+                    say(`nether has ${'$'}{nether.getBlock({ x: 1, y: 70, z: 1 }).typeId}, ${'$'}{nether.getBlock({ x: 1, y: 200, z: 1 })}, ${'$'}{nether.getPlayers().map((p) => p.name)}`);
+                    say(`end ${'$'}{world.getDimension('minecraft:the_end').getBlock({ x: 0, y: 64, z: 0 })}`);
+                });
+            """.trimIndent(),
+        )
+
+        plugins.healed(steve, 2f, "SelfHeal")
+        plugins.healthChanged(steve, 18f, 20f)
+        plugins.addedEffect(steve, "minecraft:speed", 1, 600)
+        plugins.pickedUp(alex, listOf(PluginItem("minecraft:apple", 3)))
+        plugins.sneaking(alex, started = true)
+        plugins.sneaking(alex, started = false)
+        plugins.playerJoined(3, "Sam", "")
+        assertEquals(
+            listOf(
+                "Steve healed 2 by SelfHeal", "Steve health 18 to 20", "Steve got minecraft:speed 1 600 true", "Alex picked up 3 minecraft:apple true",
+                "Alex sneaks", "Alex stands", "join Sam 3",
+            ),
+            told(),
+        )
+
+        steve.dimension = Dimension.NETHER
+        plugins.startedBreaking(steve, BlockPos(2, 60, 2), "minecraft:netherrack", "Up", PluginItem("minecraft:wooden_pickaxe", 1))
+        plugins.changedDimension(steve, Dimension.OVERWORLD, Vec3(1f, -60f, 1f), Dimension.NETHER, Vec3(8f, 64f, 8f), "Portal")
+        assertEquals(
+            listOf(
+                "Steve hits minecraft:netherrack Up in minecraft:nether with minecraft:wooden_pickaxe",
+                "Steve minecraft:overworld to minecraft:nether at 64 by portal true, there true, in minecraft:nether",
+                "nether has minecraft:glowstone, undefined, Steve", "end undefined",
+            ),
+            told().takeLast(4),
+        )
+        assertEquals("minecraft:glowstone", server.nether[BlockPos(1, 70, 1)])
     }
 
     @Test

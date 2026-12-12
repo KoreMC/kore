@@ -1021,6 +1021,41 @@ class SessionTest {
     }
 
     @Test
+    fun `plugins change how much a player is hurt and healed and how long an effect lasts, or stop them, and hear of joins, health and sneaking`() {
+        val heard = mutableListOf<String>()
+        var healingAllowed = false
+        events = object : ServerEvents {
+            override fun hurting(player: PluginPlayer, damage: Float, cause: String, by: PluginPlayer?) = (damage / 2).also { heard += "hurting $damage $cause" }
+            override fun healing(player: PluginPlayer, amount: Float, cause: String) = amount.takeIf { healingAllowed }.also { heard += "healing $amount $cause" }
+            override fun healed(player: PluginPlayer, amount: Float, cause: String) { heard += "healed $amount" }
+            override fun healthChanged(player: PluginPlayer, from: Float, to: Float) { heard += "health $from to $to" }
+            override fun addingEffect(player: PluginPlayer, effect: String, amplifier: Int, ticks: Int) = 40.also { heard += "adding $effect $amplifier $ticks" }
+            override fun addedEffect(player: PluginPlayer, effect: String, amplifier: Int, ticks: Int) { heard += "added $effect $ticks" }
+            override fun playerJoined(entityId: Long, name: String, world: String) { heard += "join $entityId" }
+            override fun sneaking(player: PluginPlayer, started: Boolean) { heard += "sneaking $started" }
+        }
+        spawn()
+
+        assertTrue(session.hurt(4f, DamageCause.FALL))
+        assertEquals(18f, session.vitals.health, "a plugin halved it")
+        session.heal(1f, "Regeneration")
+        assertEquals(18f, session.vitals.health, "a plugin stopped it")
+        healingAllowed = true
+        session.heal(1f)
+        assertEquals(19f, session.vitals.health)
+        session.setEffect(EffectLevel(Effect.SPEED, 1), 600, particles = true)
+        clientSends(playerAuthInput(standing, inputs = listOf(SNEAKING)))
+        clientSends(playerAuthInput(standing))
+        assertEquals(
+            listOf(
+                "join 7", "hurting 4.0 fall", "health 20.0 to 18.0", "healing 1.0 Regeneration", "healing 1.0 Heal", "health 18.0 to 19.0", "healed 1.0",
+                "adding minecraft:speed 1 600", "added minecraft:speed 40", "sneaking true", "sneaking false",
+            ),
+            heard,
+        )
+    }
+
+    @Test
     fun `a plugin can let a survival player fly, at its own speeds, until their game mode changes, and stop them`() {
         spawn()
         receivedPackets()

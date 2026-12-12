@@ -154,6 +154,9 @@ class Vitals {
     /** Whether the grace after the last hurt is still on, when only a harder one hurts, and by only as much harder as it is. */
     val inGrace get() = grace > 0
 
+    /** Whether [damage] would hurt, past the grace after the last hurt. */
+    fun wouldHurt(damage: Float) = damage >= 0 && (grace <= 0 || damage > lastHurt)
+
     /**
      * Takes [damage], from absorption first and then health, unless the
      * grace after the last hurt holds it off. Returns what it took, or null

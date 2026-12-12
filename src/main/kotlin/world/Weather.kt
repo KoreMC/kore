@@ -54,6 +54,15 @@ class Weather {
     var thunderTime = 0
 }
 
+/**
+ * A change of weather about to happen, from [wasRaining] and
+ * [wasThundering]: to [raining], and [thundering] with it, for [ticks],
+ * which plugins can change, or stop, by [cancelled].
+ */
+class WeatherChange(var raining: Boolean, var thundering: Boolean, var ticks: Int, val wasRaining: Boolean, val wasThundering: Boolean) {
+    var cancelled = false
+}
+
 /** A lightning bolt that struck at [position], as the entity [id], which shows until it's gone, [BOLT_LIFETIME] ticks on. */
 class LightningBolt(val id: Long, val position: Vec3) {
     internal var age = 0
@@ -105,6 +114,36 @@ fun FlatWorld.tickSky(players: Collection<ChunkPos>, random: Random = Random.Def
  * whether anything changed.
  */
 private fun FlatWorld.changeWeather(random: Random): Boolean {
+    val was = weather.raining to weather.thundering
+    val changed = cycleWeather(random)
+    val hook = weatherChanging ?: return changed
+    val now = weather.raining to weather.thundering
+    // Only a change from clear to rain, or to thunder, and back, as players see it, is heard of.
+    fun kind(weather: Pair<Boolean, Boolean>) = if (weather.first && weather.second) 2 else if (weather.first) 1 else 0
+    if (kind(now) == kind(was)) return changed
+    val lasts = random.nextInt(if (now.first) RAIN_LASTS else CLEAR_LASTS)
+    val change = WeatherChange(now.first, now.first && now.second, lasts, was.first, was.first && was.second)
+    hook(change)
+    if (change.cancelled) {
+        // As it was, each timer picking a spell of its own again.
+        weather.raining = was.first
+        weather.thundering = was.second
+        weather.rainTime = 0
+        weather.thunderTime = 0
+        return false
+    }
+    // A plugin's change, as /weather sets it, for its while.
+    if (change.raining != now.first || change.thundering != (now.first && now.second) || change.ticks != lasts) {
+        weather.raining = change.raining || change.thundering
+        weather.thundering = change.thundering
+        weather.rainTime = change.ticks
+        weather.thunderTime = change.ticks
+    }
+    return (weather.raining to weather.thundering) != was
+}
+
+/** [changeWeather]'s countdown, as the game's. */
+private fun FlatWorld.cycleWeather(random: Random): Boolean {
     var changed = false
     // Out of time, each picks how long its next spell lasts, the tick after it changes.
     if (weather.thunderTime > 0) {
@@ -135,11 +174,14 @@ private fun Random.nextInt(range: IntRange) = nextInt(range.first, range.last + 
  * always comes with rain.
  */
 fun FlatWorld.setWeather(raining: Boolean, thundering: Boolean, ticks: Int? = null, random: Random = Random.Default) {
-    val lasts = ticks ?: random.nextInt(6000, 18001)
-    weather.raining = raining || thundering
-    weather.thundering = thundering
-    weather.rainTime = lasts
-    weather.thunderTime = lasts
+    val change = WeatherChange(raining || thundering, thundering, ticks ?: random.nextInt(6000, 18001), weather.raining, weather.raining && weather.thundering)
+    // Plugins can change it, or stop it, as they can the weather changing by itself.
+    weatherChanging?.invoke(change)
+    if (change.cancelled) return
+    weather.raining = change.raining || change.thundering
+    weather.thundering = change.thundering
+    weather.rainTime = change.ticks
+    weather.thunderTime = change.ticks
 }
 
 /** The space above the top block of a column of the chunk at [chunk], picked at random, where rain and lightning fall. */

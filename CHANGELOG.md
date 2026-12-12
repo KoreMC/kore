@@ -5,6 +5,8 @@ Each release, newest first, with the client version it's for. What's done since 
 ## Unreleased
 
 - Plugins hear of more events: game mode changes, block clicks, item use, hotbar slots, hurts and deaths, buttons, levers and weather
+- Plugins can change or stop hurts, healing, effects and weather, and hear of joins, sneaking, pickups, health, breaking and dimension changes
+- Plugins reach blocks in the Nether and the End
 - kore-bds installs and starts Kore, and finds and installs plugins
 - The plugin typings, @kore-bds/core and @kore-bds/admin, are in the repository
 - Every world registered at startup is playable, and players move between them by transfer or a plugin

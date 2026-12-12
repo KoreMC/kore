@@ -4,8 +4,10 @@ import org.koremc.command.CommandResult
 import org.koremc.protocol.GameMode
 import org.koremc.protocol.Text
 import org.koremc.world.BlockPos
+import org.koremc.world.Dimension
 import org.koremc.world.Scoreboard
 import org.koremc.world.Vec3
+import org.koremc.world.WeatherChange
 
 /**
  * A player as plugins reach them, which each player's session is: who they
@@ -20,6 +22,9 @@ interface PluginPlayer {
     val feet: Vec3
     val yaw: Float
     val pitch: Float
+
+    /** The dimension they're in. */
+    val dimension: Dimension get() = Dimension.OVERWORLD
     val gameMode: GameMode
     val isOperator: Boolean
     val isInGame: Boolean
@@ -155,15 +160,15 @@ interface PluginServer {
     /** Runs the command [line] as the server, as the console does. */
     fun runCommand(line: String): CommandResult
 
-    /** The name of the block at [pos], or null outside the world. */
-    fun blockAt(pos: BlockPos): String?
+    /** The name of the block at [pos] in [dimension], or null outside the world, or in a dimension it hasn't got. */
+    fun blockAt(pos: BlockPos, dimension: Dimension = Dimension.OVERWORLD): String?
 
     /**
      * Puts the block called [name], in its default state, at [pos], for
      * everyone to see, as `/setblock` does. Throws [IllegalArgumentException]
      * for a block the game hasn't got, or a spot outside the world.
      */
-    fun setBlock(pos: BlockPos, name: String)
+    fun setBlock(pos: BlockPos, name: String, dimension: Dimension = Dimension.OVERWORLD)
 
     /** The world's scoreboard, whose changes the server shows players as they're made. */
     val scoreboard: Scoreboard
@@ -259,6 +264,38 @@ interface ServerEvents {
 
     /** The weather in the world [world] went from [from] to [to], each "Clear", "Rain" or "Thunder". */
     fun weatherChanged(world: String, from: String, to: String) {}
+
+    /** The weather in the world [world] about to change, as [change] has it, which plugins can change, or stop. */
+    fun changingWeather(world: String, change: WeatherChange) {}
+
+    /** A player about to be hurt by [damage], as [hurt] has it. Returns the damage they take, or null for none. */
+    fun hurting(player: PluginPlayer, damage: Float, cause: String, by: PluginPlayer?): Float? = damage
+
+    /** A player about to heal by [amount], of [cause], as Script API's `EntityHealCause` names it. Returns how much they heal, or null for not at all. */
+    fun healing(player: PluginPlayer, amount: Float, cause: String): Float? = amount
+    fun healed(player: PluginPlayer, amount: Float, cause: String) {}
+
+    /** A player whose health went from [from] to [to]. */
+    fun healthChanged(player: PluginPlayer, from: Float, to: Float) {}
+
+    /** A player about to be given the effect [effect], by its name, at [amplifier], for [ticks]. Returns how long they have it, or null for not at all. */
+    fun addingEffect(player: PluginPlayer, effect: String, amplifier: Int, ticks: Int): Int? = ticks
+    fun addedEffect(player: PluginPlayer, effect: String, amplifier: Int, ticks: Int) {}
+
+    /** A player who picked up [items]. */
+    fun pickedUp(player: PluginPlayer, items: List<PluginItem>) {}
+
+    /** A player who started sneaking, if [started], or stopped. */
+    fun sneaking(player: PluginPlayer, started: Boolean) {}
+
+    /** A player, by their [entityId] and [name], joining the [world], from outside the server or another world. */
+    fun playerJoined(entityId: Long, name: String, world: String) {}
+
+    /** A player who started breaking [block] at [pos], hitting its [face], as Script API's `Direction` names it, with [item], or nothing. */
+    fun startedBreaking(player: PluginPlayer, pos: BlockPos, block: String, face: String, item: PluginItem?) {}
+
+    /** A player who went from [from], at [fromFeet], to [to], at [toFeet], by [how], as Script API's `PlayerDimensionChangeSource` names it. */
+    fun changedDimension(player: PluginPlayer, from: Dimension, fromFeet: Vec3, to: Dimension, toFeet: Vec3, how: String) {}
 
     companion object {
         /** Nobody listening, as for a server without plugins. */

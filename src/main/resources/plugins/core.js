@@ -405,6 +405,17 @@
         }
     }
 
+    /** An effect on a player, as Script API's `Effect`: which, how strong, and for how long it was given. */
+    class Effect {
+        constructor(key, typeId, amplifier, duration) {
+            made(key);
+            this.typeId = typeId;
+            this.amplifier = amplifier;
+            this.duration = duration;
+            Object.freeze(this);
+        }
+    }
+
     /** A kind of block, as Script API's: its type, by the game's name for it. */
     class BlockPermutation {
         constructor(key, typeId) {
@@ -428,12 +439,14 @@
         #x;
         #y;
         #z;
+        #dimension;
 
-        constructor(key, x, y, z) {
+        constructor(key, x, y, z, dimension = overworld) {
             made(key);
             this.#x = x;
             this.#y = y;
             this.#z = z;
+            this.#dimension = dimension;
         }
 
         get x() {
@@ -453,15 +466,15 @@
         }
 
         get dimension() {
-            return overworld;
+            return this.#dimension;
         }
 
         get isValid() {
-            return call("block.typeId", this.#x, this.#y, this.#z) != null;
+            return call("block.typeId", this.#x, this.#y, this.#z, this.#dimension.id) != null;
         }
 
         get typeId() {
-            const id = call("block.typeId", this.#x, this.#y, this.#z);
+            const id = call("block.typeId", this.#x, this.#y, this.#z, this.#dimension.id);
             if (id == null) throw new LocationOutOfWorldBoundariesError(`${this.#x}, ${this.#y}, ${this.#z} is outside the world`);
             return id;
         }
@@ -478,7 +491,7 @@
         setType(blockType) {
             const id = typeof blockType === "string" ? blockType : blockType?.id;
             if (typeof id !== "string") throw new TypeError("setType takes a block's name, or its BlockType");
-            call("block.setType", this.#x, this.#y, this.#z, id);
+            call("block.setType", this.#x, this.#y, this.#z, id, this.#dimension.id);
         }
 
         setPermutation(permutation) {
@@ -487,22 +500,22 @@
         }
     }
 
-    /** The world's one dimension, so far. */
+    /** One of the world's dimensions, the overworld, the Nether or the End, by its ID. */
     class Dimension {
-        constructor(key) {
+        constructor(key, id) {
             made(key);
-            this.id = "minecraft:overworld";
+            this.id = id;
             Object.freeze(this);
         }
 
         getBlock(location) {
             const { x, y, z } = vector(location, "location");
-            const block = new Block(making, Math.floor(x), Math.floor(y), Math.floor(z));
+            const block = new Block(making, Math.floor(x), Math.floor(y), Math.floor(z), this);
             return block.isValid ? block : undefined;
         }
 
         getPlayers() {
-            return world.getPlayers();
+            return world.getPlayers().filter((player) => player.dimension === this);
         }
 
         /** Runs [commandString] as the server, giving back how many things it did. */
@@ -511,7 +524,13 @@
             return { successCount: call("world.runCommand", commandString.replace(/^\//, "")) };
         }
     }
-    const overworld = new Dimension(making);
+    const dimensions = new Map(["minecraft:overworld", "minecraft:nether", "minecraft:the_end"].map((id) => [id, new Dimension(making, id)]));
+    const overworld = dimensions.get("minecraft:overworld");
+
+    /** The dimension [id] names, with its namespace or without. */
+    function dimensionOf(id) {
+        return typeof id === "string" ? dimensions.get(id.includes(":") ? id : `minecraft:${id}`) : undefined;
+    }
 
     /** What every component of an entity's has: its type, and whether its entity's still there. */
     class EntityComponent {
@@ -915,7 +934,7 @@
         }
 
         get dimension() {
-            return overworld;
+            return dimensionOf(call("player.dimension", this.#id)) ?? overworld;
         }
 
         /** Kore's own: the name of the world they're in. */
@@ -1031,7 +1050,8 @@
         if (Array.isArray(value)) return value.map(revive);
         if (value === null || typeof value !== "object") return value;
         if (value.$player) return playerOf(value.$player);
-        if (value.$block) return new Block(making, value.$block.x, value.$block.y, value.$block.z);
+        if (value.$block) return new Block(making, value.$block.x, value.$block.y, value.$block.z, dimensionOf(value.$block.dimension) ?? overworld);
+        if (value.$effect) return new Effect(making, value.$effect.typeId, value.$effect.amplifier, value.$effect.duration);
         if ("$permutation" in value) return new BlockPermutation(making, value.$permutation);
         if ("$blockType" in value) return new BlockType(making, value.$blockType);
         if ("$itemType" in value) return new ItemType(making, value.$itemType);
@@ -1041,7 +1061,7 @@
             if (value.$item.nameTag !== undefined) item.nameTag = value.$item.nameTag;
             return item;
         }
-        if ("$dimension" in value) return overworld;
+        if ("$dimension" in value) return dimensionOf(value.$dimension) ?? overworld;
         // JSON a command was given, as it is.
         if ("$json" in value) return value.$json;
         const revived = {};
@@ -1073,10 +1093,15 @@
         }
     }
 
-    const BEFORE = ["chatSend", "itemUse", "playerBreakBlock", "playerGameModeChange", "playerInteractWithBlock", "playerLeave", "playerPlaceBlock"];
+    const BEFORE = [
+        "chatSend", "effectAdd", "entityHeal", "entityHurt", "itemUse", "playerBreakBlock", "playerGameModeChange", "playerInteractWithBlock",
+        "playerLeave", "playerPlaceBlock", "weatherChange",
+    ];
     const AFTER = [
-        "buttonPush", "chatSend", "entityDie", "entityHurt", "itemUse", "leverAction", "playerBreakBlock", "playerGameModeChange",
-        "playerHotbarSelectedSlotChange", "playerInteractWithBlock", "playerLeave", "playerLoad", "playerPlaceBlock", "playerSpawn", "weatherChange",
+        "buttonPush", "chatSend", "effectAdd", "entityDie", "entityHeal", "entityHealthChanged", "entityHurt", "entityItemPickup",
+        "entityStartSneaking", "entityStopSneaking", "itemUse", "leverAction", "playerBreakBlock", "playerDimensionChange", "playerGameModeChange",
+        "playerHotbarSelectedSlotChange", "playerInteractWithBlock", "playerJoin", "playerLeave", "playerLoad", "playerPlaceBlock", "playerSpawn",
+        "playerStartBreakingBlock", "weatherChange",
     ];
     function signals(names) {
         const all = {};
@@ -1091,6 +1116,8 @@
     const DisplaySlotId = Object.freeze({ BelowName: "BelowName", Sidebar: "Sidebar" });
     const Direction = Object.freeze({ Down: "Down", East: "East", North: "North", South: "South", Up: "Up", West: "West" });
     const WeatherType = Object.freeze({ Clear: "Clear", Rain: "Rain", Thunder: "Thunder" });
+    const EntityHealCause = Object.freeze({ Heal: "Heal", Regeneration: "Regeneration", SelfHeal: "SelfHeal", TotemOfUndying: "TotemOfUndying" });
+    const PlayerDimensionChangeSource = Object.freeze({ PlayerRespawn: "PlayerRespawn", Portal: "Portal", TeleportCommand: "TeleportCommand", Unknown: "Unknown" });
     const EntityDamageCause = Object.freeze(Object.fromEntries([
         "anvil", "blockExplosion", "campfire", "charging", "contact", "drowning", "entityAttack", "entityExplosion", "fall", "fallingBlock",
         "fire", "fireTick", "fireworks", "flyIntoWall", "freezing", "lava", "lightning", "maceSmash", "magic", "magma", "none", "override",
@@ -1279,8 +1306,9 @@
         }
 
         getDimension(dimensionId) {
-            if (dimensionId === "overworld" || dimensionId === "minecraft:overworld") return overworld;
-            throw new Error(`Kore's world has no dimension called ${dimensionId}, but the overworld, so far`);
+            const dimension = dimensionOf(dimensionId);
+            if (!dimension) throw new Error(`There's no dimension called ${dimensionId}: there's the overworld, the nether and the_end`);
+            return dimension;
         }
 
         sendMessage(text) {
@@ -1311,6 +1339,26 @@
         // A player gone is forgotten, for the next with their ID to be someone new.
         if (!before && name === "playerLeave") players.delete(event.playerId);
         return before ? event.cancel === true : cancelled;
+    }
+
+    /**
+     * Fires the before event [name] at the plugin's subscribers, with what it's about, [payload],
+     * whose fields [writable] names they can change, and cancel, as another plugin may have left
+     * them. Returns those fields as the subscribers left them, as JSON: the server checks them.
+     */
+    function amend(name, payload, writable) {
+        const callbacks = worldBefore[name]?.subscribers ?? [];
+        const event = revive(JSON.parse(payload));
+        for (const callback of callbacks) {
+            try {
+                callback(event);
+            } catch (e) {
+                host.log("error", `A ${name} subscriber failed: ${shown(e)}`);
+            }
+        }
+        const left = { cancel: event.cancel === true };
+        for (const field of JSON.parse(writable)) left[field] = event[field];
+        return JSON.stringify(left);
     }
 
     /** Ticks the timers, running those due, each on its own: one failing doesn't stop the rest. */
@@ -1547,14 +1595,15 @@
     const core = Object.freeze({
         Difficulty, Experiment, FlatPreset, GameMode, Generator,
         CommandErrorReason, CommandParamType, CommandPermissionLevel, CommandSource, CommandStatus, EntityComponentTypes,
-        BossBarColor, Direction, DisplaySlotId, EntityDamageCause, HudElement, HudVisibility, ObjectiveSortOrder, ScoreboardIdentityType, WeatherType,
+        BossBarColor, Direction, DisplaySlotId, EntityDamageCause, EntityHealCause, HudElement, HudVisibility, ObjectiveSortOrder, PlayerDimensionChangeSource,
+        ScoreboardIdentityType, WeatherType,
         BossBar, EntityComponent, EntityFlightComponent, Scoreboard, ScoreboardIdentity, ScoreboardObjective, ScreenDisplay, Sidebar,
-        Block, BlockPermutation, BlockType, Dimension, EntityType, ItemStack, ItemType, Player, World, WorldEventSignal,
+        Block, BlockPermutation, BlockType, Dimension, Effect, EntityType, ItemStack, ItemType, Player, World, WorldEventSignal,
         CommandError, CommandRegistry,
         StartupBeforeEventSignal, StartupEvent, System, SystemBeforeEvents, WorldRegistry,
         ArgumentOutOfBoundsError, InvalidBossBarError, InvalidEntityError, InvalidSidebarError, LocationOutOfWorldBoundariesError,
         WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError,
         system, world,
     });
-    return { core, admin, join, console, fireStartup, runCommand, dispatch, tick: ticked };
+    return { core, admin, join, console, fireStartup, runCommand, dispatch, amend, tick: ticked };
 })
