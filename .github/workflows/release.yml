@@ -35,8 +35,10 @@ jobs:
 
       - name: Take the release notes from the changelog
         run: |
-          awk -v version="$GITHUB_REF_NAME" '/^## / { found = ($2 == version); next } found' CHANGELOG.md > notes.md
-          [ -s notes.md ] || { echo "CHANGELOG.md has no section for $GITHUB_REF_NAME"; exit 1; }
+          awk -v version="$GITHUB_REF_NAME" '/^## / { found = ($2 == version); next } found' CHANGELOG.md > section.md
+          [ -s section.md ] || { echo "CHANGELOG.md has no section for $GITHUB_REF_NAME"; exit 1; }
+          # A release's notes break a line wherever the text does, so each entry's wrapped lines join into one.
+          perl -0pe 's/\n {2,}(?=\S)/ /g' section.md > notes.md
 
       - name: Draft the release
         env:
