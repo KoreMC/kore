@@ -420,6 +420,7 @@ import org.koremc.entity.jumpCharge
 import org.koremc.entity.RideInput
 import org.koremc.protocol.ProtocolTypes
 import org.koremc.protocol.UpdateEquipPacket
+import org.koremc.protocol.UpdateTradePacket
 import org.koremc.entity.EquipSlot
 import org.koremc.protocol.DataItem
 import org.koremc.protocol.IntItem
@@ -1178,6 +1179,13 @@ private fun equipData(slots: List<EquipSlot>): NbtMap {
     return NbtMap.builder().putList("slots", NbtType.COMPOUND, entries).build()
 }
 
+/** A trader's haggling as its window opens, and at each trade. */
+private const val TRADE_OPEN = "haggle"
+private const val TRADE_YES = "haggle.yes"
+
+/** How far over a trader's feet the experience a trade gives comes out. */
+private const val TRADE_ORB_RISE = 0.5f
+
 /** The sounds of getting on a mob, and of a boost item speeding it up, as mobs make them. */
 private const val MOUNT = "mount"
 private const val BOOST = "boost"
@@ -1379,6 +1387,14 @@ class Session(
                 val copy = lockedCopy?.takeIf { (mapId, _) -> mapId == input?.mapId || mapId == additional?.mapId }?.second
                 return org.koremc.world.cartograph(input, additional, name, world.maps, copy)
             }
+
+            override fun tradeOffer(netId: Int): Pair<Int, org.koremc.world.Offer>? {
+                val trader = trader() ?: return null
+                val priced = pricedOffers(trader) ?: return null
+                return priced.list.withIndex().find { it.value.netId == netId }?.let { it.index to it.value }
+            }
+
+            override val tradeTier get() = trader()?.trading?.tier ?: 0
         },
         onCrafted = crafts::add,
     )
@@ -2368,6 +2384,71 @@ class Session(
         log.debug("{} opened {} at {}", name, world.stateAt(pos)?.name, pos)
     }
 
+    /** The trader whose window the player has open, if any. */
+    private fun trader(): Mob? = window?.takeIf { it.type == ContainerType.TRADE }?.mob
+
+    /** [trader]'s offers as priced for this player: their Hero of the Village, and its curing discounts. */
+    private fun pricedOffers(trader: Mob): org.koremc.world.Offers? {
+        val offers = trader.trading.offers ?: return null
+        val hero = effects[Effect.HERO_OF_THE_VILLAGE]?.amplifier
+        return offers.pricedFor(hero, trader.trading.cured(trader.traits.tradeTable))
+    }
+
+    /** Tells the client what [trader] offers, at its level, priced for them, in the window it has open. */
+    private fun sendOffers(trader: Mob) {
+        val open = window?.takeIf { it.mob === trader } ?: return
+        val priced = pricedOffers(trader) ?: return
+        val name = trader.traits.tradeTable?.displayName.orEmpty()
+        send(
+            UpdateTradePacket(
+                open.id, ContainerType.TRADE, 0, trader.trading.tier, ProtocolTypes.ActorUniqueID(trader.id), ProtocolTypes.ActorUniqueID(-1),
+                name, useNewTradeScreen = true, usingEconomyTrade = true, data = priced.nbt(window = true),
+            ),
+        )
+    }
+
+    /**
+     * A trader used by one not crouching opens its trade window, as a
+     * villager's: one with a trade table and offers, grown, alive, and not
+     * trading with someone else. It stands for them, and haggles.
+     * Returns whether it opened.
+     */
+    private fun openTrade(mob: Mob): Boolean {
+        if (mob.traits.tradeTable == null || mob.trading.offers.let { it == null || it.list.isEmpty() }) return false
+        if (mob.baby || mob.dead || sneaking || gameMode == GameMode.SPECTATOR) return false
+        if (mob.trading.player.let { it != null && it != entityId }) return false
+        closeWindow(reply = true)
+        val opened = Window(nextWindowId(), ContainerType.TRADE, mob.position.toBlockPos(), storage = null, blocks = emptyList(), view = null, mob = mob)
+        window = opened
+        inventory.workstation = Workstation.TRADE
+        mob.trading.player = entityId
+        mob.reshaped = true
+        sendOffers(mob)
+        viewers().showMobNews(listOf(MobNews(mob, sound = TRADE_OPEN)))
+        log.debug("{} opened {}'s trades", name, mob.kind.title)
+        return true
+    }
+
+    /**
+     * The trade window's offer at [index] made [times] over: each use told
+     * to the trader, which may go up a level, the player's experience
+     * dropped by it, and its haggle; and its offers sent again, as their
+     * uses and level changed.
+     */
+    private fun traded(index: Int, times: Int) {
+        val trader = trader() ?: return
+        var orbs = 0
+        repeat(times) {
+            val done = trader.trading.traded(index, trader.baby, game.random) ?: return@repeat
+            orbs += done.orbs
+            viewers().showMobNews(listOf(MobNews(trader, sound = TRADE_YES)))
+        }
+        if (orbs > 0) world.dropExperience(Vec3(trader.position.x, trader.position.y + TRADE_ORB_RISE, trader.position.z), orbs)
+        trader.reshaped = true
+        sendOffers(trader)
+        log.debug("{} traded with {} {} times", name, trader.kind.title, times)
+    }
+
     /**
      * Opens [mob]'s window, a tame horse's, as the game's
      * Horse::openContainerComponent does: to its rider, or to anyone when
@@ -2413,6 +2494,8 @@ class Session(
         // A mount's window shuts once it's gone, dead, or too far off.
         open.mob?.let { mob ->
             if (mob.dead || world.mobWith(mob.id) == null || eyes().distanceTo(mob.position) > MOUNT_WINDOW_REACH) return closeWindow(reply = true, byServer = true)
+            // A trader's shuts once it's lost its trades or its player, as a villager its profession.
+            if (open.type == ContainerType.TRADE && (mob.trading.player != entityId || mob.trading.offers == null)) return closeWindow(reply = true, byServer = true)
         }
         // A chest boat's shuts once it's broken, or too far off.
         open.boat?.let { boat ->
@@ -2504,6 +2587,7 @@ class Session(
                 crafted.newMaps.forEach(world.maps::add)
                 crafted.made?.let(::showMade)
             }
+            Workstation.TRADE -> crafted.trade?.let { (index, times) -> traded(index, times) }
             else -> {}
         }
         log.debug("{} crafted at {}, for {} levels", name, crafted.workstation, crafted.levels)
@@ -2567,6 +2651,8 @@ class Session(
     private fun closeWindow(reply: Boolean, byServer: Boolean = false) {
         val open = window ?: return
         window = null
+        // A trader's let go, free to walk off.
+        open.mob?.takeIf { open.type == ContainerType.TRADE && it.trading.player == entityId }?.let { it.trading.player = null }
         returnCraftingItems()
         inventory.opened = null
         inventory.workstation = null
@@ -6807,6 +6893,8 @@ class Session(
                 }
                 true
             } == true -> {}
+            // A trader opens its window to one not crouching.
+            openTrade(mob) -> return
             mount(mob) -> sounds += MOUNT
             // Its owner sits it down, or stands it up.
             mob.sitFor(entityId) -> {}
@@ -8309,7 +8397,15 @@ internal fun mobExtra(mob: Mob): List<DataItem> {
     val horns = IntItem(ActorDataId.GOAT_HORN_COUNT, mob.horns).takeIf { mob.kind == MobKind.GOAT }
     // The name it was given, which shows over it as a player looks at it.
     val name = mob.nameTag?.let { StringItem(ActorDataId.NAME, it) }
-    return listOfNotNull(horse, target, effects, carried, slime, colour2, owner, horns, name) + container + strength
+    // A villager's skin, and a trader's trading: who with, its level and its experience.
+    val skin = mob.traits.skinId?.let { IntItem(ActorDataId.SKIN_ID, it) }
+    val trading = if (mob.traits.tradeTable != null || mob.trading.offers != null) listOf(
+        LongItem(ActorDataId.TRADE_TARGET, mob.trading.player ?: 0L),
+        IntItem(ActorDataId.TRADE_TIER, mob.trading.tier),
+        IntItem(ActorDataId.MAX_TRADE_TIER, mob.trading.maxTier),
+        IntItem(ActorDataId.TRADE_EXPERIENCE, mob.trading.experience),
+    ) else emptyList()
+    return listOfNotNull(horse, target, effects, carried, slime, colour2, owner, horns, name, skin) + container + strength + trading
 }
 
 /** What those around see and hear of [news]: each sound as the mob's kind makes it, from its eyes, and its flinch, fall or hearts. */

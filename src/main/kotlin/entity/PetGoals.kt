@@ -413,3 +413,32 @@ class OcelotSitOnBlockGoal(v: JsonElement?) : Goal(MOVE or JUMP) {
         mob.teleport(floatArrayOf(t[0] + 0.5f, t[1] + 1f, t[2] + 0.5f))
     }
 }
+
+/**
+ * `minecraft:behavior.trade_with_player`: a trader stands still while a
+ * player has its window open, when its filters pass, as on the ground and
+ * out of the water.
+ */
+class TradeWithPlayerGoal(v: JsonElement?) : Goal(MOVE or JUMP) {
+    private val filters = Filter.of(v.at("filters"))
+
+    private fun trading(mob: GoalMob) = mob.tradingWith != null && (filters == null || mob.passesAlone(filters))
+
+    override fun canUse(mob: GoalMob, cx: GoalContext) = trading(mob)
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = trading(mob)
+    override fun start(mob: GoalMob, cx: GoalContext) = mob.mover.stopNav()
+}
+
+/** `minecraft:behavior.look_at_trading_player`: a trader looks at the player who has its window open. */
+class LookAtTradingPlayerGoal : Goal(LOOK) {
+    override fun canUse(mob: GoalMob, cx: GoalContext) = mob.tradingWith?.let { cx.world.find(it) } != null
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = canUse(mob, cx)
+
+    override fun tick(mob: GoalMob, cx: GoalContext) {
+        mob.tradingWith?.let { cx.world.find(it) }?.let { mob.mover.lookAt(it.eye, LOOK_YAW, MAX_HEAD_PITCH) }
+    }
+
+    private companion object {
+        const val LOOK_YAW = 10f
+    }
+}

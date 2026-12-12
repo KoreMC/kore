@@ -105,7 +105,36 @@ class WorkstationsTest {
 
         override fun cartograph(input: ItemStack?, additional: ItemStack?, name: String?) =
             org.koremc.world.cartograph(input, additional, name, maps)
+
+        override fun tradeOffer(netId: Int) = offers.withIndex().find { it.value.netId == netId }?.let { it.index to it.value }
+
+        override val tradeTier get() = traderTier
     }
+
+    private val emerald = item("emerald", 21)
+    private val wheat = item("wheat", 22)
+
+    /** The open trader's offers, and its level. */
+    private val offers = mutableListOf<org.koremc.world.Offer>()
+    private var traderTier = 0
+
+    private fun offer(netId: Int, tier: Int = 0, uses: Int = 0) = org.koremc.world.Offer(
+        ItemStack(wheat, 20), null, ItemStack(emerald), 20, 0, uses, maxUses = 16, tier = tier, traderExp = 2, demand = 0,
+        rewardExp = true, multiplierA = 0.05f, multiplierB = 0f, netId = netId,
+    )
+
+    /** Trades by the offer numbered [netId], [times] over, paying [paid] from the window's first slot. */
+    private fun trades(netId: Int, times: Int, paid: Int, from: Int = ContainerName.TRADE2_INGREDIENT1) = handler.handle(
+        StackRequest(
+            -1,
+            listOf(
+                StackAction.Craft(netId, times, auto = false),
+                StackAction.Consume(paid, SlotRef(from, if (from == ContainerName.TRADE2_INGREDIENT1) TRADE_FIRST_SLOT else 0, inventory.ui[TRADE_FIRST_SLOT]?.id ?: 0)),
+                StackAction.Transfer(times, SlotRef(ContainerName.CREATED_OUTPUT, CREATED_OUTPUT_SLOT, -1), SlotRef(ContainerName.HOTBAR, 0, 0)),
+            ),
+            emptyList(),
+        ),
+    ).accepted
     private val handler = StackRequestHandler(
         inventory, CreativeInventory(emptyList(), emptyList()), creativeMode = { creativeMode }, onDrop = {}, recipes = recipes,
         enchantments = enchantments, crafter = crafter, onCrafted = { crafted += it },
@@ -419,5 +448,34 @@ class WorkstationsTest {
         assertFalse(place(2, ContainerName.ENCHANTING_INPUT, -1))
         assertFalse(place(1, ContainerName.ENCHANTING_MATERIAL, -3))
         assertTrue(place(1, ContainerName.ENCHANTING_INPUT, -5))
+    }
+
+    @Test
+    fun `a trade takes what the offer wants from the window and gives what it sells`() {
+        offers += offer(77)
+        open(Workstation.TRADE, ContainerName.TRADE2_INGREDIENT1 to ItemStack(wheat, 50))
+
+        assertTrue(trades(77, times = 2, paid = 40))
+
+        assertEquals(ItemStack(emerald, 2), made)
+        assertEquals(10, inSlot(ContainerName.TRADE2_INGREDIENT1)?.count)
+        assertEquals(Workstation.TRADE, crafted.single().workstation)
+        assertEquals(0 to 2, crafted.single().trade)
+    }
+
+    @Test
+    fun `a trade is refused paying short, used up, above the trader's level, or paid from elsewhere`() {
+        offers += offer(1)
+        offers += offer(2, uses = 16)
+        offers += offer(3, tier = 2)
+        open(Workstation.TRADE, ContainerName.TRADE2_INGREDIENT1 to ItemStack(wheat, 64))
+        inventory.items[5] = SlotStack(ItemStack(wheat, 64), inventory.newStackId())
+
+        assertFalse(trades(1, times = 1, paid = 19), "paying short")
+        assertFalse(trades(2, times = 1, paid = 20), "used up")
+        assertFalse(trades(3, times = 1, paid = 20), "above its level")
+        assertFalse(trades(9, times = 1, paid = 20), "no such offer")
+        assertEquals(64, inSlot(ContainerName.TRADE2_INGREDIENT1)?.count, "nothing was taken")
+        assertTrue(crafted.isEmpty())
     }
 }

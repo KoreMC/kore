@@ -9,6 +9,7 @@ Each release, newest first, with the client version it's for. What's done since 
 - Zombies stomp on turtle eggs
 - Axolotls give Regeneration to the player who finishes off what they were fighting
 - Mobs ignore the effects they're immune to
+- Villagers, and trading with them
 
 ## 0.2.0
 

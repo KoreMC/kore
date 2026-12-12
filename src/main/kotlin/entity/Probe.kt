@@ -123,6 +123,8 @@ interface ProbeWorld {
     val difficulty: Int get() = 2
     val daytime: Boolean get() = true
     val nether: Boolean get() = false
+    /** Whether it's in the overworld, which `in_overworld` tests. */
+    val overworld: Boolean get() = !nether
 
     /** The time of day, 0 to 23999. */
     val timeOfDay: Int get() = 0
@@ -335,6 +337,7 @@ class Probe(
             "is_difficulty" -> DIFFICULTIES.indexOf(test.textValue).takeIf { it >= 0 }?.let { op.compare(world.difficulty.toFloat(), it.toFloat()) }
             "is_daytime" -> flag(world.daytime)
             "in_nether" -> flag(world.nether)
+            "in_overworld" -> flag(world.overworld)
             "hourly_clock_time" -> op.compare(world.timeOfDay.toFloat(), test.numberValue(0f))
             "random_chance" -> has(world.random.nextInt(maxOf(1, test.numberValue(1f).toInt())) == 0)
             "distance_to_nearest_player" -> world.nearestPlayer(entity)?.let { op.compare(it, test.numberValue(0f)) }

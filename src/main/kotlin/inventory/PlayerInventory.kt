@@ -79,7 +79,13 @@ enum class Workstation(val slots: Map<Int, Int>) {
     ENCHANTING_TABLE(mapOf(ContainerName.ENCHANTING_INPUT to ENCHANTING_INPUT_SLOT, ContainerName.ENCHANTING_MATERIAL to ENCHANTING_LAPIS_SLOT)),
     BEACON(mapOf(ContainerName.BEACON_PAYMENT to BEACON_PAYMENT_SLOT)),
     CARTOGRAPHY_TABLE(mapOf(ContainerName.CARTOGRAPHY_INPUT to CARTOGRAPHY_INPUT_SLOT, ContainerName.CARTOGRAPHY_ADDITIONAL to CARTOGRAPHY_ADDITIONAL_SLOT)),
+    /** A villager's trade window, whose two slots hold what's paid. */
+    TRADE(mapOf(ContainerName.TRADE2_INGREDIENT1 to TRADE_FIRST_SLOT, ContainerName.TRADE2_INGREDIENT2 to TRADE_SECOND_SLOT)),
 }
+
+/** The slots of what's paid in a trade window. */
+const val TRADE_FIRST_SLOT = 4
+const val TRADE_SECOND_SLOT = 5
 
 /** The slots of an enchanting table's item, which holds one, and its lapis lazuli, which holds nothing else. */
 const val ENCHANTING_INPUT_SLOT = 14

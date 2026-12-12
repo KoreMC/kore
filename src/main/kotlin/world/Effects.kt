@@ -29,6 +29,8 @@ object Effect {
     const val SLOW_FALLING = 26
     const val CONDUIT_POWER = 27
     const val BAD_OMEN = 28
+    /** Hero of the Village, which lowers villagers' prices. */
+    const val HERO_OF_THE_VILLAGE = 29
     const val TRIAL_OMEN = 31
     const val WIND_CHARGED = 33
     const val WEAVING = 34

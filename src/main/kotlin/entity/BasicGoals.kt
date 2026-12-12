@@ -35,6 +35,8 @@ object Goals {
             "avoid_mob_type" -> AvoidMobTypeGoal(v)
             "raid_garden" -> RaidGardenGoal(v)
             "stomp_turtle_egg" -> StompEggGoal(v)
+            "trade_with_player" -> TradeWithPlayerGoal(v)
+            "look_at_trading_player" -> LookAtTradingPlayerGoal()
             "controlled_by_player" -> ControlledByPlayerGoal(v)
             "run_around_like_crazy" -> RunAroundLikeCrazyGoal(v)
             "player_ride_tamed" -> PlayerRideTamedGoal()

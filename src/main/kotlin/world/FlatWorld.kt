@@ -142,6 +142,9 @@ class FlatWorld(
     /** The game's enchantments, which loot puts on what it gives. */
     var enchantments: Enchantments = Enchantments.NONE
 
+    /** The game's trade tables, which its villagers' offers come from. */
+    var trades: TradeTables = TradeTables.NONE
+
     /** The bells swinging from a ring, and those with power, which ring only as it comes. */
     internal val swingingBells = HashMap<BlockPos, Bell>()
     internal val poweredBells = HashSet<BlockPos>()

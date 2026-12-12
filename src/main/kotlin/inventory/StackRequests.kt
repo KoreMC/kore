@@ -1,5 +1,6 @@
 package org.koremc.inventory
 
+import org.koremc.world.Offer
 import org.koremc.protocol.ContainerChange
 import org.koremc.protocol.ContainerName
 import org.koremc.protocol.SlotChange
@@ -52,6 +53,12 @@ interface Crafter {
     /** What the cartography table the player has open makes of what's in its slots, [input] and [additional], named [name], if anything. */
     fun cartograph(input: ItemStack?, additional: ItemStack?, name: String?): Cartographed? = null
 
+    /** The offer the trade window the player has open names [netId], with its place among the trader's offers, as priced for them. */
+    fun tradeOffer(netId: Int): Pair<Int, Offer>? = null
+
+    /** The level of the trader whose window the player has open, which offers above it wait for. */
+    val tradeTier: Int get() = 0
+
     companion object {
         /** A player with no levels, and no enchanting table. */
         val NONE = object : Crafter {
@@ -76,6 +83,8 @@ data class Crafted(
     val beaconPowers: Pair<Int, Int>? = null,
     val made: ItemStack? = null,
     val newMaps: List<MapData> = emptyList(),
+    /** A trade: the offer's place among the trader's offers, and how many times over. */
+    val trade: Pair<Int, Int>? = null,
 )
 
 private const val STONECUTTER = "stonecutter"
@@ -278,6 +287,7 @@ class StackRequestHandler(
                 Workstation.SMITHING_TABLE -> return smith(action)
                 Workstation.ENCHANTING_TABLE -> return enchant(action)
                 Workstation.CARTOGRAPHY_TABLE -> return cartographyRecipe(action)
+                Workstation.TRADE -> return trade(action)
                 null, Workstation.CRAFTING_TABLE -> {}
                 else -> throw Rejection("${inventory.workstation} crafts no recipes")
             }
@@ -301,6 +311,25 @@ class StackRequestHandler(
                 started.consumed += there.stack.copy(count = count)
                 set(SlotRef(ContainerName.CRAFTING_INPUT, slot, stackId = 0), Location(inventory.ui, slot), there.withCount(there.stack.count - count))
             }
+        }
+
+        /**
+         * The trade the window's offer numbered [action]'s recipe makes, as
+         * many times over as it says: the offer must be open at the trader's
+         * level and have uses left. What's paid comes in the consumptions
+         * that follow, from the window's slots, or from anywhere for the
+         * recipe book's auto trade, and must be what the offer wants.
+         */
+        private fun trade(action: StackAction.Craft) {
+            val (index, offer) = crafter.tradeOffer(action.recipe) ?: throw Rejection("there's no offer ${action.recipe}")
+            checkTimes(action.times)
+            if (offer.tier > crafter.tradeTier) throw Rejection("offer ${action.recipe} waits for level ${offer.tier}")
+            if (offer.uses + action.times > offer.maxUses) throw Rejection("offer ${action.recipe} has ${offer.maxUses - offer.uses} uses left")
+            val started = Craft(null, emptyList(), listOf(offer.sell.copy(count = offer.sell.count * action.times)), times = 1, auto = true)
+            started.wants = listOfNotNull(offer.buyA, offer.buyB).map { it.copy(count = it.count * action.times) }
+            started.fromAnywhere = action.auto
+            craft = started
+            crafted = Crafted(Workstation.TRADE, trade = index to action.times)
         }
 
         /** Cuts what's in the stonecutter into what the recipe [action] names makes, as many times over as it says. */
@@ -497,6 +526,7 @@ class StackRequestHandler(
             val pending = craft ?: throw Rejection("nothing's being crafted to use up ${action.source} for")
             if (!pending.auto) return
             if (pending.settled) throw Rejection("the craft's ingredients were all used up already")
+            if (pending.wants != null && !pending.fromAnywhere && action.source.container !in TRADE_CONTAINERS) throw Rejection("a trade pays from the window's slots")
             val source = verified(action.source)
             val stack = source.content() ?: throw Rejection("${action.source} is empty")
             if (action.count !in 1..stack.stack.count) throw Rejection("can't use up ${action.count} of ${stack.stack.count}")
@@ -522,6 +552,11 @@ class StackRequestHandler(
             val pending = craft ?: return
             if (pending.settled) return
             pending.settled = true
+            pending.wants?.let { wants ->
+                if (!paysFor(wants, pending.consumed)) throw Rejection("what was paid isn't what the trade wants")
+                createdOutput(pending.outputs[0])
+                return
+            }
             if (pending.auto && !recipes.takes(pending.inputs, pending.consumed, pending.times)) throw Rejection("what the recipe book used up isn't what the recipe takes")
             // A recipe that keeps data, like dyeing a shulker box, passes on what the item it changes held.
             val kept = if ((pending.recipe as? ShapelessRecipe)?.keepsData == true) pending.consumed.firstOrNull { it.nbt.isNotEmpty() }?.nbt else null
@@ -578,6 +613,19 @@ private class Craft(val recipe: Recipe?, val inputs: List<Ingredient>, val outpu
     val consumed = mutableListOf<ItemStack>()
     val results = mutableListOf<ItemStack?>()
     var settled = false
+    /** For a trade, what it wants paid, and whether that may come from anywhere, as the recipe book's auto trade takes it. */
+    var wants: List<ItemStack>? = null
+    var fromAnywhere = false
+}
+
+/** The trade window's slots, which a trade pays from. */
+private val TRADE_CONTAINERS = setOf(ContainerName.TRADE2_INGREDIENT1, ContainerName.TRADE2_INGREDIENT2)
+
+/** Whether [paid] is just what [wants] asks: as many of each item, of the same variant. */
+private fun paysFor(wants: List<ItemStack>, paid: List<ItemStack>): Boolean {
+    val owed = wants.groupBy { it.item.name to it.aux }.mapValues { (_, stacks) -> stacks.sumOf { it.count } }
+    val given = paid.groupBy { it.item.name to it.aux }.mapValues { (_, stacks) -> stacks.sumOf { it.count } }
+    return owed == given
 }
 
 /**

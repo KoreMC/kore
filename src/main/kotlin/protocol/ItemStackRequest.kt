@@ -35,6 +35,9 @@ object ContainerName {
     const val INVENTORY = 29
     const val SHULKER_BOX = 30
     const val OFFHAND = 34
+    /** A villager's trade window's two slots, what's paid. */
+    const val TRADE2_INGREDIENT1 = 47
+    const val TRADE2_INGREDIENT2 = 48
     const val LOOM_INPUT = 41
     const val LOOM_DYE = 42
     const val LOOM_MATERIAL = 43

@@ -455,6 +455,11 @@ enum class MobKind(
         "minecraft:zombie_villager_v2", "Zombie Villager", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList(),
         egg = "minecraft:zombie_villager_spawn_egg", command = "minecraft:zombie_villager",
     ),
+    VILLAGER(
+        "minecraft:villager_v2", "Villager", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList(),
+        egg = "minecraft:villager_spawn_egg", command = "minecraft:villager",
+    ),
+    WANDERING_TRADER("minecraft:wandering_trader", "Wandering Trader", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     WITCH("minecraft:witch", "Witch", 26f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     SILVERFISH("minecraft:silverfish", "Silverfish", 8f, 0.4f, 0.3f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ENDERMITE("minecraft:endermite", "Endermite", 8f, 0.4f, 0.3f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
@@ -583,6 +588,10 @@ private class MobProbeWorld(override val random: Random, private val tags: Map<S
     /** The world's difficulty, by its number, and whether it's day, as the world last told it. */
     override var difficulty = 2
     override var daytime = true
+    /** Which dimension it's in, which `in_nether` and `in_overworld` test. */
+    var dimension = Dimension.OVERWORLD
+    override val nether get() = dimension == Dimension.NETHER
+    override val overworld get() = dimension == Dimension.OVERWORLD
     /** The world's one climate's temperature. */
     var heat: Float? = null
     override fun temperature(entity: EntityView) = heat
@@ -1119,6 +1128,20 @@ class Mob(
 
     /** Ticks its file's transformation has waited. */
     internal var transformingFor = 0
+
+    /** What it trades, if its file makes it a trader, as a villager. */
+    val trading = Trading()
+
+    override val tradingWith get() = trading.player
+
+    /** Its trading as those around were last shown it: who it trades with, its level, its last level and its experience. */
+    private var tradeShown: List<Any?> = emptyList()
+
+    /** Whether its trading changed since it was last shown, which shows it again. */
+    internal fun tradeChanged(): Boolean {
+        val now = listOf(trading.player, trading.tier, trading.maxTier, trading.experience)
+        return (now != tradeShown).also { tradeShown = now }
+    }
 
     /** Ticks left of `minecraft:angry`, null while it isn't. */
     private var angryLeft: Int? = null
@@ -1686,9 +1709,10 @@ class Mob(
     }
 
     /** Tells it the world's difficulty and whether it's day, which its file's filters test. */
-    internal fun sense(difficulty: Int, daytime: Boolean, temperature: Float? = null) {
+    internal fun sense(difficulty: Int, daytime: Boolean, temperature: Float? = null, dimension: Dimension = Dimension.OVERWORLD) {
         probeWorld.difficulty = difficulty
         probeWorld.daytime = daytime
+        probeWorld.dimension = dimension
         probeWorld.heat = temperature
     }
 
@@ -3003,7 +3027,7 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen:
         // Its owner, by the UUID it's saved by, and where they stand while they're here.
         mob.ownerUuid?.let { uuid -> players.firstOrNull { it.uuid == uuid }?.let { mob.owner = it.id } }
         mob.ownerAt = mob.owner?.let { id -> players.firstOrNull { it.id == id } }?.let { Vec3(it.feet[0], it.feet[1], it.feet[2]) }
-        mob.sense(difficulty.ordinal, day, climate.temperature)
+        mob.sense(difficulty.ordinal, day, climate.temperature, dimension)
         if (!mob.geared) gear(mob, items, random)
         // Its roll to pick up loot, once: the regional difficulty's special multiplier times 0.55. Only a mob that picks up
         // loot by chance rolls, so the others draw on chance as they did.
@@ -3017,6 +3041,7 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen:
         }
         // Just dead: what fought it thanks its killer, as an axolotl does.
         if (mob.dying == 0) combatRegeneration(mob, news)
+        if (mob.traits.tradeTable != null || mob.trading.offers != null) tradeTick(mob, items, random)
         val acts = mob.tick(this, items, minds, news)
         if (acts == null) {
             // A lead on one that dies drops where it was held: at the knot, if it was tied.
@@ -3078,6 +3103,25 @@ private fun FlatWorld.raid(mob: Mob, at: BlockPos, news: MutableList<MobNews>) {
     val eaten = blocks.find(crop.name, crop.properties + ("growth" to maxOf(growth, 1) - 1)) ?: return
     this[at] = eaten
     news += MobNews(mob, changed = at)
+}
+
+/** Regeneration I for 200 ticks, a trader's reward for going up a level. */
+private const val LEVEL_UP_REGENERATION = 200
+
+/**
+ * [mob]'s trade component's part of its tick: its offers kept in step
+ * with its table, made from the world's tables with its own filters, and
+ * the Regeneration it gets a little after going up a level.
+ */
+internal fun FlatWorld.tradeTick(mob: Mob, items: ItemStacks, random: Random) {
+    mob.trading.tick(mob.traits.tradeTable, mob.traits.hasComponent("minecraft:trade_resupply")) { path ->
+        trades[path]?.let { table -> Offers.generate(path, table, items, enchantments, random) { mob.passesAlone(it) } }
+    }
+    if (mob.trading.takeReward()) {
+        mob.effects.give(EffectLevel(Effect.REGENERATION), LEVEL_UP_REGENERATION)
+        mob.reshaped = true
+    }
+    if (mob.tradeChanged()) mob.reshaped = true
 }
 
 /**

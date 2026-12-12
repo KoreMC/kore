@@ -19,6 +19,13 @@ enum class ActorDataId(val id: Int) {
     VARIANT(2),
     /** A mob's second variant, like the flower a brown mooshroom last ate. */
     MARK_VARIANT(43),
+    /** The skin a villager is drawn in, of its biome's. */
+    SKIN_ID(104),
+    /** Who a trader's trading with, by their entity ID, 0 for no one; its level, its last level, and its experience. */
+    TRADE_TARGET(68),
+    TRADE_TIER(101),
+    MAX_TRADE_TIER(102),
+    TRADE_EXPERIENCE(103),
     /** How long a hopping mob's hop animation lasts, in ticks, as a byte. */
     JUMP_DURATION(10),
     /** The name above an actor's head. */

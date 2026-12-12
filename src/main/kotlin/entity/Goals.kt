@@ -248,6 +248,8 @@ interface GoalMob {
 
     /** Whether it sits, as a camel does, and its sitting down or getting up. */
     val sitting: Boolean get() = false
+    /** The player trading with it, by entity ID, as a villager's window has them. */
+    val tradingWith: Long? get() = null
     /** Its health now. */
     val healthNow: Float get() = 1f
     /** Its air, in ticks, which `swim_up_for_breath` watches. */

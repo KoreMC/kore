@@ -131,7 +131,10 @@ fun main() {
     )
     storage.world.features = world.features
     storage.world.difficulty = world.difficulty
-    storage.regions.values.forEach { it.world.enchantments = vanilla.enchantments }
+    storage.regions.values.forEach {
+        it.world.enchantments = vanilla.enchantments
+        it.world.trades = vanilla.trades
+    }
     world.features.off.takeIf { it.isNotEmpty() }?.let { log.info("Running without {}, as {} switches them off", it.joinToString(), worldDirectory.resolve(WORLD_CONFIG)) }
     // One thread carries every client's UDP traffic and runs every session, so the world needs no locks.
     val loop = NioEventLoopGroup(1)

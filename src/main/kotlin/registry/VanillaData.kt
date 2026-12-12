@@ -55,6 +55,8 @@ data class VanillaData(
     val entities: EntityDefinitions = EntityDefinitions.NONE,
     /** The game's entity loot tables, by path. */
     val loot: LootTables = LootTables.NONE,
+    /** The game's trade tables, which villagers' offers come from. */
+    val trades: org.koremc.world.TradeTables = org.koremc.world.TradeTables.NONE,
     /** The items in each item tag. */
     val itemTags: Map<String, Set<String>> = emptyMap(),
     /** The entity files experiments put in place of the game's own, by the experiment's level.dat name, as the game's packs for them have them. */
@@ -93,6 +95,7 @@ data class VanillaData(
                 voxelShapes = readVoxelShapes(directory.resolve("voxel_shapes.json").readText()),
                 entities = EntityDefinitions.read(directory.resolve("entities")),
                 loot = LootTables.read(directory.resolve("entity_loot.json")),
+                trades = org.koremc.world.TradeTables.read(directory.resolve("trading")),
                 itemTags = tags,
                 experimentEntities = readExperimentEntities(directory.resolve("experiments")),
             )

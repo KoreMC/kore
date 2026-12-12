@@ -216,6 +216,12 @@ data class Angry(
     val targets: List<String> = emptyList(), val broadcastFilters: Filter? = null,
 )
 
+/** `minecraft:economy_trade_table`: its table, the name its window shows, and its curing discounts, low tier then high. */
+data class TradeTableComponent(
+    val table: String, val displayName: String,
+    val curedDiscount: Pair<Int, Int>, val maxCuredDiscount: Pair<Int, Int>, val nearbyCuredDiscount: Int,
+)
+
 /** `minecraft:mob_effect`: the effect it gives players its filter takes within [range] of its box, for [ticks], every [cooldown] ticks. */
 data class MobEffectAura(val range: Float, val effect: String, val ticks: Int, val cooldown: Int, val ambient: Boolean, val filter: Filter?)
 
@@ -492,6 +498,10 @@ data class Traits(
     val mobEffect: MobEffectAura? = null,
     /** `minecraft:mob_effect_immunity`: the effects it never takes, by name. */
     val effectImmune: Set<String> = emptySet(),
+    /** `minecraft:economy_trade_table`, which makes it a trader. */
+    val tradeTable: TradeTableComponent? = null,
+    /** `minecraft:skin_id`, which picks the skin it's drawn in, as a villager's. */
+    val skinId: Int? = null,
     /** `minecraft:combat_regeneration`'s ticks of Regeneration for the player who kills what it was fighting, as an axolotl gives. */
     val combatRegeneration: Int? = null,
     /** `minecraft:shooter`: what it shoots, as a skeleton its arrows, and the potion a stray's are tipped with, by `aux_val`. */
@@ -684,6 +694,11 @@ data class Traits(
                         (e["cooldown_time"].float(0f) * 20).toInt(), e["ambient"].boolean(false), Filter.of(e["entity_filter"]),
                     )
                 },
+                tradeTable = get("minecraft:economy_trade_table")?.obj?.let { t ->
+                    fun pair(key: String) = t[key].range(0f to 0f).let { it.first.toInt() to it.second.toInt() }
+                    t["table"].text?.let { TradeTableComponent(it, t["display_name"].text.orEmpty(), pair("cured_discount"), pair("max_cured_discount"), t["nearby_cured_discount"].int(0)) }
+                },
+                skinId = get("minecraft:skin_id")?.unwrapped()?.int(0),
                 combatRegeneration = get("minecraft:combat_regeneration")?.obj?.let { (it["regeneration_duration"].float(5f) * 20).toInt() },
                 effectImmune = get("minecraft:mob_effect_immunity")?.obj?.get("mob_effects").strings().mapTo(HashSet()) { it.removePrefix("minecraft:") },
                 shooter = get("minecraft:shooter")?.obj?.let { s -> Shooter(
