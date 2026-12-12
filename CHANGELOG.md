@@ -222,6 +222,12 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- Decorated pots, as BDS's: one keeps the sherds of the item it was placed from, takes one at a time of the item held, up
+  to a stack of one kind, wobbling, and refuses anything else. It spills what it holds when it breaks, shatters into its
+  sherds, and bricks for plain sides, broken with a tool or hit by a projectile, and drops whole, sherds and all, otherwise.
+  A comparator reads it as a container of one slot
+- Chiseled bookshelves, as BDS's: a click on the front takes a book into the slot clicked, or gives back the one there,
+  with each slot's book showing. A comparator reads the slot last used, and the books spill when it breaks and are saved
 - Campfires cook, as BDS's do: food with a campfire recipe goes on, four at a time, and drops off cooked after half a
   minute, a soul campfire by its own recipes. A shovel puts one out and a Fire Aspect item lights one. Water in one puts it out
   and throws its food off, and water over it puts it out. Breaking one throws off its food, and what's cooking is saved

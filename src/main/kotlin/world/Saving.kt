@@ -100,7 +100,15 @@ internal fun FlatWorld.savedBlockEntity(pos: BlockPos): NbtMap? {
     val state = stateAt(pos) ?: return null
     val data = blockEntityAt(pos)?.toBuilder() ?: NbtMap.builder().putString("id", savedId(state) ?: return null)
     data.putInt("x", pos.x).putInt("y", pos.y).putInt("z", pos.z)
-    if (!state.isLectern) keptContainers[pos]?.let(data::putItems)
+    when {
+        state.isLectern -> {}
+        // A chiseled bookshelf keeps all six slots, in order, an empty one as an empty item, as BDS saves it.
+        state.name == CHISELED_BOOKSHELF -> keptContainers[pos]?.let { shelf ->
+            data.putList("Items", NbtType.COMPOUND, (0 until BOOKSHELF_SLOTS).map { slot -> shelf[slot]?.let { ItemStacks.nbtOf(it.stack, slot) } ?: EMPTY_ITEM })
+        }
+        else -> keptContainers[pos]?.let(data::putItems)
+    }
+    if (state.name == DECORATED_POT) return stillPot(data.build())
     when (val machine = keptMachines[pos]) {
         is Furnace -> data.putItems(machine.slots)
             .putShort("BurnTime", machine.litTime.toShort())
@@ -154,6 +162,15 @@ internal fun FlatWorld.restoreBlockEntity(data: NbtMap, items: ItemStacks) {
         }
         "Beacon" -> beacons[pos] = 0
         "DaylightDetector" -> daylightDetectors += pos
+        "DecoratedPot" -> if (state.name == DECORATED_POT) potItemOf(data, items)?.let { potItems[pos] = it }
+        "ChiseledBookshelf" -> if (state.name == CHISELED_BOOKSHELF) {
+            val shelf = bookshelfAt(pos)
+            data.getList("Items", NbtType.COMPOUND, emptyList()).take(BOOKSHELF_SLOTS).forEachIndexed { slot, saved ->
+                items.fromNbt(saved)?.second?.let { shelf[slot] = SlotStack(it, newStackId()) }
+            }
+            setBlockEntity(pos, bookshelfData(data.getInt(LAST_SLOT, 0)))
+            return
+        }
         "Campfire" -> if (state.isCampfire) Cooking.of(data, items).takeUnless { it.isEmpty }?.let { campfires[pos] = it }
         "Beehive" -> hiveRestored(pos, data)
         "Lectern" -> data.getCompound("book", null)?.let(items::fromNbt)?.let { (_, book) -> lecternAt(pos)[0] = SlotStack(book, newStackId()) }
@@ -586,3 +603,6 @@ internal fun FlatWorld.restoreActor(data: NbtMap, items: ItemStacks): Boolean {
     }
     return true
 }
+
+/** An empty slot as BDS saves one among a chiseled bookshelf's six. */
+private val EMPTY_ITEM: NbtMap = NbtMap.builder().putByte("Count", 0).putShort("Damage", 0).putString("Name", "").putByte("WasPickedUp", 0).build()

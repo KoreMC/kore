@@ -29,7 +29,7 @@ data class BlockParticle(val pos: BlockPos, val name: String, val at: Vec3, val 
  * middle, or its corner, if not [centred], as the game shows plants
  * growing across their block from there.
  */
-data class WorldEvent(val pos: BlockPos, val event: Int, val data: Int, val centred: Boolean = true)
+data class WorldEvent(val pos: BlockPos, val event: Int, val data: Int, val centred: Boolean = true, val at: Vec3? = null)
 
 /**
  * What a change to the world did around it: the blocks that broke, where

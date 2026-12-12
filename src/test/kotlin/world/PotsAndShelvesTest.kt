@@ -1,0 +1,120 @@
+package org.koremc.world
+
+import org.cloudburstmc.nbt.NbtMap
+import org.cloudburstmc.nbt.NbtType
+import org.koremc.registry.BlockState
+import org.koremc.registry.ItemStacks
+import org.koremc.registry.assumeGameData
+import org.koremc.registry.vanillaData
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
+import kotlin.test.assertNull
+
+/** Decorated pots and chiseled bookshelves, in a world of the game's own blocks. */
+class PotsAndShelvesTest {
+    private val data get() = vanillaData
+    private lateinit var world: FlatWorld
+    private lateinit var items: ItemStacks
+
+    private val at = BlockPos(0, MIN_Y + 3, 0)
+
+    @BeforeTest
+    fun startWorld() {
+        assumeGameData()
+        world = FlatWorld(data.blocks, listOf("minecraft:stone", "minecraft:dirt", "minecraft:grass_block").map(::block), traits = data.traits)
+        items = ItemStacks(data.items, data.creative, data.blocks)
+    }
+
+    private fun block(name: String, vararg properties: Pair<String, Any>): BlockState {
+        val default = data.blocks.defaultOf(name) ?: error("no block $name")
+        return if (properties.isEmpty()) default else data.blocks.stateOf(name, default.properties + properties)
+    }
+
+    private fun item(name: String) = items.of("minecraft:$name")!!
+
+    @Test
+    fun `a decorated pot takes one at a time of the same item, wobbling, refuses anything else, and spills when it breaks`() {
+        world[at] = block(DECORATED_POT)
+        world.setBlockEntity(at, decoratedPotData(item("decorated_pot").copy(nbt = NbtMap.builder().putList("sherds", NbtType.STRING, listOf("minecraft:angler_pottery_sherd", "", "", "")).build())))
+
+        val first = world.useDecoratedPot(at, item("apple"))
+        assertEquals(HeldAfter.USED_UP, first.held)
+        assertEquals("block.decorated_pot.insert", first.sound?.sound)
+        assertEquals(listOf(2040), first.events.map { it.event })
+        assertEquals(2.toByte(), world.blockEntityAt(at)!!.getByte("animation"), "clients see it wobble")
+        assertEquals(0.toByte(), world.savedBlockEntity(at)!!.getByte("animation"), "but it's saved still")
+        world.useDecoratedPot(at, item("apple"))
+        assertEquals(2, world.potItems[at]?.count)
+
+        val refused = world.useDecoratedPot(at, item("bread"))
+        assertEquals(HeldAfter.KEPT, refused.held)
+        assertEquals("block.decorated_pot.insert_fail", refused.sound?.sound)
+        assertEquals(1.toByte(), world.blockEntityAt(at)!!.getByte("animation"))
+        assertEquals(1 + (2f / 64 * 14).toInt(), world.fullness(at))
+
+        val saved = world.savedBlockEntity(at)!!
+        world.potItems.clear()
+        world.restoreBlockEntity(saved, items)
+        assertEquals(2, world.potItems[at]?.count, "what it holds is saved")
+
+        val broken = HashMap<BlockPos, BrokenBlock>()
+        world.breakAt(at, world.stateAt(at)!!, broken)
+        assertEquals(listOf("minecraft:apple" to 2), broken.getValue(at).contents.filterNotNull().map { it.item.name to it.count })
+    }
+
+    @Test
+    fun `a decorated pot broken by a tool shatters into its sherds and bricks, and by hand drops whole with its sherds`() {
+        val drops = Drops(data.items, data.creative, data.blocks)
+        val sherds = listOf("minecraft:angler_pottery_sherd", "", "minecraft:skull_pottery_sherd", "")
+        val kept = decoratedPotData(item("decorated_pot").copy(nbt = NbtMap.builder().putList("sherds", NbtType.STRING, sherds).build()))
+        val pot = block(DECORATED_POT)
+
+        assertEquals(
+            listOf("minecraft:angler_pottery_sherd", "minecraft:brick", "minecraft:skull_pottery_sherd", "minecraft:brick"),
+            drops.of(pot, kept, tool = item("iron_pickaxe")).map { it.item.name },
+        )
+        val whole = drops.of(pot, kept).single()
+        assertEquals("minecraft:decorated_pot", whole.item.name)
+        assertEquals(sherds, whole.nbt.getList("sherds", NbtType.STRING))
+        assertEquals(4, drops.of(pot, kept, shattered = true).size, "a projectile shatters it")
+        assertEquals(NbtMap.EMPTY, drops.of(pot, decoratedPotData(null)).single().nbt, "a plain pot stacks with others")
+    }
+
+    @Test
+    fun `a chiseled bookshelf takes a book into the slot clicked on its front, gives it back, and shows and saves what it holds`() {
+        // Facing north, its front is its north face, whose left as you look at it is east.
+        world[at] = block(CHISELED_BOOKSHELF, DIRECTION to 2)
+        world.setBlockEntity(at, bookshelfData())
+        val books = data.recipes.tagged(BOOKSHELF_BOOKS)
+        fun use(face: Face, click: Vec3, held: String?) = world.useBookshelf(at, world.stateAt(at)!!, face, click, held?.let(::item), books)
+
+        assertNull(use(Face.SOUTH, Vec3(0.5f, 0.5f, 1f), "book"), "only the front takes clicks")
+        assertEquals(0, use(Face.NORTH, Vec3(0.9f, 0.8f, 0f), "stone")?.changed?.size, "it takes only books")
+
+        val put = assertNotNull(use(Face.NORTH, Vec3(0.9f, 0.8f, 0f), "book"))
+        assertEquals(HeldAfter.USED_UP, put.held)
+        assertEquals("block.chiseled_bookshelf.insert", put.sound?.sound)
+        assertEquals(1, world.stateAt(at)?.properties?.get("books_stored"), "the top left slot, as you look at it")
+        assertEquals(1, world.fullness(at))
+        use(Face.NORTH, Vec3(0.1f, 0.2f, 0f), "enchanted_book")
+        assertEquals(1 or (1 shl 5), world.stateAt(at)?.properties?.get("books_stored"))
+        assertEquals(6, world.fullness(at), "a comparator reads the slot last used")
+
+        val saved = world.savedBlockEntity(at)!!
+        assertEquals(BOOKSHELF_SLOTS, saved.getList("Items", NbtType.COMPOUND).size, "all six slots, in order")
+        world.forget(at)
+        world.restoreBlockEntity(saved, items)
+        assertEquals("minecraft:enchanted_book", world.bookshelfAt(at)[5]?.stack?.item?.name)
+
+        val taken = assertNotNull(use(Face.NORTH, Vec3(0.1f, 0.2f, 0f), null))
+        assertEquals("minecraft:enchanted_book", taken.given?.item?.name)
+        assertEquals("block.chiseled_bookshelf.pickup.enchanted", taken.sound?.sound)
+        assertEquals(1, world.stateAt(at)?.properties?.get("books_stored"))
+
+        val broken = HashMap<BlockPos, BrokenBlock>()
+        world.breakAt(at, world.stateAt(at)!!, broken)
+        assertEquals(listOf("minecraft:book"), broken.getValue(at).contents.filterNotNull().map { it.item.name })
+    }
+}

@@ -591,8 +591,9 @@ private fun FlatWorld.comparatorBack(pos: BlockPos, state: BlockState): Int {
  * charge, and a beehive or bee nest for its honey. An end portal frame
  * reads full with an eye in it, an item frame by which of its eight ways
  * its item is turned, a lectern by how far through its book the reader
- * is, a crafter by how many of its slots are full or switched off, and a
- * jukebox by its disc.
+ * is, a crafter by how many of its slots are full or switched off, a
+ * jukebox by its disc, a chiseled bookshelf by the slot last used, and a
+ * decorated pot as a container of one slot.
  */
 internal fun FlatWorld.fullness(pos: BlockPos): Int? {
     val state = stateAt(pos) ?: return null
@@ -610,6 +611,8 @@ internal fun FlatWorld.fullness(pos: BlockPos): Int? {
         LECTERN -> return lecternPower(pos)
         DETECTOR_RAIL -> return detectorSignal(pos)
         CRAFTER -> return crafterAt(pos)?.taken ?: 0
+        CHISELED_BOOKSHELF -> return lastShelfSlot(pos)
+        DECORATED_POT -> return potItems[pos]?.let { 1 + (it.count.toFloat() / it.item.maxStackSize * 14).toInt() } ?: 0
     }
     val slots = when (state.storage) {
         Storage.CHEST -> chestHalves(pos).let { if (it.size == 2) PairedContainer(containerAt(it[0]), containerAt(it[1])) else containerAt(pos) }

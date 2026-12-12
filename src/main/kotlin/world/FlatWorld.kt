@@ -494,6 +494,7 @@ class FlatWorld(
         containers.remove(pos)
         machines.remove(pos)
         campfires.remove(pos)
+        potItems.remove(pos)
         poweredOpen.remove(pos)
         torchToggles.remove(pos)
         redstoneDue.remove(pos)
@@ -601,6 +602,9 @@ class FlatWorld(
     /** The items each chest, barrel and shulker box keeps, by where it is, once a player has opened it or put something in it. */
     private val containers = HashMap<BlockPos, Container>()
 
+    /** What each decorated pot holds, by where it is, which its block entity keeps too. */
+    internal val potItems = HashMap<BlockPos, ItemStack>()
+
     /** What cooks on each campfire with food on it, by where it is. */
     internal val campfires = HashMap<BlockPos, Cooking>()
 
@@ -621,6 +625,12 @@ class FlatWorld(
     fun containerAt(pos: BlockPos): Container {
         chunkAt(pos.chunk) // Which puts back what a saved chunk's containers held, first
         return containers.getOrPut(pos) { Container(STORAGE_SLOTS) }
+    }
+
+    /** The six slots the chiseled bookshelf at [pos] keeps its books in. */
+    internal fun bookshelfAt(pos: BlockPos): Container {
+        chunkAt(pos.chunk)
+        return containers.getOrPut(pos) { Container(BOOKSHELF_SLOTS) }
     }
 
     /** The one slot the lectern at [pos] keeps its book in. */
@@ -685,7 +695,7 @@ class FlatWorld(
 
     /** Takes out every item the block at [pos] kept, as it breaks, slot by slot, food cooking on a campfire included. */
     fun emptyContainer(pos: BlockPos): List<ItemStack?> =
-        (containers.remove(pos)?.empty() ?: (machines[pos])?.slots?.empty() ?: campfires.remove(pos)?.food?.toList()).orEmpty()
+        (containers.remove(pos)?.empty() ?: (machines[pos])?.slots?.empty() ?: campfires.remove(pos)?.food?.toList() ?: listOfNotNull(potItems.remove(pos))).orEmpty()
 
     /** Takes out the experience the furnace at [pos] has stored, as it breaks, and forgets the furnace. */
     fun takeExperience(pos: BlockPos): Float = (machines.remove(pos) as? Furnace)?.takeExperience() ?: 0f

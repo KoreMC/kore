@@ -150,11 +150,14 @@ class Drops(items: List<ItemDefinition>, creative: CreativeInventory, blocks: Bl
     /**
      * What [state] drops, given the data it kept, [blockEntity], which a
      * player holding something that harvests it gets, broken with [tool]. A
-     * shulker box keeps what it held, its [contents], in its item.
+     * shulker box keeps what it held, its [contents], in its item. A
+     * decorated pot a tool, or anything [shattered] it, like a projectile,
+     * breaks into its sherds, and otherwise drops whole, sherds and all.
      */
-    fun of(state: BlockState, blockEntity: NbtMap? = null, contents: List<ItemStack?> = emptyList(), tool: ItemStack? = null): List<ItemStack> {
+    fun of(state: BlockState, blockEntity: NbtMap? = null, contents: List<ItemStack?> = emptyList(), tool: ItemStack? = null, shattered: Boolean = false): List<ItemStack> {
         if (state.properties[UPPER_BLOCK] == 1.toByte() || state.properties[HEAD_PIECE] == 1.toByte()) return emptyList()
         val name = state.name
+        if (name == DECORATED_POT) return potDrops(blockEntity, shattered || shattersPot(tool), stacks)
         val fortune = tool?.levelOf(FORTUNE)?.coerceIn(0, 3) ?: 0
         val whole = when {
             tool?.item?.name == SHEARS && (name in SHEARS_ONLY || name in LEAF_SAPLINGS || name == "minecraft:mangrove_leaves" || name == "minecraft:web") -> true

@@ -640,6 +640,12 @@ import org.koremc.world.useComposter
 import org.koremc.world.useFrame
 import org.koremc.world.useJukebox
 import org.koremc.world.useCampfire
+import org.koremc.world.shattersPot
+import org.koremc.world.useBookshelf
+import org.koremc.world.useDecoratedPot
+import org.koremc.world.BOOKSHELF_BOOKS
+import org.koremc.world.CHISELED_BOOKSHELF
+import org.koremc.world.DECORATED_POT
 import org.koremc.world.cookOnCampfires
 import org.koremc.world.isCampfire
 import org.koremc.world.usePot
@@ -3460,6 +3466,8 @@ class Session(
             blockFirst && clicked.isNoteBlock && !headOnTop -> ItemUsedOn(emptyList(), notes = listOfNotNull(world.tuneNote(pos)))
             blockFirst && clicked.name == BELL_BLOCK -> world.ringBell(pos, yaw)
             blockFirst && clicked.isJukebox -> world.useJukebox(pos, held, game.items)
+            blockFirst && clicked.name == DECORATED_POT -> world.useDecoratedPot(pos, held)
+            blockFirst && clicked.name == CHISELED_BOOKSHELF -> world.useBookshelf(pos, clicked, face, use.clickPosition, held, game.recipes.tagged(BOOKSHELF_BOOKS))
             blockFirst && clicked.isCampfire && held?.item?.name != FLINT_AND_STEEL && held?.item?.name != FIRE_CHARGE -> world.useCampfire(pos, clicked, held, game.recipes)
             blockFirst && clicked.isComposter -> world.useComposter(pos, clicked, held, game.items)
             blockFirst && clicked.isCauldron -> world.useCauldron(pos, clicked, held, game.items)
@@ -3959,6 +3967,8 @@ class Session(
         val breaker = seenByMobs().copy(silkTouch = silk)
         world.mobs.toList().forEach { it.heardBreak(pos.centre, breaker, state.name) }
         val changes = world.breakBlock(pos)
+        // A decorated pot breaks with its own sound, or shatters, as a tool breaks it.
+        if (state.name == DECORATED_POT) showAround(listOf(pos to LevelSoundEvent(if (!creative && shattersPot(heldStack)) "shatter_pot" else "break_pot", pos.corner, -1)))
         showAround(world.packetsFor(changes))
         val held = heldItem()
         changes.broken.forEach { (at, broken) ->
@@ -7580,7 +7590,7 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
             val changes = game.world.breakBlock(hit.pos)
             showAround(game.world.packetsFor(changes))
             forEach { it.containerBroke(changes.broken.keys) }
-            changes.broken.forEach { (pos, broken) -> game.dropBroken(pos, broken, harvested = true) }
+            changes.broken.forEach { (pos, broken) -> game.dropBroken(pos, broken, harvested = true, shattered = pos == hit.pos) }
         }
     }
     for (hit in hits) {
@@ -8513,14 +8523,15 @@ private fun GameData.dropFallen(at: Vec3, state: BlockState) {
  * the data it kept, as broken with [tool], and what it held, even if not,
  * a shulker box keeping that inside itself as it drops, and any other
  * container dropping it loose. The experience a furnace's work earned that
- * nobody took drops too.
+ * nobody took drops too. A decorated pot [shattered], as by a projectile,
+ * drops its sherds.
  */
-internal fun GameData.dropBroken(pos: BlockPos, broken: BrokenBlock, harvested: Boolean, tool: ItemStack? = null) {
+internal fun GameData.dropBroken(pos: BlockPos, broken: BrokenBlock, harvested: Boolean, tool: ItemStack? = null, shattered: Boolean = false) {
     val keepsItems = broken.state.storage == Storage.SHULKER_BOX
     val dropping = harvested && world.rules.doTileDrops
     // An infested block broken lets its silverfish out, unless silk touch took it whole.
     if (dropping && org.koremc.entity.hostOf(broken.state.name) != null && (tool == null || tool.levelOf(org.koremc.world.SILK_TOUCH) == 0)) world.releaseSilverfish(pos)
-    if (dropping || (keepsItems && broken.contents.any { it != null })) world.dropFromBlock(pos, drops.of(broken.state, broken.blockEntity, broken.contents, tool))
+    if (dropping || (keepsItems && broken.contents.any { it != null })) world.dropFromBlock(pos, drops.of(broken.state, broken.blockEntity, broken.contents, tool, shattered))
     if (!keepsItems) world.dropFromBlock(pos, broken.contents.filterNotNull())
     wholeExperience(broken.experience).takeIf { it > 0 }?.let { world.dropExperience(pos.centre, it) }
 }
@@ -8707,7 +8718,7 @@ internal fun FlatWorld.packetsFor(changes: Changes): List<Pair<BlockPos, ServerP
     changes.broken.flatMap { (pos, broken) ->
         withData(pos) + (pos to LevelEvent(LevelEvent.PARTICLES_DESTROY_BLOCK, pos.centre, broken.state.networkId))
     } + changes.reshaped.flatMap(::withData) + changes.sounds.map { it.pos to LevelSoundEvent(it.sound, if (it.centred) it.pos.centre else it.pos.corner, it.data) } +
-        changes.events.map { it.pos to LevelEvent(it.event, if (it.centred) it.pos.centre else it.pos.corner, it.data) } +
+        changes.events.map { it.pos to LevelEvent(it.event, it.at ?: if (it.centred) it.pos.centre else it.pos.corner, it.data) } +
         changes.data.mapNotNull { pos -> blockEntityAt(pos)?.let { pos to BlockActorData(pos, it) } } +
         changes.notes.flatMap { played ->
             val (pos, instrument, note) = played

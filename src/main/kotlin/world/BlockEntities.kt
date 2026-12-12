@@ -39,6 +39,8 @@ internal fun blockEntityFor(state: BlockState, pos: BlockPos, placer: Placer, it
         state.isCauldron -> cauldronData()
         state.isDaylightDetector -> NbtMap.builder().putString("id", "DaylightDetector").build()
         state.isCampfire -> Cooking().data()
+        name == DECORATED_POT -> decoratedPotData(item)
+        name == CHISELED_BOOKSHELF -> bookshelfData()
         else -> null
     }
 }
