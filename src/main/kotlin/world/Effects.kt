@@ -48,6 +48,17 @@ data class EffectLevel(val effect: Int, val amplifier: Int = 0)
  */
 class EffectKind(val name: String, val id: Int, val title: String)
 
+/** The effect an entity file names, by its own name or the file's older one, `heal` for instant health. */
+fun spellKind(name: String): EffectKind? {
+    val plain = name.removePrefix("minecraft:")
+    val own = when (plain) {
+        "heal" -> "instant_health"
+        "harm" -> "instant_damage"
+        else -> plain
+    }
+    return EFFECT_KINDS.find { it.name == own }
+}
+
 /** Every effect, in the game's order. */
 val EFFECT_KINDS = listOf(
     EffectKind("speed", 1, "%potion.moveSpeed"),

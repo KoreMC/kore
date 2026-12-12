@@ -13,6 +13,9 @@ Each release, newest first, with the client version it's for. What's done since 
 - Villagers claim beds and job sites, take up jobs, work, sleep and have babies
 - Villagers open doors, farm, share food, hide when a bell rings, shelter from rain, play, explore and show what they'd trade
 - Mobs that keep what they pick up in their inventory no longer lose it
+- Zombie villagers can be cured with a golden apple, and cured villagers give discounts
+- Wandering traders visit villages with their llamas
+- Ocelot kittens come with wild ocelots
 
 ## 0.2.0
 

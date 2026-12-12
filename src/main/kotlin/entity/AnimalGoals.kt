@@ -312,10 +312,12 @@ class AvoidMobTypeGoal(v: JsonElement?) : Goal(MOVE) {
 
     override fun start(mob: GoalMob, cx: GoalContext) {
         mob.mover.moveTo(cx.finder, cx.terrain, to, walk)
+        mob.brain.avoidingMobs = true
     }
 
     override fun stop(mob: GoalMob, cx: GoalContext) {
         mob.mover.nav.speed = walk
+        mob.brain.avoidingMobs = false
         if (find(mob, cx, flee = false) == null) escape?.let(mob::runTrigger)
         threat = null
     }

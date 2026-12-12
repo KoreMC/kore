@@ -121,3 +121,6 @@ internal val MAP_PREFIX = "map_".toByteArray()
 
 /** The key the world's scoreboard is saved under, as BDS saves it. */
 internal val SCOREBOARD_KEY = "scoreboard".toByteArray()
+
+/** The wandering trader's schedule, as the game keeps it. */
+internal val TRADER_SCHEDULE_KEY = "schedulerWT".toByteArray()

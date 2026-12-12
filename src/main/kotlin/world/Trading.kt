@@ -433,6 +433,11 @@ class Trading {
         cured[1] = held(cured[1] + table.curedDiscount.second, table.maxCuredDiscount.second)
     }
 
+    /** A cure nearby: the low tier's discount becomes the table's nearby step and cure, held to its most. */
+    fun takeNearbyCure(table: TradeTableComponent) {
+        cured[0] = held(table.nearbyCuredDiscount + table.curedDiscount.first, table.maxCuredDiscount.first)
+    }
+
     /** The trade lock: one that has traded keeps its profession. */
     val locked get() = experience != 0 || tier != 0
 

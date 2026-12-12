@@ -574,6 +574,8 @@ data class ActorEvent(val entityId: Long, val event: Int, val data: Int) : Serve
         const val SWING = 4
         /** A mob drinking a potion, as a witch does. */
         const val DRINK_POTION = 29
+        /** A mob drinking milk, as a wandering trader does. */
+        const val DRINK_MILK = 78
         /** A silverfish hiding in a block: its merge puff. */
         const val SILVERFISH_MERGE = 27
 

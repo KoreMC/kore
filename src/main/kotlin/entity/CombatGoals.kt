@@ -493,6 +493,43 @@ class DrinkPotionGoal(v: JsonElement?) : Goal(0) {
 }
 
 /**
+ * `behavior.drink_milk`, the wandering trader's, after Basalt's port of the
+ * game's: once a cooldown, when its filters pass on it alone, it holds up a
+ * bucket of milk and drinks it over 32 ticks, which clears its effects.
+ */
+class DrinkMilkGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
+    private val cooldown = (v.at("cooldown_seconds").float(0f) * 20).toInt().coerceAtLeast(0)
+    private val filters = Filter.of(v.at("filters"))
+    private var next = 0L
+    private var left = 0
+
+    override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
+        if (cx.world.tick < next) return false
+        next = cx.world.tick + cooldown
+        return filters == null || mob.passesAlone(filters)
+    }
+
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = mob.drinking == MILK_DRINK && left > 0
+
+    override fun start(mob: GoalMob, cx: GoalContext) {
+        mob.drinking = MILK_DRINK
+        left = MILK_TICKS
+    }
+
+    override fun tick(mob: GoalMob, cx: GoalContext) {
+        if (--left <= 0) mob.finishDrinking()
+    }
+
+    override fun stop(mob: GoalMob, cx: GoalContext) {
+        if (left > 0) mob.drinking = null
+    }
+
+    private companion object {
+        const val MILK_TICKS = 32
+    }
+}
+
+/**
  * `behavior.stomp_attack`, after Basalt's StompAttack: melee_attack's
  * chase, but within the stomp range, twice the mob's width, it rears up
  * (the Standing flag) and comes down on its target once its cooldown is

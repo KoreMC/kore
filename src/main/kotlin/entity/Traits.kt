@@ -375,11 +375,20 @@ data class BoostItem(val item: String, val damage: Int, val replace: String?)
 /** `minecraft:boostable`: how much faster a boost goes, and for how many ticks. */
 data class Boostable(val multiplier: Float, val duration: Int, val items: List<BoostItem>)
 
-/** `minecraft:transformation`: what it turns into, after how long, in ticks. */
+/**
+ * `minecraft:transformation`: what it turns into, after how long, in ticks:
+ * its delay and a draw in its range, a tick less now and then for each of its
+ * assisting blocks near, up to its most, by their chance.
+ */
 data class Transformation(
     val into: String,
     val delay: Int,
     val range: Pair<Int, Int>,
+    val assistChance: Float = 0f,
+    val assistRadius: Int = 0,
+    val assistMax: Int = 0,
+    val blockChance: Float = 0f,
+    val assistBlocks: List<String> = emptyList(),
     val dropEquipment: Boolean,
     val preserveEquipment: Boolean,
     val keepLevel: Boolean,
@@ -388,6 +397,12 @@ data class Transformation(
     /** The component groups the new entity starts with. */
     val add: List<String>,
 )
+
+/** One of `minecraft:spell_effects`' effects: which, how strong, for how many ticks, and how it shows. */
+data class SpellEffect(val effect: String, val amplifier: Int, val ticks: Int, val particles: Boolean, val ambient: Boolean)
+
+/** `minecraft:spell_effects`: the effects it gets and those taken off it as the component comes, as a zombie villager being cured. */
+data class SpellEffects(val add: List<SpellEffect>, val remove: List<String>)
 
 /** One of `minecraft:spawn_entity`'s entries: an item laid every so often, or entities brought. */
 data class SpawnEntity(
@@ -567,6 +582,7 @@ data class Traits(
     /** `minecraft:dash_action`, a camel's dash. */
     val dash: Dash? = null,
     val transformation: Transformation? = null,
+    val spellEffects: SpellEffects? = null,
     val ageable: Ageable? = null,
     val breedable: Breedable? = null,
     val offspring: Offspring? = null,
@@ -767,6 +783,7 @@ data class Traits(
                 strength = get("minecraft:strength")?.obj?.let { it["value"].int(1) to it["max"].int(5) },
                 dash = get("minecraft:dash_action")?.obj?.let(Dash::of),
                 transformation = get("minecraft:transformation")?.obj?.let(::transformation),
+                spellEffects = get("minecraft:spell_effects")?.obj?.let(::spellEffects),
                 ageable = get("minecraft:ageable")?.obj?.let(::ageable),
                 breedable = get("minecraft:breedable")?.obj?.let { breedable(it, get("minecraft:offspring")?.obj) },
                 offspring = get("minecraft:offspring")?.obj?.let(::offspring),
@@ -999,6 +1016,13 @@ data class Traits(
             },
         )
 
+        private fun spellEffects(value: JsonObject) = SpellEffects(
+            add = value["add_effects"].objects().mapNotNull { entry ->
+                SpellEffect(entry["effect"].nonEmptyText() ?: return@mapNotNull null, entry["amplifier"].int(0), entry["duration"].int(0) * 20, entry["visible"].boolean(true), entry["ambient"].boolean(false))
+            },
+            remove = value["remove_effects"].strings(),
+        )
+
         private fun transformation(value: JsonObject): Transformation {
             val delay = value["delay"]
             val delayObject = delay.obj
@@ -1006,6 +1030,11 @@ data class Traits(
                 into = value["into"].text ?: "",
                 delay = if (delayObject != null) delayObject["value"].seconds(0f) else delay.seconds(0f),
                 range = if (delayObject != null) delayObject["range_min"].seconds(0f) to delayObject["range_max"].seconds(0f) else 0 to 0,
+                assistChance = delayObject?.get("block_assist_chance").float(0f),
+                assistRadius = delayObject?.get("block_radius").int(0),
+                assistMax = delayObject?.get("block_max").int(0),
+                blockChance = delayObject?.get("block_chance").float(0f),
+                assistBlocks = delayObject?.get("block_types").strings(),
                 dropEquipment = value["drop_equipment"].boolean(false),
                 preserveEquipment = value["preserve_equipment"].boolean(false),
                 keepLevel = value["keep_level"].boolean(false),

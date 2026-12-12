@@ -145,6 +145,9 @@ class FlatWorld(
     /** Its villages, found round their villagers. */
     val villages = Villages()
 
+    /** When the next wandering trader comes, which the overworld keeps. */
+    var traders = TraderSchedule()
+
     /** Whether the chunk holding [pos] has been changed, so may hold a village's places: a flat world's untouched ones hold none. */
     internal fun loaded(pos: BlockPos) = chunks.containsKey(ChunkPos(pos.x shr 4, pos.z shr 4))
 

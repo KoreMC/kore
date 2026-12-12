@@ -606,6 +606,7 @@ import org.koremc.world.snapsUp
 import org.koremc.world.songTitleIn
 import org.koremc.world.spawnAnimals
 import org.koremc.world.spawnMonsters
+import org.koremc.world.tickWanderingTrader
 import org.koremc.world.spawnMob
 import org.koremc.world.stepOn
 import org.koremc.world.storage
@@ -8470,6 +8471,7 @@ internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
                         MobDoing.TAMED -> ActorEvent.TAME_SUCCESS
                         MobDoing.SWING -> ActorEvent.SWING
                         MobDoing.DRINK -> ActorEvent.DRINK_POTION
+                        MobDoing.DRINK_MILK -> ActorEvent.DRINK_MILK
                         MobDoing.MERGE -> ActorEvent.SILVERFISH_MERGE
                         MobDoing.SQUID_INK -> SQUID_INK_EVENT
                         MobDoing.SHAKE -> SHAKE_WETNESS_EVENT
@@ -8553,6 +8555,7 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
         // Phantoms come over those who haven't rested in three days.
         val insomniacs = awake.filter { it.sinceRest > INSOMNIA_TICKS }.map { it.position to it.sinceRest }
         world.spawnMonsters(feet, game.random, insomniacs)
+        world.tickWanderingTrader(feet, game.random)
     }
 }
 

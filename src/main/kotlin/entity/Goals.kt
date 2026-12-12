@@ -198,6 +198,9 @@ sealed interface GoalAct {
     /** A farmer uses the bone meal in a slot of its inventory on the crop at a block. */
     data class Fertilize(val x: Int, val y: Int, val z: Int, val slot: Int) : GoalAct
     /** It opens or shuts the door at a block, as `annotation.open_door` has it. */
+    /** `minecraft:spawn_entity`'s entry [entry] brings its mobs, as a wandering trader its llamas. */
+    data class Bring(val entry: Int) : GoalAct
+
     data class ToggleDoor(val x: Int, val y: Int, val z: Int) : GoalAct
     /** `behavior.make_love`'s pair have a baby, beside [partner]. */
     data class VillagerBaby(val partner: Long) : GoalAct
@@ -351,7 +354,7 @@ interface GoalMob {
         get() = null
         set(_) {}
 
-    /** The potion it's drinking, by its number, as a witch does, or null for none: it holds it up, and drinks it as [finishDrinking] says. */
+    /** The potion it's drinking, by its number, or [MILK_DRINK], as a witch does, or null for none: it holds it up, and drinks it as [finishDrinking] says. */
     var drinking: Int?
         get() = null
         set(_) {}
@@ -398,6 +401,8 @@ class Brain {
     var tempted = false
     /** `behavior.stomp_attack` has it reared up, the Standing flag. */
     var standing = false
+    /** `behavior.avoid_mob_type` is running, which the `is_avoiding_mobs` filter reads. */
+    var avoidingMobs = false
     /** Who it means to attack, by entity ID, as its target goals chose. */
     var target: Long? = null
     /** How much the last hurt took. */
@@ -710,3 +715,6 @@ fun GoalMob.aiTick(cx: GoalContext): Float? {
     m.bodyControl()
     return landed
 }
+
+/** What a mob drinking milk drinks, in place of a potion's number, as the wandering trader does. */
+const val MILK_DRINK = -1

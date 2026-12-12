@@ -49,9 +49,9 @@ class VillagesTest {
     }
 
     /** A grown villager with no job yet. */
-    private fun villager(x: Float, z: Float): Mob {
+    private fun villager(x: Float, z: Float, job: String = "unskilled"): Mob {
         val mob = world.spawnMob(MobKind.VILLAGER, Vec3(x, ground.toFloat(), z))
-        assertTrue(mob.restoreGroups(listOf("+villager_skin_1", "+adult", "+make_and_receive_love", "+unskilled", "+behavior_peasant", "+basic_schedule")))
+        assertTrue(mob.restoreGroups(listOf("+villager_skin_1", "+adult", "+make_and_receive_love", "+$job", "+behavior_peasant", "+basic_schedule")))
         return mob
     }
 
@@ -260,5 +260,32 @@ class VillagesTest {
             }
         }
         error("no bread shared: giver ${giver.inventory.toList()}, ground ${world.items.map { it.stack }}")
+    }
+
+    @Test
+    fun `a cured zombie villager keeps its job and gives its cure discounts to it and its neighbours`() {
+        val near = villager(12.5f, 8.5f, "farmer")
+        val far = villager(30.5f, 8.5f, "farmer")
+        val zombie = world.spawnMob(MobKind.ZOMBIE_VILLAGER, Vec3(8.5f, ground.toFloat(), 8.5f))
+        assertTrue(zombie.restoreGroups(listOf("+adult", "+farmer")))
+        zombie.effects.set(EffectLevel(Effect.WEAKNESS, 0), 600)
+        assertTrue("weakness" in zombie.effectNames)
+        // A golden apple given, as its interaction's event adds.
+        zombie.runEvent("villager_converted")
+        assertNotNull(zombie.traits.spellEffects, "the cure's strength comes with it")
+        assertNotNull(zombie.transformation)
+        tick(1)
+        assertTrue("weakness" !in zombie.effectNames, "the cure took its weakness")
+        assertTrue("strength" in zombie.effectNames, "and gave it strength")
+        val left = assertNotNull(zombie.transformLeft)
+        assertTrue(left in 3500..6000, "three to five minutes: $left")
+        zombie.transformLeft = 1
+        tick(1)
+        val cured = world.mobs.single { it.kind == MobKind.VILLAGER && it !== near && it !== far }
+        assertNull(world.mobWith(zombie.id))
+        assertTrue("farmer" in cured.traits.families, "entity_transformed read the old mob's family")
+        assertEquals(listOf(-25, -20, 0), cured.trading.cured.toList(), "its cure, held to the most")
+        assertEquals(listOf(-25, 0, 0), near.trading.cured.toList(), "the nearby step")
+        assertEquals(listOf(0, 0, 0), far.trading.cured.toList(), "past 16 blocks")
     }
 }

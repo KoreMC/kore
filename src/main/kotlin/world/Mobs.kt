@@ -2,6 +2,7 @@ package org.koremc.world
 
 import org.koremc.entity.Dweller
 import org.koremc.entity.ShareOffer
+import org.koremc.entity.MILK_DRINK
 import org.koremc.entity.openDoorsTick
 import org.koremc.entity.BoostItem
 import org.koremc.entity.Angry
@@ -530,7 +531,10 @@ enum class MobKind(
 }
 
 /** What happened to a mob that those around it see: hurt, dying, hearts, as one in love or born has, or a sheep bowing its head to eat grass. */
-enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS, TAME_FAILED, TAMED, SWING, DRINK, MERGE, SQUID_INK, SHAKE, SHAKE_STOP }
+enum class MobDoing { HURT, DIED, HEARTS, EAT_GRASS, TAME_FAILED, TAMED, SWING, DRINK, DRINK_MILK, MERGE, SQUID_INK, SHAKE, SHAKE_STOP }
+
+/** The bucket a mob drinking milk holds up. */
+private const val MILK_BUCKET_ITEM = "minecraft:milk_bucket"
 
 /**
  * Something a mob did this tick, for those around: a [sound], by the name
@@ -602,6 +606,9 @@ private class MobProbeWorld(override val random: Random, private val tags: Map<S
     /** The time of day, 0 to 23999, which the scheduler's `hourly_clock_time` reads. */
     override var timeOfDay = 0
     override fun temperature(entity: EntityView) = heat
+    /** How far the nearest player who isn't a spectator was, as the world last told it. */
+    var nearest: Float? = null
+    override fun nearestPlayer(entity: EntityView) = nearest
 }
 
 /**
@@ -636,6 +643,8 @@ class Mob(
     tamedBy: Long? = null,
     /** The world's temperature, which its spawn event's filters read, as a fox's `is_snow_covered`. */
     heat: Float? = null,
+    /** Who its spawn event's filters ask after as `other`: the mob it was, for `minecraft:entity_transformed`. */
+    spawnOther: Other? = null,
 ) : GoalMob, EntityView {
     private val probeWorld = MobProbeWorld(random, itemTags).also { it.heat = heat }
     private val run = DefinedEntity(definition)
@@ -662,7 +671,7 @@ class Mob(
         // Kore's first four start by the groups for a grown one or a baby, as the game's spawn and birth events add them;
         // the others by their file's own spawn event, which may make one a baby.
         val grown = if (!kind.original) EntityDefinition.SPAWNED else if (kind == MobKind.SHEEP) "spawn_adult" else "minecraft:spawn_adult"
-        run.init(spawnEvent ?: if (baby) EntityDefinition.BORN else grown, probe())
+        run.init(spawnEvent ?: if (baby) EntityDefinition.BORN else grown, if (spawnOther != null) Probe(this, probeWorld, spawnOther) else probe())
         mover.traits = run.traits
         if (!kind.original) this.baby = run.traits.baby
     }
@@ -1102,7 +1111,7 @@ class Mob(
     internal var lonely = 0
 
     /** Who holds its lead: a player, a knot or a mob, by entity ID. */
-    var leashHolder: Long? = null
+    override var leashHolder: Long? = null
         set(value) {
             if (field != value) reshaped = true
             // Let go of, it's nobody's to come back to.
@@ -1133,8 +1142,15 @@ class Mob(
     /** The UUID of the player holding its lead, which it's saved by, and goes back to as they return. */
     internal var leashOwner: String? = null
 
-    /** Ticks its file's transformation has waited. */
-    internal var transformingFor = 0
+    /** Ticks its file's transformation has left, drawn as the component comes. */
+    internal var transformLeft: Int? = null
+
+    /** Each `spawn_entity` entry's ticks left, those that bring mobs, drawn as the component comes. */
+    private var bringIn: IntArray? = null
+    private var bringFrom: List<org.koremc.entity.SpawnEntity>? = null
+
+    /** The spell effects it last took, which a group bringing others gives anew. */
+    private var spellsFrom: org.koremc.entity.SpellEffects? = null
 
     /** What it trades, if its file makes it a trader, as a villager. */
     val trading = Trading()
@@ -1391,8 +1407,13 @@ class Mob(
                 hurt(dot.first, news, cause = "magic")
             }
         }
-        // A transformation waits out its delay, shaking, as a zombie that's drowning does.
-        transformingFor = if (traits.transformation != null) transformingFor + 1 else 0
+        // SpellEffectsComponent gives its effects the first tick it's there, once.
+        val spells = traits.spellEffects
+        if (spells != spellsFrom) {
+            spellsFrom = spells
+            if (spells != null) takeSpells(spells, news)
+        }
+        transformationTick(world, cx.random, news)
         val target = brain.target
         if (target != hadTarget) {
             val trigger = if (target != null && hadTarget == null) traits.onTargetAcquired else if (target == null) traits.onTargetEscape else null
@@ -1789,6 +1810,9 @@ class Mob(
     private var targetFeet: FloatArray? = null
     override val targetDistance get() = targetFeet?.let { kotlin.math.sqrt(dist2(mover.position, it)) }
 
+    override val avoidingMobs get() = brain.avoidingMobs
+    override val hasTradeSupply get() = trading.hasSupply
+
     override var drinking: Int? = null
         set(value) {
             field = value
@@ -1820,6 +1844,83 @@ class Mob(
         dead -> false
         traits.effectImmune.isNotEmpty() && EFFECT_KINDS.find { it.id == effect }?.name in traits.effectImmune -> false
         else -> !((effect == Effect.REGENERATION || effect == Effect.POISON) && "undead" in traits.families)
+    }
+
+    /**
+     * `minecraft:spawn_entity`'s entries that bring mobs count down, and
+     * bring them if their filters pass then; a single-use one only once.
+     * A chicken's eggs, the entries that lay items, are its own.
+     */
+    private fun bringTick(cx: GoalContext) {
+        val entries = traits.spawnEntity
+        if (entries !== bringFrom) {
+            bringFrom = entries
+            bringIn = IntArray(entries.size) { val (low, high) = entries[it].wait; low + cx.random.nextInt(maxOf(1, high - low)) }
+        }
+        val waits = bringIn ?: return
+        for ((i, entry) in entries.withIndex()) {
+            if (entry.entity == null || --waits[i] > 0) continue
+            val (low, high) = entry.wait
+            waits[i] = if (entry.singleUse) Int.MAX_VALUE else low + cx.random.nextInt(maxOf(1, high - low))
+            if (entry.filters == null || passesAlone(entry.filters)) cx.acts += GoalAct.Bring(i)
+        }
+    }
+
+    /**
+     * `minecraft:transformation`'s countdown, shaking, as a zombie that's
+     * drowning does: drawn as the component comes, with its begin sound, a
+     * tick at a time and faster near its assisting blocks.
+     */
+    private fun transformationTick(world: FlatWorld, random: Random, news: MutableList<MobNews>) {
+        val t = traits.transformation
+        if (t == null) {
+            transformLeft = null
+            return
+        }
+        val left = transformLeft ?: run {
+            t.beginSound?.let { news += MobNews(this, sound = it) }
+            val (low, high) = t.range
+            (if (high > low) low + random.nextInt(high - low) else low) + t.delay
+        }
+        var step = 1
+        if (random.nextFloat() < t.assistChance) step += transformAssist(world, t, random)
+        transformLeft = left - step
+    }
+
+    /** Its assisting blocks round it, up to its most: each takes a tick off by its chance. */
+    private fun transformAssist(world: FlatWorld, t: org.koremc.entity.Transformation, random: Random): Int {
+        val x0 = position.x.toInt()
+        val y0 = position.y.toInt()
+        val z0 = position.z.toInt()
+        val r = t.assistRadius
+        var found = 0
+        var extra = 0
+        for (x in x0 - r until x0 + r) for (y in y0 - r until y0 + r) for (z in z0 - r until z0 + r) {
+            if (found >= t.assistMax) return extra
+            val name = world.mobTerrain.block(x, y, z)?.name ?: continue
+            if (name !in t.assistBlocks) continue
+            if (random.nextFloat() < t.blockChance) extra++
+            found++
+        }
+        return extra
+    }
+
+    /** `minecraft:spell_effects`: its effects taken off, then its own given, an instant one at once. */
+    private fun takeSpells(spells: org.koremc.entity.SpellEffects, news: MutableList<MobNews>) {
+        for (name in spells.remove) spellKind(name)?.let { effects.remove(it.id) }
+        val undead = "undead" in traits.families
+        for (spell in spells.add) {
+            val kind = spellKind(spell.effect) ?: continue
+            if (!canTake(kind.id)) continue
+            when (kind.id) {
+                Effect.INSTANT_HEALTH, Effect.INSTANT_DAMAGE -> {
+                    val amount = (MOB_INSTANT shl spell.amplifier).toFloat()
+                    if ((kind.id == Effect.INSTANT_HEALTH) != undead) health = minOf(maxHealth, health + amount) else hurt(amount * 1.5f, news, cause = "magic")
+                }
+                else -> effects.set(EffectLevel(kind.id, spell.amplifier), spell.ticks, spell.particles, spell.ambient)
+            }
+        }
+        reshaped = true
     }
 
     /**
@@ -1878,7 +1979,7 @@ class Mob(
 
     /** What its speed and slowness make its movement: a fifth more a level, or 15 percent less. */
     private val effectSpeed get() = maxOf(0f, (1f + 0.2f * effects.level(Effect.SPEED)) * (1f - 0.15f * effects.level(Effect.SLOWNESS))) *
-        if (drinking != null) DRINKING_SPEED else 1f
+        if (drinking != null && drinking != MILK_DRINK) DRINKING_SPEED else 1f
     override val armour get() = worn.map { it?.item?.name ?: AIR_ITEM }
 
     /** Puts [stack] on in armour [slot], as a dispenser does. */
@@ -1912,6 +2013,11 @@ class Mob(
         mainhand = held
         for (i in worn.indices) worn[i] = wearing.getOrNull(i)
         geared = true
+    }
+
+    /** Tells it how far the nearest of [players] who isn't a spectator is, which `distance_to_nearest_player` reads. */
+    internal fun senseNearest(players: List<Seen>) {
+        probeWorld.nearest = players.filter { it.visible }.minOfOrNull { kotlin.math.sqrt(dist2(mover.position, it.feet)) }
     }
 
     /** Tells it the world's difficulty and whether it's day, which its file's filters test. */
@@ -2559,6 +2665,7 @@ class Mob(
             }
         }
         if (isGuardian) guardianTick(world, cx.random, news)
+        bringTick(cx)
         sense(world, cx, news)
         if (mover.controls.hopper.hops != hops) reshaped = true
         // Its damage sensor weighs a fall's hurt, as a frog's takes 5 off.
@@ -2774,12 +2881,18 @@ class Mob(
         drank?.let { potion ->
             drank = null
             drinking = null
-            takePotion(potion, 1.0, news)
-            news += MobNews(this, doing = MobDoing.DRINK)
+            if (potion == MILK_DRINK) {
+                // Milk clears every effect on it.
+                effects.clear()
+                news += MobNews(this, doing = MobDoing.DRINK_MILK)
+            } else {
+                takePotion(potion, 1.0, news)
+                news += MobNews(this, doing = MobDoing.DRINK)
+            }
         }
         if (!drinkShown) {
             drinkShown = true
-            shownHand = drinking?.let { items.of(POTION_ITEM, 1, it) }
+            shownHand = drinking?.let { if (it == MILK_DRINK) items.of(MILK_BUCKET_ITEM, 1) else items.of(POTION_ITEM, 1, it) }
             gearChanged = true
             reshaped = true
         }
@@ -3238,6 +3351,7 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen:
         mob.ownerUuid?.let { uuid -> players.firstOrNull { it.uuid == uuid }?.let { mob.owner = it.id } }
         mob.ownerAt = mob.owner?.let { id -> players.firstOrNull { it.id == id } }?.let { Vec3(it.feet[0], it.feet[1], it.feet[2]) }
         mob.sense(difficulty.ordinal, day, climate.temperature, dimension, (time % DAY_TICKS).toInt())
+        mob.senseNearest(players)
         if (!mob.geared) gear(mob, items, random)
         // Its roll to pick up loot, once: the regional difficulty's special multiplier times 0.55. Only a mob that picks up
         // loot by chance rolls, so the others draw on chance as they did.
@@ -3247,6 +3361,8 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen:
         }
         if (despawned(mob, players, random)) {
             removeMob(mob.id)
+            // remove_child_entities takes those on its leads with it, as a wandering trader its llamas.
+            if (mob.traits.despawn?.removeChildren == true) leashedTo(mob.id).forEach { removeMob(it.id) }
             continue
         }
         // Just dead: what fought it thanks its killer, as an axolotl does.
@@ -3272,7 +3388,7 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen:
             continue
         }
         val into = mob.transformation
-        if (into != null && !mob.dead && mob.transformingFor >= into.delay) transform(mob)?.let { made ->
+        if (into != null && !mob.dead && (mob.transformLeft ?: 1) <= 0) transform(mob, random)?.let { made ->
             into.sounds.forEach { news += MobNews(made, sound = it) }
         }
     }
@@ -3406,20 +3522,78 @@ private fun FlatWorld.stompEgg(mob: Mob, act: GoalAct.StompEgg, news: MutableLis
  * [mob] becoming what its file's `minecraft:transformation` says, as a
  * sheared mooshroom becomes a cow: the new one stands where it stood,
  * facing its way, as hurt as it was, a baby if it was, and it's gone.
+ * Its file's `minecraft:entity_transformed` asks after the old one, as a
+ * cured zombie villager's farmer stays a farmer; `drop_equipment` throws
+ * out what it held and wore, `keep_level` keeps its trade level, and its
+ * curing discounts go along. A zombie villager cured gives its discounts.
  */
-fun FlatWorld.transform(mob: Mob): Mob? {
+fun FlatWorld.transform(mob: Mob, random: Random = Random.Default): Mob? {
     val into = mob.transformation ?: return null
     val identifier = into.into.substringBefore('<')
     val kind = MobKind.of(identifier) ?: return null
+    val definition = mobDefinition(kind)
+    val named = into.into.substringAfter('<', "").removeSuffix(">").takeIf { it.isNotEmpty() }
+    val transformed = EntityDefinition.TRANSFORMED.takeIf { named == null && definition.event(it) != null }
     removeMob(mob.id)
-    val made = addMob(Mob(newEntityId(), kind, mob.position, mob.yaw, mob.climate, mob.voice, mob.baby, mob.colour, mobDefinition(kind)))
-    into.into.substringAfter('<', "").removeSuffix(">").takeIf { it.isNotEmpty() }?.let(made::runEvent)
+    if (into.dropEquipment) {
+        listOfNotNull(mob.dropHeld(), *mob.worn).forEach { dropFrom(mob, it, random) }
+        mob.worn.fill(null)
+    }
+    val made = addMob(Mob(newEntityId(), kind, mob.position, mob.yaw, mob.climate, mob.voice, mob.baby, mob.colour, definition, spawnEvent = transformed, spawnOther = Other.Entity(mob, mob.id)))
+    named?.let(made::runEvent)
     made.health = minOf(made.maxHealth, mob.health)
     made.despawns = mob.despawns
     made.nameTag = mob.nameTag
     if (into.preserveEquipment) made.restoreGear(mob.mainhand, mob.worn.toList())
+    if (into.keepLevel) {
+        made.trading.tier = mob.trading.tier
+        made.trading.maxTier = mob.trading.maxTier
+        made.trading.experience = mob.trading.experience
+    }
+    mob.trading.cured.copyInto(made.trading.cured)
+    if (mob.kind == MobKind.ZOMBIE_VILLAGER) cureDiscounts(made)
     return made
 }
+
+/**
+ * A `spawn_entity` entry's mobs coming: its sound, then its count of
+ * them by its method and event, a born one in the middle of the mob's
+ * block, a summoned one facing nowhere in particular, else at the mob
+ * with its turn, each on the mob's lead with `should_leash`.
+ */
+private fun FlatWorld.bring(mob: Mob, entry: org.koremc.entity.SpawnEntity, random: Random, news: MutableList<MobNews>) {
+    val name = entry.entity ?: return
+    val kind = MobKind.of(if (':' in name) name else "minecraft:$name") ?: return
+    if (entry.sound.isNotEmpty()) news += MobNews(mob, sound = entry.sound)
+    val p = mob.position
+    val at = if (entry.method == "born") Vec3(floor(p.x) + 0.5f, floor(p.y), floor(p.z) + 0.5f) else p
+    val yaw = if (entry.method == "summoned") 0f else mob.yaw
+    repeat(entry.count) {
+        val child = spawnMob(kind, at, yaw, baby = entry.event == EntityDefinition.BORN, random = random, spawnEvent = entry.event)
+        if (entry.shouldLeash && child.traits.leashable != null) child.leashHolder = mob.id
+    }
+}
+
+/**
+ * A zombie villager turned villager: it takes its cure's discount, and
+ * every villager within 16 blocks along each axis of it, itself too, the
+ * nearby one.
+ */
+private fun FlatWorld.cureDiscounts(cured: Mob) {
+    cured.traits.tradeTable?.let {
+        cured.trading.takeCure(it)
+        cured.trading.takeNearbyCure(it)
+    }
+    val at = cured.position
+    for (mob in mobs) {
+        if (mob.kind != MobKind.VILLAGER || abs(mob.position.x - at.x) > CURE_NEARBY || abs(mob.position.y - at.y) > CURE_NEARBY || abs(mob.position.z - at.z) > CURE_NEARBY) continue
+        if (mob === cured) continue
+        mob.traits.tradeTable?.let(mob.trading::takeNearbyCure)
+    }
+}
+
+/** How far, along each axis, villagers hear of a cure. */
+private const val CURE_NEARBY = 16f
 
 /** What [mob]'s goals did: breeding with a mate, eating the block under it, or a sound. */
 private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews>, random: Random, items: ItemStacks, players: List<Seen>) {
@@ -3491,6 +3665,7 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
         is GoalAct.Harvest -> if (rules.mobGriefing) farmerHarvests(mob, BlockPos(act.x, act.y, act.z), news)
         is GoalAct.Plant -> farmerPlants(mob, BlockPos(act.x, act.y, act.z), act.slot, news)
         is GoalAct.Fertilize -> farmerFertilizes(mob, BlockPos(act.x, act.y, act.z), act.slot, items, random, news)
+        is GoalAct.Bring -> mob.traits.spawnEntity.getOrNull(act.entry)?.let { bring(mob, it, random, news) }
         is GoalAct.ToggleDoor -> {
             val at = BlockPos(act.x, act.y, act.z)
             toggleDoor(at)?.let { used ->
@@ -3792,6 +3967,8 @@ fun FlatWorld.spawnAnimals(players: List<Vec3>, random: Random = Random.Default)
 private fun despawned(mob: Mob, players: List<Seen>, random: Random): Boolean {
     val rule = mob.traits.despawn ?: return false
     if (!mob.despawns || mob.tamed || mob.ridden || players.isEmpty()) return false
+    // Filters, where its file gives them, take the place of the distance and chance rules.
+    rule.filters?.let { return mob.passesAlone(it) }
     val nearest = players.minOf { kotlin.math.sqrt(dist2(mob.mover.position, it.feet)) }
     if (rule.fromDistance && nearest > rule.maxDistance) return true
     if (nearest <= rule.minDistance) {

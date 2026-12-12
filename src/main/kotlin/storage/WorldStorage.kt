@@ -26,6 +26,7 @@ import org.koremc.world.Chunk
 import org.koremc.world.ChunkLoader
 import org.koremc.world.ChunkPos
 import org.koremc.world.FlatWorld
+import org.koremc.world.TraderSchedule
 import org.koremc.world.GameRules
 import org.koremc.world.LoadedChunk
 import org.koremc.world.MAP_SIZE
@@ -322,6 +323,10 @@ class WorldStorage private constructor(
                 set(SCOREBOARD_KEY, write(world.scoreboard.toNbt()))
                 world.scoreboard.unsaved = false
             }
+            if (world.traders.unsaved) {
+                set(TRADER_SCHEDULE_KEY, write(world.traders.toNbt(world.traders.existing?.let(world::mobWith) != null)))
+                world.traders.unsaved = false
+            }
         }
         for (region in regions.values) region.world.unsaved.clear()
         levelDat = levelDat.updated(world.spawn, settings.gameMode, world.difficulty, settings.cheats, settings.version, settings.protocol, settings.experiments)
@@ -437,6 +442,7 @@ class WorldStorage private constructor(
             }
             storage.db[LAST_TRACKING_ID_KEY]?.let { saved -> runCatching { storage.world.tracking.loadLastId(readAll(saved).first()) } }
             for ((_, value) in storage.db.startingWith(TRACKING_RECORD_PREFIX)) runCatching { storage.world.tracking.load(readAll(value).first()) }
+            storage.db[TRADER_SCHEDULE_KEY]?.let { saved -> runCatching { storage.world.traders = TraderSchedule.fromNbt(readAll(saved).first()) } }
             storage.db[SCOREBOARD_KEY]?.let { saved ->
                 runCatching { Scoreboard.fromNbt(readAll(saved).first()) }
                     .onSuccess { storage.world.scoreboard = it }

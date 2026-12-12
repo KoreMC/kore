@@ -38,6 +38,12 @@ interface EntityView {
     val leashed: Boolean get() = false
     /** The effects on it, by name, as `speed`. */
     val effectNames: Set<String> get() = emptySet()
+    /** Who holds its lead, by entity ID, which `is_leashed_to` asks. */
+    val leashHolder: Long? get() = null
+    /** Its `avoid_mob_type` is running, which `is_avoiding_mobs` asks. */
+    val avoidingMobs: Boolean get() = false
+    /** Whether it has any trade left, which `has_trade_supply` asks. */
+    val hasTradeSupply: Boolean get() = false
 
     /** What it holds in its main hand, `minecraft:air` for nothing. */
     val heldItem: String get() = AIR
@@ -261,7 +267,11 @@ class Probe(
             // Whether the other was the last to hurt this one, as Basalt's.
             "was_last_hurt_by" -> otherId()?.let { has(entity.lastHurtBy == it) }
             "has_ability" -> player?.let { has(test.textValue in it.abilities) } ?: subject?.let { has(false) }
-            "has_component" -> subject?.let { has(it.traits.hasComponent(test.textValue)) }
+            // An effect on it counts as a component, `minecraft:effect.weakness`, as a zombie villager's cure asks.
+            "has_component" -> subject?.let {
+                val effect = test.textValue.removePrefix("minecraft:").removePrefix("effect.").takeIf { name -> name != test.textValue.removePrefix("minecraft:") }
+                has(if (effect != null) effect in it.effectNames else it.traits.hasComponent(test.textValue))
+            }
             "has_property" -> subject?.let { has(it.definition.property(test.textValue) != null) }
             "is_baby" -> subject?.let { flag(it.traits.baby) } ?: player?.let { flag(false) }
             "in_water" -> subject?.let { flag(it.inWater) } ?: player?.let { flag(it.inWater) }
@@ -275,6 +285,11 @@ class Probe(
             "on_ground" -> subject?.let { flag(it.onGround) }
             "has_target" -> subject?.let { flag(it.hasTarget) }
             "is_leashed" -> subject?.let { flag(it.leashed) }
+            // It's leashed to the other, whichever subject's named, as the game's test has it.
+            "is_leashed_to" -> otherId()?.let { flag(entity.leashHolder == it) }
+            "is_visible" -> subject?.let { flag("invisibility" !in it.effectNames) }
+            "is_avoiding_mobs" -> subject?.let { flag(it.avoidingMobs) }
+            "has_trade_supply" -> subject?.let { flag(it.hasTradeSupply) }
             "is_sneak_held", "is_sneaking" -> player?.let { flag(it.sneaking) } ?: subject?.let { flag(false) }
             "is_sprinting" -> player?.let { flag(it.sprinting) } ?: subject?.let { flag(false) }
             "rider_count" -> subject?.let { op.compare(it.riders.toFloat(), test.numberValue(0f)) }
