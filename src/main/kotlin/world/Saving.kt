@@ -116,6 +116,7 @@ internal fun FlatWorld.savedBlockEntity(pos: BlockPos): NbtMap? {
         is Crafter -> data.putItems(machine.slots).putShort("disabled_slots", machine.disabled.toShort())
         null -> {}
     }
+    campfires[pos]?.let { data.putAll(it.data()) }
     if (pos in comparators) data.putInt("OutputSignal", comparatorPower[pos] ?: 0)
     if (state.name == BEACON && "primary" !in data) data.putInt("primary", 0).putInt("secondary", 0)
     return data.build()
@@ -153,6 +154,7 @@ internal fun FlatWorld.restoreBlockEntity(data: NbtMap, items: ItemStacks) {
         }
         "Beacon" -> beacons[pos] = 0
         "DaylightDetector" -> daylightDetectors += pos
+        "Campfire" -> if (state.isCampfire) Cooking.of(data, items).takeUnless { it.isEmpty }?.let { campfires[pos] = it }
         "Beehive" -> hiveRestored(pos, data)
         "Lectern" -> data.getCompound("book", null)?.let(items::fromNbt)?.let { (_, book) -> lecternAt(pos)[0] = SlotStack(book, newStackId()) }
     }

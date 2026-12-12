@@ -639,6 +639,9 @@ import org.koremc.world.useCauldron
 import org.koremc.world.useComposter
 import org.koremc.world.useFrame
 import org.koremc.world.useJukebox
+import org.koremc.world.useCampfire
+import org.koremc.world.cookOnCampfires
+import org.koremc.world.isCampfire
 import org.koremc.world.usePot
 import org.koremc.world.useToolOn
 import org.koremc.world.wearFromBreaking
@@ -3457,6 +3460,7 @@ class Session(
             blockFirst && clicked.isNoteBlock && !headOnTop -> ItemUsedOn(emptyList(), notes = listOfNotNull(world.tuneNote(pos)))
             blockFirst && clicked.name == BELL_BLOCK -> world.ringBell(pos, yaw)
             blockFirst && clicked.isJukebox -> world.useJukebox(pos, held, game.items)
+            blockFirst && clicked.isCampfire && held?.item?.name != FLINT_AND_STEEL && held?.item?.name != FIRE_CHARGE -> world.useCampfire(pos, clicked, held, game.recipes)
             blockFirst && clicked.isComposter -> world.useComposter(pos, clicked, held, game.items)
             blockFirst && clicked.isCauldron -> world.useCauldron(pos, clicked, held, game.items)
             blockFirst && isHive(clicked.name) && held != null -> world.useHive(pos, held.item.name, game.items, game.random)
@@ -8538,8 +8542,10 @@ internal fun Collection<Session>.tickMachines(game: GameData) {
     val songs = mutableListOf<SongChange>()
     world.armourTakers = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }.map { it.armourTaker() }
     val changed = world.tickMachines(game.recipes, game.fuel, brewed, fired, sounds, game.items, songs)
+    // Campfires cook as furnaces do, and clients draw the food on them from their data.
+    val cooked = if (world.features.machines) world.cookOnCampfires(game.recipes, sounds) else emptyList()
     showAround(
-        changed.map { it to UpdateBlock(it, world.blockAt(it)) } + songs.mapNotNull { (at) -> world.blockEntityAt(at)?.let { at to BlockActorData(at, it) } } +
+        changed.map { it to UpdateBlock(it, world.blockAt(it)) } + cooked.mapNotNull { at -> world.blockEntityAt(at)?.let { at to BlockActorData(at, it) } } + songs.mapNotNull { (at) -> world.blockEntityAt(at)?.let { at to BlockActorData(at, it) } } +
             brewed.map { it to LevelSoundEvent(BREWED, it.centre, -1) } + fired.flatMap(::firing) +
             fired.mapNotNull { it.grew }.flatMap { world.packetsFor(Changes(emptyMap(), it.changed, events = it.events)) } +
             sounds.map { it.pos to LevelSoundEvent(it.sound, it.pos.centre, it.data) } + songs.flatMap(::songPackets) + songs.mapNotNull { world.nowPlaying(it.pos) },

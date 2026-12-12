@@ -46,7 +46,6 @@ private const val LIT = "lit"
 
 val BlockState.isFire get() = name == FIRE || name == SOUL_FIRE
 
-private val BlockState.isCampfire get() = name == "minecraft:campfire" || name == "minecraft:soul_campfire"
 private val BlockState.isCandle get() = name.endsWith("candle") || name.endsWith("candle_cake")
 
 /**

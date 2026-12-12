@@ -38,6 +38,7 @@ internal fun blockEntityFor(state: BlockState, pos: BlockPos, placer: Placer, it
         state.isJukebox -> jukeboxData()
         state.isCauldron -> cauldronData()
         state.isDaylightDetector -> NbtMap.builder().putString("id", "DaylightDetector").build()
+        state.isCampfire -> Cooking().data()
         else -> null
     }
 }

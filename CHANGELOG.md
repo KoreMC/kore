@@ -222,6 +222,9 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- Campfires cook, as BDS's do: food with a campfire recipe goes on, four at a time, and drops off cooked after half a
+  minute, a soul campfire by its own recipes. A shovel puts one out and a Fire Aspect item lights one. Water in one puts it out
+  and throws its food off, and water over it puts it out. Breaking one throws off its food, and what's cooking is saved
 - `/scoreboard`, as Bedrock's, on the world's scoreboard: `objectives add, remove, list` and `setdisplay` for the sidebar and
   under names, and `players set, add, remove, reset, list, random, test` and `operation`. A name that's no online player is a
   fake player's, and `*` is everyone with a score. Players' clients complete objectives' names as they're added and removed.

@@ -460,6 +460,8 @@ fun FlatWorld.tickBlocks(random: Random = Random.Default): Changes {
         }
     }
     if (features.liquids) changed += fillFromAbove(since, events)
+    // Water come into a campfire, or over it, puts it out.
+    for (at in since) for (campfire in listOf(at, at.side(Face.DOWN))) if (soakCampfire(campfire, sounds)) changed += campfire
     reshaped += changed
     reshaped += settle(changed).reshaped
     reshaped.removeAll(broken.keys)

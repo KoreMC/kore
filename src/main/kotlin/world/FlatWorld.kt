@@ -493,6 +493,7 @@ class FlatWorld(
         blockEntities[pos.chunk]?.remove(pos)
         containers.remove(pos)
         machines.remove(pos)
+        campfires.remove(pos)
         poweredOpen.remove(pos)
         torchToggles.remove(pos)
         redstoneDue.remove(pos)
@@ -600,6 +601,9 @@ class FlatWorld(
     /** The items each chest, barrel and shulker box keeps, by where it is, once a player has opened it or put something in it. */
     private val containers = HashMap<BlockPos, Container>()
 
+    /** What cooks on each campfire with food on it, by where it is. */
+    internal val campfires = HashMap<BlockPos, Cooking>()
+
     /** The furnaces, brewing stands, dispensers and droppers, by where they are, once something has used them, and every hopper. */
     private val machines = HashMap<BlockPos, Machine>()
 
@@ -679,8 +683,9 @@ class FlatWorld(
         return Crafter().also { machines[pos] = it }
     }
 
-    /** Takes out every item the block at [pos] kept, as it breaks, slot by slot. */
-    fun emptyContainer(pos: BlockPos): List<ItemStack?> = (containers.remove(pos)?.empty() ?: (machines[pos])?.slots?.empty()).orEmpty()
+    /** Takes out every item the block at [pos] kept, as it breaks, slot by slot, food cooking on a campfire included. */
+    fun emptyContainer(pos: BlockPos): List<ItemStack?> =
+        (containers.remove(pos)?.empty() ?: (machines[pos])?.slots?.empty() ?: campfires.remove(pos)?.food?.toList()).orEmpty()
 
     /** Takes out the experience the furnace at [pos] has stored, as it breaks, and forgets the furnace. */
     fun takeExperience(pos: BlockPos): Float = (machines.remove(pos) as? Furnace)?.takeExperience() ?: 0f
