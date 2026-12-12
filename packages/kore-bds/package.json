@@ -1,0 +1,35 @@
+{
+	"name": "kore-bds",
+	"version": "1.0.0",
+	"description": "Installs and starts Kore, the Minecraft Bedrock server, and installs its plugins",
+	"type": "module",
+	"bin": {
+		"kore-bds": "bin/kore-bds.js"
+	},
+	"files": [
+		"bin",
+		"src",
+		"README.md"
+	],
+	"engines": {
+		"node": ">=22"
+	},
+	"scripts": {
+		"test": "node --test"
+	},
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/KoreMC/kore.git",
+		"directory": "packages/kore-bds"
+	},
+	"homepage": "https://github.com/KoreMC/kore/tree/main/packages/kore-bds#readme",
+	"keywords": [
+		"kore",
+		"minecraft",
+		"bedrock",
+		"server",
+		"plugins",
+		"cli"
+	],
+	"license": "MIT"
+}

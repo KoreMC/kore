@@ -1,14 +1,17 @@
-name: Typings
+name: Packages
 
-# The plugin typings in packages/@kore-bds, published to npm by trusted publishing: npm trusts this workflow, in
-# this repository, so no token is kept anywhere. A package whose version isn't on npm yet is published as it's
-# pushed to main, core first, which admin needs; one already there is left be, so bump its version to publish.
+# Kore's npm packages, published by trusted publishing: npm trusts this workflow, in this repository, so no token is
+# kept anywhere. They're the plugin typings in packages/@kore-bds, core first, which admin needs, and the kore-bds
+# command in packages/kore-bds, its tests run first. A package whose version isn't on npm yet is published as it's
+# pushed to main; one already there is left be, so bump its version to publish. One whose name npm hasn't got yet
+# waits for an owner to reserve it and trust this workflow, as the typings' were. (Its file keeps its first name,
+# typings.yml, which npm trusts it by.)
 on:
   push:
     branches:
       - main
     paths:
-      - 'packages/@kore-bds/**'
+      - 'packages/**'
   workflow_dispatch:
 
 permissions:
@@ -30,19 +33,27 @@ jobs:
       - name: Update npm
         run: npm install --global npm@latest
 
+      - name: Test kore-bds
+        working-directory: packages/kore-bds
+        run: npm test
+
       - name: Publish what npm doesn't have
         run: |
-          for package in core admin; do
-            cd "packages/@kore-bds/$package"
+          for dir in packages/@kore-bds/core packages/@kore-bds/admin packages/kore-bds; do
+            cd "$dir"
             name=$(node -p "require('./package.json').name")
             version=$(node -p "require('./package.json').version")
-            # npm's view of a version just published can lag, so one it refuses as published already is passed over too.
             if npm view "$name@$version" version > /dev/null 2>&1; then
               echo "$name $version is on npm already"
+            elif ! npm view "$name" name > /dev/null 2>&1; then
+              echo "::warning title=$name isn't on npm yet::An owner reserves its name on npmjs.com and trusts this workflow, typings.yml, first, then runs this workflow again."
+            # npm's view of a version just published can lag, so one it refuses as published already is passed over too.
             elif ! npm publish --access public 2> publish.log; then
               cat publish.log
               grep -q "cannot publish over the previously published versions" publish.log || exit 1
               echo "$name $version is on npm already"
+            else
+              echo "Published $name $version"
             fi
             rm -f publish.log
             cd - > /dev/null

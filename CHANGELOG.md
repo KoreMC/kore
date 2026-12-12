@@ -4,6 +4,7 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- kore-bds installs and starts Kore, and finds and installs plugins
 - The plugin typings, @kore-bds/core and @kore-bds/admin, are in the repository
 - Every world registered at startup is playable, and players move between them by transfer or a plugin
 - Each world keeps its own player data, unless it shares another's

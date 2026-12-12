@@ -50,7 +50,14 @@ Kore is not a fork, a wrapper, or a port of an existing server. It's a ground-up
 
 **Requirements:** Java 25.
 
-Download the jar and the start script for your system from [Releases](https://github.com/KoreMC/kore/releases), put them in a folder of their own, and run the script. Each release says which client version it's for.
+With [Node.js](https://nodejs.org) 22 or later, [`kore-bds`](packages/kore-bds) installs and starts it, in an empty folder of its own:
+
+```bash
+npx kore-bds install
+npx kore-bds start
+```
+
+Or download the jar and the start script for your system from [Releases](https://github.com/KoreMC/kore/releases), put them in a folder of their own, and run the script. Each release says which client version it's for.
 
 To build it yourself instead, Gradle downloads a matching JDK if you don't have one:
 
@@ -111,7 +118,11 @@ The console also has the dedicated server's other owner commands:
 
 ### 🧩 Plugins
 
-Plugins are written in TypeScript or JavaScript, against an API shaped after Script API's `@minecraft/server`, typed by [`@kore-bds/core`](packages/@kore-bds/core), and what administers the server by [`@kore-bds/admin`](packages/@kore-bds/admin). Both are in this repository's `packages` folder, to be published to npm. Each one is a folder in `plugins/` with a `plugin.json`:
+Plugins are written in TypeScript or JavaScript, against an API shaped after Script API's `@minecraft/server`, typed by [`@kore-bds/core`](https://www.npmjs.com/package/@kore-bds/core), and what administers the server by [`@kore-bds/admin`](https://www.npmjs.com/package/@kore-bds/admin), both in this repository's [`packages`](packages) folder.
+
+`npx kore-bds plugin search` lists the plugins on npm, and `npx kore-bds plugin install <name>` installs one. Those in [KoreMC/plugins](https://github.com/KoreMC/plugins) are read by a maintainer before they're published as `@kore-plugins/<name>`; anyone can publish others, with the `kore-plugin` keyword.
+
+Each plugin is a folder in `plugins/` with a `plugin.json`:
 
 ```json
 {
@@ -196,7 +207,7 @@ Packages leave out the common root, so `org.koremc.network` lives in `src/main/k
 | [`plugin`](src/main/kotlin/plugin) | Loading plugins, running them on GraalJS, and the API they reach the server by |
 
 [`Session.kt`](src/main/kotlin/Session.kt) takes each player from login into the game, and [`Main.kt`](src/main/kotlin/Main.kt) wires it all together.
-[`src/tools`](src/tools/kotlin) holds the tools for updating Kore to a new release of the game, kept out of the server's jar; [CONTRIBUTING.md](CONTRIBUTING.md#updating-to-a-new-release) says how to use them.
+[`packages`](packages) holds Kore's npm packages: the plugin typings and the `kore-bds` command. [`src/tools`](src/tools/kotlin) holds the tools for updating Kore to a new release of the game, kept out of the server's jar; [CONTRIBUTING.md](CONTRIBUTING.md#updating-to-a-new-release) says how to use them.
 
 ## 🗺️ Milestones
 
