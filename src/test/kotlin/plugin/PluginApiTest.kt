@@ -804,6 +804,44 @@ class PluginApiTest {
     }
 
     @Test
+    fun `system runJob steps a generator each tick until it's done or cleared, and one that throws stops alone`() {
+        val plugins = load(
+            "jobs" to """
+                import { system, world } from '@kore-bds/core';
+                const caught = (attempt) => { try { attempt(); return 'none'; } catch (e) { return e.constructor.name; } };
+                const placed = [];
+                function* build() {
+                    for (let i = 0; i < 3; i++) {
+                        placed.push(i);
+                        yield;
+                    }
+                    world.sendMessage('built ' + placed.join(','));
+                }
+                let spins = 0;
+                function* forever() { while (true) { spins++; yield; } }
+                function* broken() { yield; throw new Error('the job broke'); }
+                world.afterEvents.playerSpawn.subscribe(() => {
+                    system.runJob(build());
+                    const spinning = system.runJob(forever());
+                    system.runJob(broken());
+                    world.sendMessage('queued ' + placed.length + ' ' + caught(() => system.runJob(() => {})));
+                    system.runTimeout(() => {
+                        system.clearJob(spinning);
+                        const stopped = spins;
+                        system.run(() => world.sendMessage('cleared ' + (spins === stopped) + ' ' + (stopped > 0)));
+                    }, 2);
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+        assertEquals(listOf("queued 0 TypeError"), told(), "a job starts on the next tick")
+        // How far a job gets in a tick's slice depends on the machine, so this only says where they all end up.
+        repeat(10) { plugins.tick() }
+        assertEquals(setOf("queued 0 TypeError", "built 0,1,2", "cleared true true"), told().toSet())
+    }
+
+    @Test
     fun `plugins hear a player loaded, with the player`() {
         val plugins = load(
             "loads" to """

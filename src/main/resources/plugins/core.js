@@ -244,6 +244,9 @@
     let tick = Number(host.startTick ?? 0);
     let nextRun = 1;
     const runs = new Map();
+    // Generators runJob steps, by the IDs it gives them, and the milliseconds a tick gives them, between them.
+    const jobs = new Map();
+    const JOB_BUDGET = 4;
     function schedule(callback, delay, period) {
         if (typeof callback !== "function") throw new TypeError("A timer's callback must be a function");
         const id = nextRun++;
@@ -286,6 +289,18 @@
 
         clearRun(runId) {
             runs.delete(runId);
+        }
+
+        /** Runs [generator] a slice of each tick, up to each yield, until it's done or cleared. */
+        runJob(generator) {
+            if (typeof generator?.next !== "function") throw new TypeError("runJob takes a generator");
+            const id = nextRun++;
+            jobs.set(id, generator);
+            return id;
+        }
+
+        clearJob(jobId) {
+            jobs.delete(jobId);
         }
 
         /** A promise that resolves [count] ticks from now, at least one. */
@@ -936,6 +951,27 @@
                 host.log("error", `A timer failed: ${shown(e)}`);
             }
         }
+        stepJobs();
+    }
+
+    /**
+     * Steps the plugin's jobs, each up to its next yield in turn, round and round, until they're
+     * done or the tick's slice for them is up. Every job steps at least once a tick. One that
+     * throws is logged and stops; the rest carry on.
+     */
+    function stepJobs() {
+        const until = Date.now() + JOB_BUDGET;
+        do {
+            for (const [id, job] of [...jobs]) {
+                if (!jobs.has(id)) continue;
+                try {
+                    if (job.next().done) jobs.delete(id);
+                } catch (e) {
+                    jobs.delete(id);
+                    host.log("error", `A job failed: ${shown(e)}`);
+                }
+            }
+        } while (jobs.size > 0 && Date.now() < until);
     }
 
     /** What a value logged shows: text as it is, an error by its stack, and anything else as JSON, where it can be. */
