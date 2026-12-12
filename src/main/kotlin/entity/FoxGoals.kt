@@ -598,7 +598,7 @@ class PickupItemsGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
         }
         if (goalRadius2 < d2) return
         if (stopIfHolding && mob.heldItem != AIR) return
-        cx.acts += GoalAct.TakeItem(item.id, item.count, store = sameItems)
+        cx.acts += GoalAct.TakeItem(item.id, item.count, store = sameItems, toHand = toHand)
         target = null
     }
 

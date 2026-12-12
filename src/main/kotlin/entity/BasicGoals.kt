@@ -58,6 +58,16 @@ object Goals {
             "skeleton_horse_trap" -> SkeletonHorseTrapGoal(v)
             "move_through_village", "defend_village_target", "offer_flower", "target_when_pushed" -> IdleGoal()
             "move_towards_dwelling_restriction" -> TowardsVillageGoal(v)
+            "harvest_farm_block" -> HarvestFarmGoal(v)
+            "fertilize_farm_block" -> FertilizeFarmGoal(v)
+            "inspect_bookshelf" -> InspectBookshelfGoal(v)
+            "hide" -> HideGoal(v)
+            "move_indoors" -> MoveIndoorsGoal(v)
+            "share_items" -> ShareItemsGoal(v)
+            "play" -> PlayGoal(v)
+            "move_outdoors" -> MoveOutdoorsGoal(v)
+            "explore_outskirts" -> ExploreOutskirtsGoal(v)
+            "trade_interest" -> TradeInterestGoal(v)
             "mount_pathing" -> MountPathingGoal(v)
             "swim_idle" -> SwimIdleGoal(v)
             "float_wander" -> FloatWanderGoal(v)
@@ -145,7 +155,8 @@ object Goals {
     "pet_sleep_with_owner", "drop_item_for",
     "nap", "find_cover", "stalk_and_pounce_on_target", "eat_carried_item", "defend_trusted_target", "pickup_items", "equip_item", "stroll_towards_village",
     "lay_down", "scared", "sneeze", "random_sitting", "roll", "snacking",
-    "move_through_village", "defend_village_target", "move_towards_dwelling_restriction", "offer_flower", "target_when_pushed")
+    "move_through_village", "defend_village_target", "move_towards_dwelling_restriction", "offer_flower", "target_when_pushed",
+    "sleep", "work", "work_composter", "mingle", "make_love", "receive_love", "harvest_farm_block", "fertilize_farm_block", "inspect_bookshelf", "trade_with_player", "look_at_trading_player", "move_towards_dwelling_restriction", "hide", "move_indoors", "share_items", "play", "move_outdoors", "explore_outskirts", "trade_interest")
 }
 
 internal fun JsonElement?.at(key: String) = this?.obj?.get(key)

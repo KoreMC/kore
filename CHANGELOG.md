@@ -11,6 +11,8 @@ Each release, newest first, with the client version it's for. What's done since 
 - Mobs ignore the effects they're immune to
 - Villagers, and trading with them
 - Villagers claim beds and job sites, take up jobs, work, sleep and have babies
+- Villagers open doors, farm, share food, hide when a bell rings, shelter from rain, play, explore and show what they'd trade
+- Mobs that keep what they pick up in their inventory no longer lose it
 
 ## 0.2.0
 

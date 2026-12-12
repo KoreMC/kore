@@ -1,6 +1,8 @@
 package org.koremc.world
 
 import org.koremc.entity.Dweller
+import org.koremc.entity.ShareOffer
+import org.koremc.entity.openDoorsTick
 import org.koremc.entity.BoostItem
 import org.koremc.entity.Angry
 import org.koremc.entity.Brain
@@ -564,6 +566,8 @@ class MobNews(
     val aura: Pair<Long, org.koremc.entity.MobEffectAura>? = null,
     /** The player, by entity ID, who killed what it fought, and the ticks of Regeneration they get for it, as an axolotl's `combat_regeneration` gives. */
     val regenerates: Pair<Long, Int>? = null,
+    /** A sound a block it used made, as a door it opened: where, the sound, and the block's network ID. */
+    val blockSound: Triple<BlockPos, String, Int>? = null,
 )
 
 /**
@@ -1135,6 +1139,9 @@ class Mob(
     /** What it trades, if its file makes it a trader, as a villager. */
     val trading = Trading()
 
+    /** The doors it opened on its way, which it shuts behind it. */
+    private val doorsOpened = org.koremc.entity.DoorsOpened()
+
     /** Its village state, kept whether or not its file makes it a dweller now. */
     internal val dwelling = Dweller()
 
@@ -1152,6 +1159,108 @@ class Mob(
         val stack = inventory[slot] ?: return
         val need = breedNeed(stack.item.name) ?: return
         inventory[slot] = stack.copy(count = stack.count - need).takeIf { it.count > 0 }
+    }
+
+    override var chasing = false
+
+    override val offerCount get() = trading.offers?.list?.size ?: 0
+
+    override fun offerSelling(index: Int, held: String): String? {
+        val offer = trading.offers?.list?.getOrNull(index) ?: return null
+        val stocked = offer.maxUses < 0 || offer.uses < offer.maxUses
+        if (!stocked || offer.tier > trading.tier || offer.buyA.item.name != held) return null
+        return "${offer.sell.item.name}:${offer.sell.aux}:${offer.sell.count}"
+    }
+
+    override fun carryOffer(index: Int?) {
+        val shown = index?.let { trading.offers?.list?.getOrNull(it)?.sell }
+        if (shownHand == shown) return
+        shownHand = shown
+        gearChanged = true
+    }
+
+    /** How many of [name] it wants from its shareables, less what its inventory holds. */
+    private fun wantAmount(name: String): Int {
+        val shareables = traits.shareables ?: return 0
+        var want = entryOf(shareables, name, 0)?.wantAmount ?: 0
+        if (want == 0) {
+            if (!shareables.allItems) return 0
+            want = shareables.allItemsWantAmount
+        }
+        if (want <= 0) return 0
+        return maxOf(0, want - inventory.sumOf { if (it?.item?.name == name) it.count else 0 })
+    }
+
+    /** How many of [stack] it shares, and what: some of its surplus, up to a third of what it keeps, a crafted share counted by its recipe. */
+    private fun shareOf(stack: ItemStack, withCount: Boolean): ShareOffer? {
+        val shareables = traits.shareables ?: return null
+        val entry = entryOf(shareables, stack.item.name, stack.aux)
+        if (entry?.pickupOnly == true) return null
+        val want = entry?.wantAmount ?: if (shareables.allItems) shareables.allItemsWantAmount else 0
+        val surplus = when {
+            entry != null -> entry.surplusAmount
+            shareables.allItems -> shareables.allItemsSurplusAmount
+            withCount -> stack.count
+            else -> 0
+        }
+        val keep = maxOf(surplus, 0) + want
+        val have = inventory.sumOf { if (it != null && it.sameKindAs(stack)) it.count else 0 }
+        if (have <= keep) return null
+        val n = minOf(have - keep, (keep * SHARE_THIRD).toInt())
+        entry?.craftInto?.let { into ->
+            val per = CRAFTED_SHARES[into] ?: return null
+            return ShareOffer(null, into, n / per).takeIf { it.count > 0 }
+        }
+        return ShareOffer(null, stack.item.name, minOf(n, stack.item.maxStackSize)).takeIf { it.count > 0 }
+    }
+
+    override fun shareOffers(): List<ShareOffer> {
+        mainhand?.let { held -> return listOfNotNull(shareOf(held, true)?.let { ShareOffer(null, held.item.name, held.count) }) }
+        val offers = mutableListOf<ShareOffer>()
+        for ((slot, stack) in inventory.withIndex()) {
+            if (stack == null || offers.any { it.item == stack.item.name }) continue
+            shareOf(stack, false)?.let { offers += it.copy(slot = slot) }
+        }
+        return offers
+    }
+
+    /**
+     * Takes [offer] out of its slot into its hand: the slot's own item by
+     * count, a crafted one by its recipe's share of the slot's item. An offer
+     * of what it held is kept in hand, or, if that went back to its
+     * inventory as its goals were made anew, taken from there again.
+     */
+    internal fun holdShare(offer: ShareOffer, items: ItemStacks) {
+        if (offer.slot == null && mainhand?.item?.name == offer.item) return
+        val slot = (offer.slot ?: inventory.indexOfFirst { it?.item?.name == offer.item }).takeIf { it in inventory.indices } ?: return
+        val stack = inventory[slot] ?: return
+        val taken = if (offer.item == stack.item.name) offer.count else offer.count * (CRAFTED_SHARES[offer.item] ?: return)
+        var left = taken
+        for (i in inventory.indices) {
+            val there = inventory[i]?.takeIf { it.sameKindAs(stack) } ?: continue
+            val n = minOf(left, there.count)
+            inventory[i] = there.copy(count = there.count - n).takeIf { it.count > 0 }
+            left -= n
+            if (left == 0) break
+        }
+        val held = if (offer.item == stack.item.name) stack.copy(count = offer.count) else items.of(offer.item, offer.count) ?: return
+        hold(held)
+    }
+
+    /** Puts what it holds back in its inventory, dropping none of it: what doesn't fit stays held. */
+    internal fun stowHeld() {
+        val held = mainhand ?: return
+        val stored = store(held, held.count)
+        mainhand = held.copy(count = held.count - stored).takeIf { it.count > 0 }
+        gearChanged = true
+    }
+
+    override fun slotOf(names: Set<String>) = inventory.indices.firstOrNull { inventory[it]?.item?.name in names }
+
+    /** Takes one from [slot] of what it carries, as a farmer planting or using bone meal does. */
+    internal fun useOne(slot: Int) {
+        val stack = inventory.getOrNull(slot) ?: return
+        inventory[slot] = stack.copy(count = stack.count - 1).takeIf { it.count > 0 }
     }
 
     override fun compostable(keep: Int): Pair<Int, Int>? {
@@ -1467,7 +1576,7 @@ class Mob(
      * what stacks with it, any other the same item and variant.
      */
     override fun pickupWanted(item: org.koremc.entity.GroundItem, anyItem: Boolean, toHand: Boolean, sameItems: Boolean): Boolean {
-        if (traits.shareables != null && !shareablesWant(item, anyItem)) return false
+        if (traits.shareables != null && !shareablesWant(item, anyItem, toHand)) return false
         if (!sameItems) return traits.shareables != null
         val held = mainhand ?: return false
         return held.item.name == item.name && held.aux == item.aux
@@ -1536,16 +1645,44 @@ class Mob(
         return n - left
     }
 
+    /**
+     * Whether what it picks up goes into its inventory: always when it may
+     * not take it to its hand, else for a `stored_in_inventory` entry that
+     * doesn't beat what it wears or holds, as a villager keeps its crops.
+     */
+    internal fun storesPickup(stack: ItemStack, toHand: Boolean) = storesPickup(stack.item.name, stack.aux, stack.damage, toHand)
+
+    private fun storesPickup(name: String, aux: Int, damage: Int, toHand: Boolean): Boolean {
+        if (traits.inventory == null) return false
+        if (!toHand) return true
+        val shareables = traits.shareables ?: return false
+        if (shareables.items.none { it.storedInInventory && itemMatches(it.item, name, aux) }) return false
+        armourSlotOf(name)?.let { slot -> return !better(shareables, worn[slot], name, aux, damage, orEmpty = false) }
+        val held = mainhand
+        if (held == null || held.item.name != name || held.aux != aux || held.count >= held.item.maxStackSize) return !better(shareables, held, name, aux, damage, orEmpty = false)
+        return false
+    }
+
+    /** Whether its inventory has room for one of an item: an empty slot, or one of the same with room. */
+    private fun roomFor(name: String, aux: Int) = inventory.any { it == null || it.item.name == name && it.aux == aux && it.count < it.item.maxStackSize }
+
     /** The shareables' test: one it may take to its hand or wear. */
-    private fun shareablesWant(item: org.koremc.entity.GroundItem, anyItem: Boolean): Boolean {
+    private fun shareablesWant(item: org.koremc.entity.GroundItem, anyItem: Boolean, toHand: Boolean): Boolean {
         val shareables = traits.shareables ?: return false
         val entry = entryOf(shareables, item.name, item.aux)
         val maxAmount = entry?.maxAmount ?: shareables.allItemsMaxAmount
         val consume = entry?.consumeItem ?: false
         if (!anyItem && entry == null && !shareables.allItems) return false
+        val store = storesPickup(item.name, item.aux, item.damage, toHand)
         val slot = armourSlotOf(item.name)
         val held = mainhand
-        val tail = if (slot != null) {
+        val tail = if (store) {
+            // Into its inventory: while it has room, up to its max amount.
+            if (maxAmount < 0) return roomFor(item.name, item.aux)
+            val have = inventory.sumOf { if (it?.item?.name == item.name && it.aux == item.aux) it.count else 0 }
+            if (maxAmount > have && roomFor(item.name, item.aux)) return true
+            maxAmount < have
+        } else if (slot != null) {
             val armour = worn[slot]
             if (armour == null && shareables.singularPickup && held == null) return true
             armour == null || armour.item.name != item.name || item.damage < armour.damage
@@ -1555,8 +1692,11 @@ class Mob(
             held == null || held.item.name != item.name || held.aux != item.aux || item.damage < held.damage
         }
         if (!tail || entry == null) return false
-        return if (slot != null) better(shareables, worn[slot], item.name, item.aux, item.damage, anyItem)
-        else better(shareables, held, item.name, item.aux, item.damage, anyItem)
+        return when {
+            slot != null -> better(shareables, worn[slot], item.name, item.aux, item.damage, anyItem)
+            store -> inventory.any { better(shareables, it, item.name, item.aux, item.damage, anyItem) }
+            else -> better(shareables, held, item.name, item.aux, item.damage, anyItem)
+        }
     }
 
     /** Room in the hand for the item. */
@@ -2148,6 +2288,7 @@ class Mob(
         id, identifier, mover.position.copyOf(), mover.width, mover.height, baby, inLove > 0, !dead, traits.families,
         alive = !dead, rideable = traits.rideable.takeIf { seats != null }, riders = seated.size, inWater = mover.inWater, target = brain.target, health = health,
         flock = flock?.peer(looks), vehicle = vehicleId, leashed = leashHolder != null,
+        wants = traits.shareables?.let { { name: String -> wantAmount(name) - (mainhand?.count ?: 0) } }, chasing = chasing,
     )
 
     override fun passesWith(filter: Filter, seen: Seen): Boolean {
@@ -2405,6 +2546,8 @@ class Mob(
         val hops = mover.controls.hopper.hops
         val cx = minds.context()
         val landed = aiTick(cx)
+        // A villager opens the doors on its way, and shuts them behind it.
+        if (traits.hasComponent(OPEN_DOOR)) mover.openDoorsTick(world.mobTerrain, doorsOpened, cx.acts)
         growCropTick(cx)
         homeTick(cx)
         // The allay hears note blocks, and heals a point each tenth tick of its age.
@@ -3175,6 +3318,18 @@ private fun FlatWorld.raid(mob: Mob, at: BlockPos, news: MutableList<MobNews>) {
     news += MobNews(mob, changed = at)
 }
 
+/** A share is at most a third of what a mob keeps, and is thrown this hard, this much upwards, not to be picked up for half a second. */
+private const val SHARE_THIRD = 0.33333334f
+private const val SHARE_FORCE = 0.2f
+private const val SHARE_UP = 1.5f
+private const val SHARE_PICKUP_DELAY = 10
+
+/** What a mob crafts its shares into, and how many of what it has each takes: three wheat a loaf of bread. */
+private val CRAFTED_SHARES = mapOf("minecraft:bread" to 3)
+
+/** The annotation that has a mob open the doors on its way. */
+private const val OPEN_DOOR = "minecraft:annotation.open_door"
+
 /** What a villager breeds with: three bread, or twelve carrots, potatoes or beetroots. */
 private fun breedNeed(item: String) = when (item) {
     "minecraft:bread" -> 3
@@ -3325,6 +3480,24 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
         is GoalAct.Event -> mob.runEvent(act.name)
         is GoalAct.Raid -> raid(mob, BlockPos(act.x, act.y, act.z), news)
         is GoalAct.StompEgg -> stompEgg(mob, act, news)
+        is GoalAct.HoldShare -> mob.holdShare(act.offer, items)
+        GoalAct.StowHeld -> mob.stowHeld()
+        is GoalAct.ThrowHeld -> mob.dropHeld()?.let { stack ->
+            val from = mob.mover.eye()
+            val d = FloatArray(3) { act.toward[it] - from[it] }
+            val length = maxOf(kotlin.math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2]), 1e-4f)
+            spawnItem(stack, Vec3(from[0], from[1], from[2]), Vec3(d[0] / length * SHARE_FORCE, d[1] / length * SHARE_FORCE * SHARE_UP, d[2] / length * SHARE_FORCE), pickupDelay = SHARE_PICKUP_DELAY)
+        }
+        is GoalAct.Harvest -> if (rules.mobGriefing) farmerHarvests(mob, BlockPos(act.x, act.y, act.z), news)
+        is GoalAct.Plant -> farmerPlants(mob, BlockPos(act.x, act.y, act.z), act.slot, news)
+        is GoalAct.Fertilize -> farmerFertilizes(mob, BlockPos(act.x, act.y, act.z), act.slot, items, random, news)
+        is GoalAct.ToggleDoor -> {
+            val at = BlockPos(act.x, act.y, act.z)
+            toggleDoor(at)?.let { used ->
+                used.changed.forEach { news += MobNews(mob, changed = it) }
+                used.sound?.let { news += MobNews(mob, blockSound = Triple(at, it, used.soundData)) }
+            }
+        }
         is GoalAct.TakeBlock -> takeBlock(mob, BlockPos(act.x, act.y, act.z), items, news)
         is GoalAct.PlaceBlock -> placeBlock(mob, BlockPos(act.x, act.y, act.z), news)
         is GoalAct.Pull -> mobWith(act.target)?.mover?.velocity?.let { act.velocity.copyInto(it) }
@@ -3340,7 +3513,7 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
             news += MobNews(mob, hit = act.target, ram = floatArrayOf(-ux * act.power, minOf(act.lift, act.cap), -uz * act.power))
         }
         is GoalAct.DropHorn -> dropHorn(mob, act.at, items, news)
-        is GoalAct.TakeItem -> takeItem(mob, act.item, news, act.store)
+        is GoalAct.TakeItem -> takeItem(mob, act.item, news, act.store, act.toHand)
         is GoalAct.ThrowAll -> throwAll(mob, act, random, news)
         is GoalAct.Equip -> mob.equipPendingStack().forEach { dropFrom(mob, it, random) }
         is GoalAct.Chew -> mob.mainhand?.let { news += MobNews(mob, chew = (it.item.runtimeId shl 16) or it.aux) }
@@ -3420,11 +3593,11 @@ private fun FlatWorld.takeOff(mob: Mob, ground: ItemEntity, n: Int, news: Mutabl
 }
 
 /** `pickup_items`' take, once at the item: how many come off the ground, for `equip_item`. */
-private fun FlatWorld.takeItem(mob: Mob, id: Long, news: MutableList<MobNews>, store: Boolean = false) {
+private fun FlatWorld.takeItem(mob: Mob, id: Long, news: MutableList<MobNews>, store: Boolean = false, toHand: Boolean = true) {
     val ground = itemWith(id) ?: return
     val stack = ground.stack
-    // pickup_same_items_as_in_hand takes the stack into the inventory, what doesn't fit left on the ground.
-    if (store) {
+    // pickup_same_items_as_in_hand takes the stack into the inventory, what doesn't fit left on the ground, as does a mob that keeps it there.
+    if (store || mob.storesPickup(stack, toHand)) {
         val n = mob.store(stack, if (mob.traits.shareables != null) mob.pickupCount(stack) else stack.count)
         if (n <= 0) return
         mob.despawns = false
@@ -3842,6 +4015,34 @@ internal fun FlatWorld.beeGrowsCrop(mob: Mob, at: BlockPos, items: ItemStacks, r
         val grown = ((state.properties["growth"] as? Number)?.toInt() ?: 0) + 1
         blocks.find(state.name, state.properties + ("growth" to grown))?.let { this[at] = it }
     }
+    news += MobNews(mob, changed = at, event = Triple(CROP_GROWTH, Vec3(at.x.toFloat(), at.y.toFloat(), at.z.toFloat()), 0))
+}
+
+/** A farmer breaks a grown crop, with its dust, and what it grew drops. */
+private fun FlatWorld.farmerHarvests(mob: Mob, at: BlockPos, news: MutableList<MobNews>) {
+    val state = stateAt(at) ?: return
+    val changes = breakBlock(at)
+    if (changes.broken.isEmpty()) return
+    news += MobNews(mob, changed = at, broke = at to state)
+    drops?.let { dropFromBlock(at, it.of(state)) }
+}
+
+/** A farmer plants the seed in [slot] on the farmland under [at], and the slot loses one. */
+private fun FlatWorld.farmerPlants(mob: Mob, at: BlockPos, slot: Int, news: MutableList<MobNews>) {
+    val crop = mob.inventory.getOrNull(slot)?.item?.name?.let { org.koremc.entity.FARM_SEEDS[it] } ?: return
+    if (stateAt(at)?.name != "minecraft:air" || stateAt(at.side(Face.DOWN))?.name != "minecraft:farmland") return
+    val planted = blocks.defaultOf(crop) ?: return
+    this[at] = planted
+    mob.useOne(slot)
+    news += MobNews(mob, changed = at)
+}
+
+/** A farmer uses the bone meal in [slot] on the crop at [at], and the slot loses one. */
+private fun FlatWorld.farmerFertilizes(mob: Mob, at: BlockPos, slot: Int, items: ItemStacks, random: Random, news: MutableList<MobNews>) {
+    if (mob.inventory.getOrNull(slot)?.item?.name != org.koremc.entity.BONE_MEAL) return
+    val state = stateAt(at) ?: return
+    fertilize(at, state, items, random) ?: return
+    mob.useOne(slot)
     news += MobNews(mob, changed = at, event = Triple(CROP_GROWTH, Vec3(at.x.toFloat(), at.y.toFloat(), at.z.toFloat()), 0))
 }
 

@@ -75,6 +75,9 @@ class Dweller {
     var lovePartner: Long? = null
     var loveLeader = false
     var willing = false
+    /** A bell rang near it, which sends it to hide in its bed, and whether it's hiding from a raid. */
+    var hideTriggered = false
+    var hiding = false
 
     fun poi(kind: Int): PoiView? = pois[kind]
 
@@ -125,20 +128,23 @@ private fun floorOf3(p: FloatArray) = IntArray(3) { floor(p[it]).toInt() }
  */
 internal class PoiTrip(val kind: Int, val speed: Float, rest: Float) {
     private val rest = abs(rest).toInt() * TICKS
-    private var cooldown = 0
+    internal var cooldown = 0
     private var nextStart = 0
-    private var tries = 0
-    private var stay = 0
+    internal var tries = 0
+    internal var stay = 0
+    /** How often a walk that hasn't arrived paths again, and the most it stays once there. */
+    var repath = REPATH
+    var maxStay = MAX_STAY
     var reached = false
     var aim = FloatArray(3)
     private var radius2 = 0f
-    private var useBox = false
+    internal var useBox = false
     private var goalBox = FloatArray(6)
     /** A path whose end isn't at the place's height fails, as the work goal's does. */
     var sameY = false
-    private var last = IntArray(3)
+    internal var last = IntArray(3)
 
-    private fun canStart(cx: GoalContext): Boolean {
+    internal fun canStart(cx: GoalContext): Boolean {
         if (cooldown != 0) {
             cooldown--
             return false
@@ -184,7 +190,10 @@ internal class PoiTrip(val kind: Int, val speed: Float, rest: Float) {
     }
 
     /** Still going: not resting, not stayed or tried too long, and the place still its own. */
-    fun keep(mob: GoalMob) = cooldown == 0 && stay <= MAX_STAY && tries <= GIVE_UP && mob.dweller?.poi(kind) != null
+    fun keep(mob: GoalMob) = keepLite() && mob.dweller?.poi(kind) != null
+
+    /** Still going, whether or not the place is its own. */
+    fun keepLite() = cooldown == 0 && stay <= maxStay && tries <= GIVE_UP
 
     fun start(mob: GoalMob, cx: GoalContext) {
         mob.mover.moveTo(cx.finder, cx.terrain, aim, speed)
@@ -215,7 +224,7 @@ internal class PoiTrip(val kind: Int, val speed: Float, rest: Float) {
             }
             reached = false
             tries++
-            if (tries % REPATH != 0) return
+            if (tries % repath != 0) return
         } else {
             val target = floatArrayOf(aim[0] + 0.5f, aim[1] + 0.5f, aim[2] + 0.5f)
             val b = m.bounds()
@@ -227,7 +236,7 @@ internal class PoiTrip(val kind: Int, val speed: Float, rest: Float) {
             }
             reached = false
             tries++
-            if (!m.nav.done && tries % REPATH != 0) return
+            if (!m.nav.done && tries % repath != 0) return
         }
         val moving = m.moveTo(cx.finder, cx.terrain, aim, speed)
         if (stuck(m, moving)) cooldown = rest
@@ -745,5 +754,198 @@ class TowardsVillageGoal(v: JsonElement?) : Goal(MOVE) {
 
     override fun start(mob: GoalMob, cx: GoalContext) {
         mob.mover.moveTo(cx.finder, cx.terrain, to, speed)
+    }
+}
+
+/** The hide goal's repath interval, the failed trips after which its own bed is skipped, and those after which the call to hide ends. */
+private const val HIDE_REPATH = 40
+private const val HIDE_MAX_TRIES = 2
+private const val HIDE_MAX_FAILED = 3
+
+/**
+ * `behavior.hide`: a villager runs to its bed, as a bell rung near it
+ * calls it to, staying there a while. Raids, which keep villagers hiding
+ * while they go on, don't come to Kore yet.
+ */
+class HideGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
+    private val kind = when (v.at("poi_type").text) {
+        "jobsite" -> JOB_POI
+        "bed", null -> BED_POI
+        else -> MEETING_POI
+    }
+    private val trip = PoiTrip(kind, v.at("speed_multiplier").float(1f), v.at("timeout_cooldown").float(8f)).also { it.repath = HIDE_REPATH }
+    private val duration = (v.at("duration").float(1f) * TICKS).toInt()
+    private var failed = 0
+
+    init {
+        trip.maxStay = duration
+    }
+
+    /** Its own place while it can get there, else its village's nearest free bed. */
+    private fun lookup(mob: GoalMob, cx: GoalContext): PoiView? {
+        val dweller = mob.dweller ?: return null
+        dweller.poi(kind)?.takeIf { failed < HIDE_MAX_TRIES }?.let { poi ->
+            if (cx.finder.find(mob.mover.pathSettings(), poi.corner) != null) return poi
+        }
+        return if (kind == BED_POI) dweller.freeBed else null
+    }
+
+    override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
+        val dweller = mob.dweller ?: return false
+        if (!mob.traits.hasComponent(HIDE)) return false
+        // A villager trading with a player doesn't hide.
+        if (mob.tradingWith != null) {
+            if (dweller.hideTriggered && trip.stay++ >= trip.maxStay) {
+                dweller.hiding = false
+                dweller.hideTriggered = false
+                trip.stay = 0
+            }
+            return false
+        }
+        if (!dweller.hideTriggered) {
+            dweller.hiding = false
+            return false
+        }
+        if (!trip.canStart(cx)) return false
+        val poi = lookup(mob, cx) ?: return false
+        return trip.begin(mob, cx, poi)
+    }
+
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = trip.keepLite()
+
+    override fun start(mob: GoalMob, cx: GoalContext) {
+        mob.mover.moveTo(cx.finder, cx.terrain, trip.aim, trip.speed)
+        trip.last = floorOf3(mob.mover.position)
+        trip.cooldown = 0
+        trip.tries = 0
+    }
+
+    override fun stop(mob: GoalMob, cx: GoalContext) {
+        val dweller = mob.dweller
+        val reset = when {
+            dweller?.hiding == true -> true
+            dweller?.hideTriggered == true -> trip.stay > trip.maxStay || failed > HIDE_MAX_FAILED || false.also { failed++ }
+            else -> failed > HIDE_MAX_FAILED
+        }
+        if (reset && dweller != null) {
+            dweller.hiding = false
+            dweller.hideTriggered = false
+            failed = 0
+        }
+        mob.mover.stopNav()
+        trip.tries = 0
+        trip.useBox = false
+        trip.stay = 0
+        trip.maxStay = duration
+    }
+
+    override fun tick(mob: GoalMob, cx: GoalContext) = trip.tick(mob, cx)
+
+    private companion object {
+        const val HIDE = "minecraft:hide"
+    }
+}
+
+/** move_indoors' numbers: the squared distance within which it paths straight to its bed, the step towards a far one, and a dry mob's look for cover. */
+private const val INDOORS_BED_REACH2 = 256f
+private const val INDOORS_TOWARDS_XZ = 14
+private const val INDOORS_TOWARDS_Y = 3
+private const val INDOORS_COVER_ODDS = 80
+private const val INDOORS_COVER_TRIES = 8
+private const val INDOORS_COVER_XZ = 8
+private const val INDOORS_COVER_Y = 1
+private const val INDOORS_NEAR = 2f
+
+/** `behavior.move_indoors`: a villager caught in the rain goes to its bed, or now and then, out of it, to a covered spot nearby. */
+class MoveIndoorsGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
+    private val speed = v.at("speed_multiplier").float(0f)
+    private val timeout = (abs(v.at("timeout_cooldown").float(0f)) * TICKS).toInt()
+    private var waiting = false
+    private var waited = 0
+    private var target: PoiView? = null
+    private var start: IntArray? = null
+
+    private fun rainOver(cx: GoalContext) = cx.world.raining
+    private fun rainOn(mob: GoalMob, cx: GoalContext): Boolean {
+        val at = floorOf3(mob.mover.position)
+        return cx.world.raining && cx.terrain.seesSky(at[0], at[1], at[2])
+    }
+
+    override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
+        if (waiting && waited < timeout) {
+            waited++
+            return false
+        }
+        waiting = false
+        val dweller = mob.dweller ?: return false
+        if (dweller.lovePartner != null || cx.world.nether || !rainOver(cx)) return false
+        target = dweller.poi(BED_POI) ?: dweller.freeBed
+        return target != null
+    }
+
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = !waiting && (rainOver(cx) || !mob.mover.nav.done)
+
+    override fun start(mob: GoalMob, cx: GoalContext) {
+        waited = 0
+        waiting = false
+        path(mob, cx)
+        start = floorOf3(mob.mover.position)
+    }
+
+    /** In the rain to its bed, by a step towards it when it's more than 16 blocks off; dry, one tick in 80, to a covered spot, without passing doors. */
+    private fun path(mob: GoalMob, cx: GoalContext) {
+        val m = mob.mover
+        if (rainOn(mob, cx)) {
+            val bed = target ?: return
+            val centre = floatArrayOf(bed.x + 0.5f, bed.y + 0.5f, bed.z + 0.5f)
+            val moved = if (dist2(m.position, bed.corner) <= INDOORS_BED_REACH2) {
+                m.moveTo(cx.finder, cx.terrain, centre, speed)
+            } else {
+                val towards = FloatArray(3) { centre[it] - m.position[it] }
+                val to = mob.randomPosition(cx, INDOORS_TOWARDS_XZ, INDOORS_TOWARDS_Y, towards) ?: return
+                m.moveTo(cx.finder, cx.terrain, to, speed)
+            }
+            waiting = stuck(m, moved)
+            return
+        }
+        if (cx.random.nextInt(INDOORS_COVER_ODDS) != 0) return
+        repeat(INDOORS_COVER_TRIES) {
+            val to = mob.randomPosition(cx, INDOORS_COVER_XZ, INDOORS_COVER_Y) ?: return@repeat
+            val at = floorOf3(to)
+            if (cx.terrain.seesSky(at[0], at[1], at[2]) || !cx.terrain.clearBetween(m.eye(), to)) return@repeat
+            val flags = m.nav.flags
+            m.nav.flags = flags and PathFlags.CAN_PASS_DOORS.inv()
+            m.moveTo(cx.finder, cx.terrain, to, speed)
+            m.nav.flags = flags
+        }
+    }
+
+    /** No path, or one from where the last began. */
+    private fun stuck(m: Mover, moved: Boolean): Boolean {
+        val begin = m.nav.heldStart()?.takeIf { moved } ?: return true
+        if (!begin.contentEquals(start)) {
+            start = begin
+            return false
+        }
+        return true
+    }
+
+    override fun stop(mob: GoalMob, cx: GoalContext) {
+        mob.mover.stopNav()
+        waited = 0
+        target = null
+        start = null
+    }
+
+    /** At its bed, or near the path's end, out of the rain, it's done; a finished path gets a new one. */
+    override fun tick(mob: GoalMob, cx: GoalContext) {
+        val m = mob.mover
+        val bed = target?.takeIf { cx.terrain.block(it.x, it.y, it.z)?.name == BED }
+        val there = if (bed != null) overlaps(bed.box, m.bounds()) else {
+            val end = m.nav.end()
+            end != null && !m.nav.done && INDOORS_NEAR * INDOORS_NEAR > dist2(floatArrayOf(end.x + 0.5f, end.y + 0.5f, end.z + 0.5f), m.position)
+        }
+        if (there && !rainOn(mob, cx)) stop(mob, cx)
+        if (m.nav.done) path(mob, cx)
     }
 }

@@ -150,6 +150,12 @@ internal fun FlatWorld.swingByPower(pos: BlockPos, state: BlockState, opening: B
     return Used(listOf(pos), if (opening) "fence_gate.open" else "fence_gate.close", blockAt(pos))
 }
 
+/** Opens or shuts the door at [pos], whichever it is, as a mob that opens doors walks through, iron ones too. Null if it isn't a door. */
+internal fun FlatWorld.toggleDoor(pos: BlockPos): Used? {
+    val state = stateAt(pos)?.takeIf { it.name.endsWith("_door") && !it.name.endsWith("trapdoor") } ?: return null
+    return swing(pos, state, opening = state.properties[OPEN] == 0.toByte())
+}
+
 /** Opens or shuts the door or trapdoor at [pos], a door's two halves together, with the sound of its kind. */
 private fun FlatWorld.swing(pos: BlockPos, state: BlockState, opening: Boolean): Used {
     change(pos, state, OPEN to bit(opening))

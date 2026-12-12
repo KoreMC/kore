@@ -102,6 +102,10 @@ data class Kin(
     val vehicle: Long? = null,
     /** It's on a lead. */
     val leashed: Boolean = false,
+    /** How many more of an item, by name, it wants than it holds in its hand, from its shareables; none, and it wants nothing. */
+    val wants: ((String) -> Int)? = null,
+    /** Whether it's chasing another at play. */
+    val chasing: Boolean = false,
 ) {
     fun seen() = Seen(id, feet, width, height, height * 0.85f, mob = true, families = families, health = if (alive) health else 0f)
 }
@@ -164,7 +168,7 @@ sealed interface GoalAct {
     /** A goat's horn breaks off against what it rammed, dropping at [at]. */
     data class DropHorn(val at: FloatArray) : GoalAct
     /** `behavior.pickup_items` takes [count] of the item [item] off the ground, for `equip_item` to put on. */
-    data class TakeItem(val item: Long, val count: Int, val store: Boolean = false) : GoalAct
+    data class TakeItem(val item: Long, val count: Int, val store: Boolean = false, val toHand: Boolean = true) : GoalAct
     /** `behavior.equip_item` puts on what it took, dropping what was in its place. */
     data object Equip : GoalAct
     /** The eating effect of what it holds, as a fox or a panda chews. */
@@ -181,6 +185,20 @@ sealed interface GoalAct {
     data class BlockEvent(val x: Int, val y: Int, val z: Int, val event: String) : GoalAct
     /** `minecraft:grows_crop` grows the crop at a place a stage. */
     data class GrowCrop(val x: Int, val y: Int, val z: Int) : GoalAct
+    /** It takes a share out of its inventory into its hand. */
+    data class HoldShare(val offer: ShareOffer) : GoalAct
+    /** It puts what it holds back in its inventory, a share it didn't throw. */
+    data object StowHeld : GoalAct
+    /** It throws what it holds towards a point, as a villager sharing food. */
+    data class ThrowHeld(val toward: FloatArray) : GoalAct
+    /** A farmer breaks the grown crop at a block, which drops what it grew. */
+    data class Harvest(val x: Int, val y: Int, val z: Int) : GoalAct
+    /** A farmer plants the seed in a slot of its inventory at a block, on farmland. */
+    data class Plant(val x: Int, val y: Int, val z: Int, val slot: Int) : GoalAct
+    /** A farmer uses the bone meal in a slot of its inventory on the crop at a block. */
+    data class Fertilize(val x: Int, val y: Int, val z: Int, val slot: Int) : GoalAct
+    /** It opens or shuts the door at a block, as `annotation.open_door` has it. */
+    data class ToggleDoor(val x: Int, val y: Int, val z: Int) : GoalAct
     /** `behavior.make_love`'s pair have a baby, beside [partner]. */
     data class VillagerBaby(val partner: Long) : GoalAct
     /** A farmer's use of the composter at a block: emptying it if full and it may, then filling it with [count] from its inventory's [slot], making [sound]. */
@@ -266,6 +284,20 @@ interface GoalMob {
     fun eatBreedFood() {}
     /** The last slot of its inventory with something compostable, of which it has more than [keep], and how many more. */
     fun compostable(keep: Int): Pair<Int, Int>? = null
+    /** What it may share, with `minecraft:shareables`: with an empty hand some of each kind of item in its inventory it has too much of, else what it holds. */
+    fun shareOffers(): List<ShareOffer> = emptyList()
+    /** Whether it's chasing another at play, which another at play won't chase. */
+    var chasing: Boolean
+        get() = false
+        set(_) {}
+    /** How many trade offers it has, as `trade_interest` scans them. */
+    val offerCount: Int get() = 0
+    /** Offer [index]'s sell item, as a key that tells one from another, while it's in stock, unlocked, and buys [held] first; else null. */
+    fun offerSelling(index: Int, held: String): String? = null
+    /** Holds up offer [index]'s sell item, or with null nothing, as `trade_interest` shows it. */
+    fun carryOffer(index: Int?) {}
+    /** The first slot of its inventory holding one of [names]. */
+    fun slotOf(names: Set<String>): Int? = null
     /** Heals it all the way, as a night's sleep does. */
     fun healFully() {}
     /** Its health now. */

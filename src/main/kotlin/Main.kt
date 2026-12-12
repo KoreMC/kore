@@ -143,6 +143,7 @@ fun main() {
     // Built once, on start, so no player's login pays to encode the definitions.
     // The world takes as many players as the server does, or fewer, if its config.json says so.
     val game = GameData.of(vanilla, storage.world, items, players = storage, maxPlayers = minOf(config.maxPlayers, world.maxPlayers ?: config.maxPlayers), others = storage.others)
+    storage.regions.values.forEach { it.world.drops = game.drops }
     val sessions = Sessions(
         running, game, LoginAuthenticator(auth.verifier, config.onlineMode), loop.next(),
         stop = { stopping.complete(Unit) }, saveWorld = storage::save, events = plugins, plugins = plugins,

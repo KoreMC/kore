@@ -45,7 +45,7 @@ internal fun GoalMob.canSee(cx: GoalContext, seen: Seen) = cx.terrain.clearBetwe
 internal class MoveToBlock(val speed: Float, radius: Float) {
     val radius2 = radius * radius
     var interval = INTERVAL
-    private var rest = REST
+    var rest = REST
     private var tries = 0
     private var stay = 0
     private var nextStart = 0
@@ -55,6 +55,13 @@ internal class MoveToBlock(val speed: Float, radius: Float) {
     private var last = IntArray(3)
     var aim = FloatArray(3)
     var offset = floatArrayOf(0f, 1f, 0f)
+
+    /** Counts down a rest after being stuck, for a goal that searches on its own clock: whether it's still resting. */
+    fun resting(): Boolean {
+        if (cooldown == 0) return false
+        cooldown--
+        return true
+    }
 
     /** The base's start test without the search: a rest after being stuck, then every interval to twice it. */
     fun canStart(cx: GoalContext): Boolean {

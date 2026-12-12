@@ -148,11 +148,17 @@ class FlatWorld(
     /** Whether the chunk holding [pos] has been changed, so may hold a village's places: a flat world's untouched ones hold none. */
     internal fun loaded(pos: BlockPos) = chunks.containsKey(ChunkPos(pos.x shr 4, pos.z shr 4))
 
+    /** What blocks drop broken, as a farmer's harvest does; none, and they drop nothing. */
+    var drops: Drops? = null
+
     /** The game's trade tables, which its villagers' offers come from. */
     var trades: TradeTables = TradeTables.NONE
 
     /** The bells swinging from a ring, and those with power, which ring only as it comes. */
     internal val swingingBells = HashMap<BlockPos, Bell>()
+
+    /** The bells that called villagers to hide, and the ticks before each can again. */
+    internal val calmBells = HashMap<BlockPos, Int>()
     internal val poweredBells = HashSet<BlockPos>()
 
     /** The players a dispenser could put armour on, as they were when machines last ticked. */

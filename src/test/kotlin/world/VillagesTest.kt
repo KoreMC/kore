@@ -4,6 +4,7 @@ import org.koremc.entity.BED_POI
 import org.koremc.entity.JOB_POI
 import org.koremc.entity.MEETING_POI
 import org.koremc.entity.SLEEPING_FLAG
+import org.koremc.entity.pathSettings
 import org.koremc.registry.BlockState
 import org.koremc.registry.ItemStacks
 import org.koremc.registry.VanillaData
@@ -32,6 +33,7 @@ class VillagesTest {
         world.loot = data.loot
         world.enchantments = data.enchantments
         world.trades = data.trades
+        world.drops = Drops(data.items, data.creative, data.blocks)
         world.time = 1000
         items = ItemStacks(data.items, data.creative, data.blocks)
     }
@@ -57,6 +59,7 @@ class VillagesTest {
 
     private fun tick(times: Int) = repeat(times) {
         world.tickMobs(items, random)
+        world.tickItems()
         world.time++
     }
 
@@ -159,5 +162,103 @@ class VillagesTest {
             }
         }
         error("no baby came: ${listOf(a, b).map { m -> m.brain.goals().filter { g -> g.second }.map { g -> g.first::class.simpleName } }}")
+    }
+
+    /** A wall of stone two high along z = [z], with an oak door in it at x = 0. */
+    private fun wallWithDoor(z: Int) {
+        for (x in -12..12) for (y in 0..1) world[BlockPos(x, ground + y, z)] = block("minecraft:stone")
+        world[BlockPos(0, ground, z)] = block("minecraft:wooden_door", "minecraft:cardinal_direction" to "west", "upper_block_bit" to 0.toByte())
+        world[BlockPos(0, ground + 1, z)] = block("minecraft:wooden_door", "minecraft:cardinal_direction" to "west", "upper_block_bit" to 1.toByte())
+    }
+
+    private fun open(pos: BlockPos) = world.stateAt(pos)?.properties?.get("open_bit") == 1.toByte()
+
+    @Test
+    fun `a villager opens a door on its way through and shuts it behind it`() {
+        wallWithDoor(4)
+        bed(0, 8)
+        val mob = villager(0.5f, 0.5f)
+        var opened = false
+        repeat(2400) {
+            tick(1)
+            if (open(BlockPos(0, ground, 4))) opened = true
+            else if (opened && mob.position.z > 5f) return
+            if (it == 400) world.time = 13000
+        }
+        error("opened $opened, at ${mob.position}, door open ${open(BlockPos(0, ground, 4))}")
+    }
+
+    @Test
+    fun `a farmer harvests grown wheat and plants seeds on empty farmland`() {
+        bed(6, 0)
+        world[BlockPos(0, ground, -4)] = block("minecraft:composter")
+        for (x in -1..1) for (z in 2..3) world[BlockPos(x, ground - 1, z)] = block("minecraft:farmland")
+        world[BlockPos(-1, ground, 2)] = block("minecraft:wheat", "growth" to 7)
+        val mob = villager(0.5f, 0.5f)
+        mob.inventory[0] = items.of("minecraft:wheat_seeds", 8)
+        tick(400)
+        assertEquals("farmer", mob.dweller?.profession)
+
+        repeat(6000) {
+            tick(1)
+            val planted = (-1..1).sumOf { x -> (2..3).count { z -> world.stateAt(BlockPos(x, ground, z))?.name == "minecraft:wheat" } }
+            val ripe = world.stateAt(BlockPos(-1, ground, 2))?.properties?.get("growth") == 7
+            if (planted >= 4 && !ripe) return
+        }
+        error("crops: ${(-1..1).flatMap { x -> (2..3).map { z -> world.stateAt(BlockPos(x, ground, z))?.let { it.name to it.properties["growth"] } } }}")
+    }
+
+    @Test
+    fun `a bell rung near villagers sends them to hide in their beds`() {
+        bed(6, 0)
+        world[BlockPos(-6, ground, 0)] = block("minecraft:bell")
+        val mob = villager(-3.5f, 0.5f)
+        tick(400)
+        assertNotNull(mob.dweller?.poi(BED_POI))
+        // Back by the bell before it rings.
+        mob.teleport(Vec3(-4.5f, ground.toFloat(), 0.5f))
+
+        assertNotNull(world.ringBell(BlockPos(-6, ground, 0), 0f), "the bell rings")
+        assertTrue(mob.dweller!!.hideTriggered, "the ring calls it to hide")
+        repeat(600) {
+            tick(1)
+            val p = mob.position
+            if (kotlin.math.abs(p.x - 6.5f) < 1.5f && kotlin.math.abs(p.z - 1f) < 1.5f) return
+        }
+        error("it never hid; at ${mob.position}, goals ${mob.brain.goals().filter { it.second }.map { it.first::class.simpleName }}")
+    }
+
+    @Test
+    fun `a farmer holds up what it would sell for the wheat a player near it holds`() {
+        bed(6, 0)
+        world[BlockPos(0, ground, -4)] = block("minecraft:composter")
+        val mob = villager(0.5f, 0.5f)
+        tick(400)
+        val wants = mob.trading.offers!!.list.first { it.tier == 0 }
+        val player = org.koremc.entity.Seen(99, floatArrayOf(2.5f, ground.toFloat(), 0.5f), held = wants.buyA.item.name)
+        repeat(400) {
+            world.tickMobs(items, random, listOf(player))
+            world.time++
+            if (mob.shownHand?.item?.name == wants.sell.item.name) return
+        }
+        error("it never showed ${wants.sell.item.name}; shows ${mob.shownHand?.item?.name}")
+    }
+
+    @Test
+    fun `a villager with bread to spare throws some to one with none`() {
+        bed(6, 0)
+        bed(8, 0)
+        // Both see the bread land; the one that ticks first, the first spawned, gets there first.
+        val taker = villager(1.5f, 0.5f)
+        val giver = villager(0.5f, 0.5f)
+        giver.inventory[0] = items.of("minecraft:bread", 30)
+        repeat(2400) {
+            tick(1)
+            if (taker.inventory.any { it?.item?.name == "minecraft:bread" }) {
+                assertTrue((giver.inventory[0]?.count ?: 0) < 30, "the bread came from the giver")
+                return
+            }
+        }
+        error("no bread shared: giver ${giver.inventory.toList()}, ground ${world.items.map { it.stack }}")
     }
 }

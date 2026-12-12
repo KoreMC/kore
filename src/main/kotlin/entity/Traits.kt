@@ -87,6 +87,10 @@ data class Shareable(
     val priority: Int = 0,
     val storedInInventory: Boolean = false,
     val consumeItem: Boolean = false,
+    /** It only picks this up, and never shares it. */
+    val pickupOnly: Boolean = false,
+    /** What it shares this as, crafted, as a farmer its wheat as bread. */
+    val craftInto: String? = null,
 )
 
 /** `minecraft:shareables`: items match top to bottom, the first entry that matches the only one. */
@@ -95,6 +99,8 @@ data class Shareables(
     val allItems: Boolean = false,
     val allItemsMaxAmount: Int = -1,
     val singularPickup: Boolean = false,
+    val allItemsWantAmount: Int = -1,
+    val allItemsSurplusAmount: Int = -1,
 )
 
 /**
@@ -783,9 +789,11 @@ data class Traits(
                                 ItemDescriptor.parse(o["item"]) ?: return@mapNotNull null,
                                 o["want_amount"].int(-1), o["surplus_amount"].int(-1), o["max_amount"].int(-1), o["pickup_limit"].int(-1),
                                 o["priority"].int(0), o["stored_in_inventory"].boolean(false), o["consume_item"].boolean(false),
+                                o["pickup_only"].boolean(false), o["craft_into"].text,
                             )
                         },
                         sh["all_items"].boolean(false), sh["all_items_max_amount"].int(-1), sh["singular_pickup"].boolean(false),
+                        sh["all_items_want_amount"].int(-1), sh["all_items_surplus_amount"].int(-1),
                     )
                 },
                 equipItem = get("minecraft:equip_item")?.let { e ->

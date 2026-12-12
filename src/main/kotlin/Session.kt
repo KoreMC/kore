@@ -8459,6 +8459,7 @@ internal fun Collection<Session>.showMobNews(news: List<MobNews>) {
             val at = mob.position.toBlockPos()
             listOfNotNull(
                 told.sound?.let { at to LevelSoundEvent(it, mob.eyes, -1, mob.kind.entity, mob.baby, mob.id) },
+                told.blockSound?.let { (pos, sound, data) -> pos to LevelSoundEvent(sound, pos.centre, data) },
                 told.doing?.let {
                     val event = when (it) {
                         MobDoing.HURT -> ActorEvent.HURT
