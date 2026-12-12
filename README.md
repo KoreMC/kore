@@ -97,6 +97,11 @@ Kore writes three kinds of settings file on first run:
 
   The seed, generator, flat preset and biome only matter when the world is first made. Kore plays the world named by `level-name` in `server.properties`.
 
+Who may play is kept as the dedicated server keeps it, so its files carry over as they are:
+
+- **`permissions.json`** lists the operators.
+- **`allowlist.json`** lists the players let in while `allow-list=true` in `server.properties`. The console's `allowlist on`, `off`, `add <name>`, `remove <name>`, `list` and `reload` manage it. An entry added by name takes the player's XUID the first time they join, so they keep their place through a change of gamertag, and nobody else can take it by taking the name. `ignoresPlayerLimit` lets a player into a full server. The allowlist needs `online-mode` on.
+
 ### 🧩 Plugins
 
 Plugins are written in TypeScript or JavaScript, against an API shaped after Script API's `@minecraft/server`, typed by [`@kore-bds/core`](https://www.npmjs.com/package/@kore-bds/core). Each one is a folder in `plugins/` with a `plugin.json`:
@@ -195,7 +200,7 @@ Packages leave out the common root, so `org.koremc.network` lives in `src/main/k
 
 ### Phase 2: Protocol
 - [x] Batches, compression and the packet codec
-- [x] Login, with online-mode authentication
+- [x] Login, with online-mode authentication and the allowlist
 - [x] `StartGame`, the item registry, block states and biomes
 - [ ] Packet registry for the rest of the protocol
 

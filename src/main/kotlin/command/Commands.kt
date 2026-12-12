@@ -174,6 +174,8 @@ class Commands(
     private val shutDown: () -> Unit = {},
     /** The plugins, which `/about` lists and `/reload` reloads. */
     private val plugins: PluginControl = PluginControl.NONE,
+    /** The players let in while the allowlist is on. */
+    val allowlist: Allowlist = Allowlist(onlineMode = config.onlineMode),
 ) {
     /** The game as the overworld has it. */
     private val home = home.overworld
@@ -268,7 +270,7 @@ class Commands(
             list(), me(), tell(), tellRaw(), say(), title(), titleRaw(), gameMode(), give(), clear(), teleport(), kill(), effect(), xp(), enchant(),
             time(), weather(), toggleDownfall(), dayLock(), difficulty(), gameRule(), setWorldSpawn(), spawnPoint(), clearSpawnPoint(),
             setBlock(), fill(), clone(), testForBlock(), testForBlocks(), testFor(), playSound(), stopSound(), particle(), summon(),
-            kick(), op(), deop(), setMaxPlayers(), stop(), scoreboard(),
+            kick(), op(), deop(), allowlist(), setMaxPlayers(), stop(), scoreboard(),
         ) + listOfNotNull(about().takeIf { config.koreCommands.about }, reload().takeIf { config.koreCommands.reload })
         val all = commands + fromPlugins(commands.flatMap { listOf(it.name) + it.aliases }.toSet() + setOf("help", "?"))
         return all + help(all.flatMap { listOf(it.name) + it.aliases } + listOf("help", "?"))
@@ -1490,6 +1492,51 @@ class Commands(
                 player.permissionsChanged()
                 player.message(Text(Text.TRANSLATION, "%commands.op.message", needsTranslation = true))
                 success("commands.op.success", player.name)
+            }
+        }
+    }
+
+    /**
+     * `allowlist`, the game's dedicated server's, which also goes by
+     * `whitelist`, and only the console runs: switches it on or off, which
+     * the next start keeps, lists or reloads it, and adds or removes a
+     * player by name. One added while they're on takes their XUID at once.
+     */
+    private fun allowlist() = command("allowlist", OWNER, cheat = false, aliases = listOf("whitelist")) {
+        overload(required("action", EnumType("AllowlistAction", listOf("on", "off", "list", "reload")))) {
+            when (string("action")) {
+                "on" -> {
+                    if (!allowlist.onlineMode) fail("commands.allowlist.noOnlineAuth")
+                    allowlist.switch(true)
+                    success("commands.allowlist.enabled")
+                }
+                "off" -> {
+                    allowlist.switch(false)
+                    success("commands.allowlist.disabled")
+                }
+                "list" -> {
+                    val names = allowlist.entries().map { it.name }
+                    success("commands.allowlist.list", names.size, names.size)
+                    if (names.isNotEmpty()) line(names.joinToString(", "))
+                }
+                else -> {
+                    try {
+                        allowlist.reload()
+                    } catch (e: IllegalStateException) {
+                        fail("§c${e.message}")
+                    }
+                    success("commands.allowlist.reloaded")
+                }
+            }
+        }
+        overload(required("action", EnumType("AllowlistEdit", listOf("add", "remove"))), required("name", StringType)) {
+            val name = string("name")
+            if (string("action") == "add") {
+                val online = sessions().firstOrNull { it.player?.displayName.equals(name, ignoreCase = true) }?.player
+                val named = online?.displayName ?: name
+                if (allowlist.add(named, online?.xuid)) success("commands.allowlist.add.success", named) else fail("commands.allowlist.add.failed", named)
+            } else {
+                if (allowlist.remove(name)) success("commands.allowlist.remove.success", name) else fail("commands.allowlist.remove.failed", name)
             }
         }
     }

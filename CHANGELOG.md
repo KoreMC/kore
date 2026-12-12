@@ -18,6 +18,7 @@ Each release, newest first, with the client version it's for. What's done since 
 - Ocelot kittens come with wild ocelots
 - Boss bars stay on screen when a player changes dimension
 - Plugins get a player's XUID as `player.xuid`, and the join event no longer has `persistentId`
+- The allowlist, kept in `allowlist.json` as the dedicated server keeps it
 
 ## 0.2.0
 

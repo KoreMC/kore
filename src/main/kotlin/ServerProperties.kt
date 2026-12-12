@@ -78,6 +78,11 @@ private val SETTINGS = listOf(
         "Whether players have to be signed in to Xbox Live to join. Turn it off only to test, or behind a proxy that signs players in, and then let players reach the server only through the proxy: without it, anyone can join as anyone.\nAllowed values: \"true\" or \"false\"",
         { it.onlineMode.toString() },
     ) { value -> boolean(value)?.let { copy(onlineMode = it) } },
+    Setting(
+        "allow-list",
+        "Whether only the players in allowlist.json can join. It needs online-mode on.\nAllowed values: \"true\" or \"false\"",
+        { it.allowList.toString() },
+    ) { value -> boolean(value)?.let { copy(allowList = it) } },
     Setting("server-port", "The port players connect to.\nAllowed values: whole numbers from 1 to 65535", { it.port.toString() }) { value ->
         value.toIntOrNull()?.takeIf { it in 1..65535 }?.let { copy(port = it) }
     },
@@ -137,6 +142,18 @@ fun loadServerConfig(file: Path, defaults: ServerConfig = ServerConfig()): Serve
     val unknown = values.map { it.first }.filter { it !in SETTINGS_BY_KEY }
     if (unknown.isNotEmpty()) log.info("Kore doesn't have these settings in {} yet: {}", file, unknown.joinToString())
     return config
+}
+
+/**
+ * Changes one setting in the server.properties at [file], as a command
+ * that switches it does, keeping the rest of the file as it is: its line,
+ * or a new one at the end if it has none.
+ */
+fun saveServerSetting(file: Path, key: String, value: String) {
+    val lines = if (file.exists()) file.readLines() else emptyList()
+    val at = lines.indexOfFirst { it.trim().substringBefore('=').trim() == key && !it.trim().startsWith('#') }
+    val updated = if (at >= 0) lines.toMutableList().also { it[at] = "$key=$value" } else lines + "$key=$value"
+    file.writeText(updated.joinToString("\n", postfix = "\n"))
 }
 
 /** [config] as server.properties, each setting with what it's for below it, as the game's dedicated server writes the file. */

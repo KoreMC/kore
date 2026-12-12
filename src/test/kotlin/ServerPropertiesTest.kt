@@ -23,6 +23,18 @@ class ServerPropertiesTest {
     }
 
     @Test
+    fun `a setting a command switches is saved on its own line, the rest of the file as it was`() {
+        file.writeText("server-name=Home\n# A note\nallow-list=false\n# Whether only the players in allowlist.json can join.\nmax-players=5\n")
+        saveServerSetting(file, "allow-list", "true")
+        assertEquals("server-name=Home\n# A note\nallow-list=true\n# Whether only the players in allowlist.json can join.\nmax-players=5\n", file.readText())
+        assertTrue(loadServerConfig(file).allowList)
+
+        file.writeText("server-name=Home\n")
+        saveServerSetting(file, "allow-list", "true")
+        assertEquals("server-name=Home\nallow-list=true\n", file.readText(), "added at the end when it has no line")
+    }
+
+    @Test
     fun `a new server advertises the newest protocol Kore speaks`() {
         val config = ServerConfig()
         assertEquals(GameVersion.NEWEST.protocol, config.protocol)

@@ -8,6 +8,7 @@ import org.koremc.auth.MultiplayerTokenVerifier
 import org.koremc.auth.TestAuthority
 import org.koremc.auth.ecKeyPair
 import org.koremc.command.Commands
+import org.koremc.command.Allowlist
 import org.koremc.command.ConsoleSource
 import org.koremc.command.Operators
 import org.koremc.command.english
@@ -155,7 +156,8 @@ class CommandsTest {
     private val permissions = createTempDirectory("kore-commands").resolve("permissions.json")
     private val operators = Operators(permissions)
     private var stopped = false
-    private val commands by lazy { Commands(config, game, { clients.map { it.session } }, operators, shutDown = { stopped = true }, plugins = plugins) }
+    private var allowlist = Allowlist()
+    private val commands by lazy { Commands(config, game, { clients.map { it.session } }, operators, shutDown = { stopped = true }, plugins = plugins, allowlist = allowlist) }
 
     /** The plugins `/about` and `/reload` see, which a test sets before its first command. */
     private var plugins: PluginControl = PluginControl.NONE
@@ -286,6 +288,41 @@ class CommandsTest {
         alex.runs("/gamemode c")
         assertEquals(listOf(CommandMessage("commands.generic.unknown", false, listOf("gamemode"))), alex.output())
         assertEquals(GameMode.SURVIVAL, alex.session.gameMode)
+    }
+
+    @Test
+    fun `the console's allowlist adds and removes players, one who's on by their XUID, and switches it on and off`() {
+        val (steve, alex) = steveAndAlex()
+        val console = ConsoleSource(Vec3(0f, 0f, 0f))
+
+        assertEquals(listOf(CommandMessage("commands.allowlist.add.success", true, listOf("Alex"))), commands.run(console, "allowlist add alex").messages)
+        assertEquals("2222", allowlist.entries().single().xuid, "Alex is on, so their XUID is known")
+        assertEquals(listOf(CommandMessage("commands.allowlist.add.failed", false, listOf("Alex"))), commands.run(console, "allowlist add Alex").messages)
+        commands.run(console, "allowlist add \"Some One\"")
+        assertEquals(
+            listOf(CommandMessage("commands.allowlist.list", true, listOf("2", "2")), CommandMessage("Alex, Some One", true)),
+            commands.run(console, "allowlist list").messages,
+        )
+        assertEquals(listOf(CommandMessage("commands.allowlist.enabled", true)), commands.run(console, "whitelist on").messages)
+        assertTrue(allowlist.enabled)
+        assertTrue(allowlist.allows("Alex", "2222"))
+        assertFalse(allowlist.allows("Steve", "1111"))
+        assertEquals(listOf(CommandMessage("commands.allowlist.remove.success", true, listOf("Some One"))), commands.run(console, "allowlist remove \"Some One\"").messages)
+        commands.run(console, "allowlist off")
+        assertFalse(allowlist.enabled)
+
+        // It's the console's alone, as the dedicated server has it, even for an operator.
+        steve.runs("/allowlist on")
+        assertFalse(steve.output().single().success)
+        assertFalse(allowlist.enabled)
+        alex.received()
+    }
+
+    @Test
+    fun `the allowlist won't switch on without online mode, as anyone could join by a listed name`() {
+        allowlist = Allowlist(onlineMode = false)
+        assertEquals(listOf(CommandMessage("commands.allowlist.noOnlineAuth", false)), commands.run(ConsoleSource(Vec3(0f, 0f, 0f)), "allowlist on").messages)
+        assertFalse(allowlist.enabled)
     }
 
     @Test

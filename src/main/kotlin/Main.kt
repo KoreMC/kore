@@ -7,6 +7,7 @@ import io.netty.channel.nio.NioEventLoopGroup
 import io.netty.channel.socket.InternetProtocolFamily
 import io.netty.channel.socket.nio.NioDatagramChannel
 import org.koremc.auth.AuthService
+import org.koremc.command.Allowlist
 import org.koremc.command.Console
 import org.koremc.command.ConsoleLogAppender
 import org.koremc.network.LAN_DISCOVERY_PORT
@@ -144,9 +145,14 @@ fun main() {
     // The world takes as many players as the server does, or fewer, if its config.json says so.
     val game = GameData.of(vanilla, storage.world, items, players = storage, maxPlayers = minOf(config.maxPlayers, world.maxPlayers ?: config.maxPlayers), others = storage.others)
     storage.regions.values.forEach { it.world.drops = game.drops }
+    // The allowlist needs players signed in, as the game's dedicated server has it, or anyone could join by a listed name.
+    if (config.allowList && !config.onlineMode) log.warn("allow-list is on, but online-mode is off, so the allowlist stays off: without sign-in anyone could join by a listed name")
+    val allowlist = Allowlist(config.allowlistFile, config.allowList && config.onlineMode, config.onlineMode) { on ->
+        runCatching { saveServerSetting(SERVER_PROPERTIES, "allow-list", on.toString()) }.onFailure { log.warn("Couldn't save allow-list in {}", SERVER_PROPERTIES, it) }
+    }.also { it.writeIfMissing() }
     val sessions = Sessions(
         running, game, LoginAuthenticator(auth.verifier, config.onlineMode), loop.next(),
-        stop = { stopping.complete(Unit) }, saveWorld = storage::save, events = plugins, plugins = plugins,
+        stop = { stopping.complete(Unit) }, saveWorld = storage::save, events = plugins, plugins = plugins, allowlist = allowlist,
     )
     // From here, plugins reach the world: its players, its blocks and commands.
     plugins.attach(sessions)

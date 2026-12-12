@@ -23,6 +23,7 @@ import org.koremc.world.MobSpawnersDid
 import org.koremc.world.MOB_SPAWNER
 import org.cloudburstmc.nbt.NbtMap
 import org.cloudburstmc.nbt.NbtType
+import org.koremc.command.Allowlist
 import org.koremc.command.CommandSource
 import org.koremc.command.Commands
 import org.koremc.command.ConsoleSource
@@ -1858,7 +1859,17 @@ class Session(
             reject()
             return
         }
-        if (everyone().count { it !== this && it.player != null && it.state != State.CLOSED } >= game.maxPlayers) {
+        // While the allowlist is on, only those on it come in, before plugins hear of them.
+        if (!commands.allowlist.allows(player.displayName, player.xuid)) {
+            log.info("Turned away {}: they aren't on the allowlist", player.displayName)
+            send(Disconnect(Disconnect.Reason.NOT_ALLOWED, NOT_ALLOWED_TO_JOIN))
+            state = State.CLOSED
+            return
+        }
+        // One whose allowlist entry ignores the player limit comes in even when the server's full.
+        if (everyone().count { it !== this && it.player != null && it.state != State.CLOSED } >= game.maxPlayers &&
+            !commands.allowlist.ignoresPlayerLimit(player.displayName, player.xuid)
+        ) {
             log.info("Turned away {}: the server is full, with {} players", player.displayName, game.maxPlayers)
             send(Disconnect(Disconnect.Reason.SERVER_FULL, SERVER_FULL))
             state = State.CLOSED
@@ -9447,6 +9458,8 @@ class Sessions(
     private val events: ServerEvents = ServerEvents.NONE,
     /** The plugins, which `/about` lists and `/reload` reloads. */
     private val plugins: PluginControl = PluginControl.NONE,
+    /** The players let in while the allowlist is on, which the `allowlist` command changes. */
+    allowlist: Allowlist = Allowlist(onlineMode = config.onlineMode),
 ) : PluginServer {
     /** How many times the game has ticked, which it saves every [AUTOSAVE_TICKS] of. */
     private var ticks = 0L
@@ -9456,7 +9469,7 @@ class Sessions(
     @Volatile
     var playerCount = 0
         private set
-    private val commands = Commands(config, game, { sessions.values }, Operators(config.permissionsFile), shutDown = ::stopAll, plugins = plugins)
+    private val commands = Commands(config, game, { sessions.values }, Operators(config.permissionsFile), shutDown = ::stopAll, plugins = plugins, allowlist = allowlist)
 
     /** The console runs commands from the middle of the world's spawn. */
     private val console = ConsoleSource(game.world.spawn.let { Vec3(it.x + 0.5f, it.y.toFloat(), it.z + 0.5f) })

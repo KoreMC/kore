@@ -1,5 +1,7 @@
 package org.koremc
 
+import org.koremc.command.Allowlist
+import org.koremc.command.Commands
 import org.koremc.protocol.readVarInt
 import org.koremc.protocol.readVarULong
 import org.koremc.world.Dimension
@@ -250,6 +252,9 @@ class SessionTest {
 
     /** What plugins would hear of the player, with no plugins unless a test says. */
     private var events: ServerEvents = ServerEvents.NONE
+
+    /** The allowlist the session's commands share: off, unless a test switches it on. */
+    private var allowlist = Allowlist()
     private val itemRegistry = ItemRegistry(listOf(ItemDefinition("minecraft:stick", 323, componentBased = false, ItemVersion.NONE)))
     private val biomes = BiomeDefinitionList(listOf(BiomeDefinition("minecraft:plains", null, 0.8f, 0.4f, 0f, 0.125f, 0.05f, 0, rain = true, listOf("plains"))))
 
@@ -378,6 +383,7 @@ class SessionTest {
             config, game, networkId = "9876543210123456789", entityId = 7, offerKey = clientKey, authenticator,
             everyone = { listOf(session) },
             schedule = { ticks, task -> scheduled += ticks to task },
+            commands = Commands(config, game, { listOf(session) }, allowlist = allowlist),
             events = events,
         ) { sent += it }
     }
@@ -2554,6 +2560,32 @@ class SessionTest {
         assertFalse(gate.isOpen)
         gate.answered("bans")
         assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun `with the allowlist on, a player who isn't on it is turned away before plugins hear of them`() {
+        var heard = false
+        events = object : ServerEvents {
+            override fun playerJoining(gate: JoinGate) {
+                heard = true
+            }
+        }
+        allowlist = Allowlist(enabled = true).also { it.add("Alex") }
+        negotiateSettings()
+        clientSends(login(authority.multiplayerToken(clientKey)))
+        assertContentEquals(Disconnect(Disconnect.Reason.NOT_ALLOWED, NOT_ALLOWED_TO_JOIN).encode(), receivedPacket())
+        assertFalse(heard)
+    }
+
+    @Test
+    fun `a player on the allowlist comes in, and their entry takes their XUID`() {
+        allowlist = Allowlist(enabled = true).also { it.add("steve") }
+        negotiateSettings()
+        clientSends(login(authority.multiplayerToken(clientKey)))
+        val refused = Disconnect(Disconnect.Reason.NOT_ALLOWED, NOT_ALLOWED_TO_JOIN).encode().toList()
+        val packets = receivedPackets()
+        assertTrue(packets.isNotEmpty() && packets.none { it.toList() == refused }, "they're let in")
+        assertEquals(listOf(XUID), allowlist.entries().map { it.xuid })
     }
 
     @Test

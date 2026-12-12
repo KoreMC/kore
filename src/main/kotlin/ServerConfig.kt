@@ -25,6 +25,10 @@ data class ServerConfig(
      * off only for local testing: offline mode admits anyone as anyone.
      */
     val onlineMode: Boolean = true,
+    /** Whether only the players in [allowlistFile] may join. Kore won't have it on without [onlineMode]. */
+    val allowList: Boolean = false,
+    /** Where the players the allowlist lets in are kept, as the game's dedicated server keeps them. */
+    val allowlistFile: Path = Path.of("allowlist.json"),
     /** Addresses to advertise as ICE candidates. Empty means every routable local address. */
     val advertisedAddresses: List<String> = emptyList(),
     /** Where the operator identity key lives. Clients pin it, so keep it safe and don't regenerate it. */
