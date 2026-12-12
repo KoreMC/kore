@@ -1,5 +1,6 @@
 package org.koremc.command
 
+import org.koremc.world.Dimension
 import org.koremc.world.MobKind
 import org.koremc.protocol.GameMode
 import org.koremc.world.PLAYER_HEIGHT
@@ -30,6 +31,12 @@ interface Selectable {
     /** Its game mode and experience level, which only players have. */
     val gameMode: GameMode?
     val level: Int? get() = null
+
+    /** The tags `/tag` gave it, which selectors pick it out by with `tag=`, or null for something that can't have any yet. */
+    val tags: MutableSet<String>? get() = null
+
+    /** The dimension it's in, which `/execute at` takes the command to, if it's known. */
+    val dimension: Dimension? get() = null
 }
 
 val Selectable.isPlayer get() = type == PLAYER_TYPE
@@ -84,7 +91,7 @@ data class Match<T>(val value: T, val negated: Boolean) {
  * from (`x`, `y`, `z`), within what distance (`r`, `rm`) or box (`dx`,
  * `dy`, `dz`), how many (`c`), and by name, game mode, type, tag, family,
  * experience level and rotation. Only players have a game mode, a level
- * and a family, and nothing has tags yet.
+ * and a family. Only players and mobs have tags so far.
  */
 data class Filters(
     val x: Coordinate? = null,
@@ -123,8 +130,9 @@ data class Filters(
         if (!names.all { match -> match.test { it.equals(entity.name, ignoreCase = true) } }) return false
         if (gameModes.isNotEmpty() && entity.gameMode == null || !gameModes.all { match -> match.test { it == entity.gameMode } }) return false
         if (!types.all { match -> match.test { typeOf(it) == typeOf(entity.type) } }) return false
-        // An empty tag means having no tags, which everything has.
-        if (!tags.all { match -> match.test { it.isEmpty() } }) return false
+        // An empty tag means having no tags, so `tag=!` means having any.
+        val has = entity.tags.orEmpty()
+        if (!tags.all { match -> match.test { if (it.isEmpty()) has.isEmpty() else it in has } }) return false
         if (!families.all { match -> match.test { it == "player" && entity.isPlayer } }) return false
         if (minLevel != null || maxLevel != null) {
             val level = entity.level ?: return false

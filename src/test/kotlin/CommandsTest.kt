@@ -16,6 +16,8 @@ import org.koremc.command.english
 import org.koremc.protocol.BatchCodec
 import org.koremc.protocol.BlockDefinitions
 import org.koremc.protocol.CommandMessage
+import org.koremc.protocol.CommandPermission
+import org.koremc.protocol.CommandParameter
 import org.koremc.protocol.Disconnect
 import org.koremc.protocol.Difficulty
 import org.koremc.protocol.GameMode
@@ -67,6 +69,8 @@ import org.koremc.world.ArrowShot
 import org.koremc.world.BlockPos
 import org.koremc.world.Drops
 import org.koremc.world.FlatWorld
+import org.koremc.world.MobKind
+import org.koremc.world.Mob
 import org.koremc.world.ProjectileKind
 import org.koremc.world.Vec3
 import org.koremc.world.tickProjectiles
@@ -294,6 +298,126 @@ class CommandsTest {
         alex.runs("/gamemode c")
         assertEquals(listOf(CommandMessage("commands.generic.unknown", false, listOf("gamemode"))), alex.output())
         assertEquals(GameMode.SURVIVAL, alex.session.gameMode)
+    }
+
+    @Test
+    fun `tag adds, removes and lists the tags of players and mobs, which selectors pick them out by`() {
+        val (steve, alex) = steveAndAlex()
+        val cow = world.addMob(Mob(world.newEntityId(), MobKind.COW, Vec3(5.5f, -63f, 5.5f), 0f))
+
+        steve.runs("/tag Alex add red")
+        assertEquals(listOf(CommandMessage("commands.tag.add.success.single", true, listOf("red", "Alex"))), steve.output())
+        steve.runs("/tag Alex add red")
+        assertEquals(listOf(CommandMessage("commands.tag.add.failed", false)), steve.output())
+        steve.runs("/tag @e add blue")
+        assertEquals(listOf(CommandMessage("commands.tag.add.success.multiple", true, listOf("blue", "3"))), steve.output())
+        assertEquals(setOf("blue"), cow.tags)
+
+        steve.runs("/tag @e[tag=red] list")
+        assertEquals(listOf(CommandMessage("commands.tag.list.single.success", true, listOf("Alex", "2", "red, blue"))), steve.output())
+        steve.runs("/testfor @e[tag=!red]")
+        assertEquals(listOf(CommandMessage("commands.testfor.success", true, listOf("Steve, Cow"))), steve.output())
+        steve.runs("/tag @e[type=cow] remove blue")
+        assertEquals(listOf(CommandMessage("commands.tag.remove.success.single", true, listOf("blue", "Cow"))), steve.output())
+        steve.runs("/testfor @e[tag=]")
+        assertEquals(listOf(CommandMessage("commands.testfor.success", true, listOf("Cow"))), steve.output(), "no tags")
+        steve.runs("/tag Steve remove red")
+        assertEquals(listOf(CommandMessage("commands.tag.remove.failed", false)), steve.output())
+        steve.runs("/tag @a list")
+        assertEquals(listOf(CommandMessage("commands.tag.list.multiple.success", true, listOf("2", "3", "blue, red, blue"))), steve.output())
+        alex.received()
+    }
+
+    @Test
+    fun `execute runs a command as and at each entity it picks, from where it puts it`() {
+        val (steve, alex) = steveAndAlex()
+        alex.moves(Vec3(20.5f, -63 + 1.62f, 3.5f))
+
+        // As each player, a command that takes no player is for them.
+        commands.run(console, "execute as @a run gamemode c")
+        assertEquals(listOf(GameMode.CREATIVE, GameMode.CREATIVE), listOf(steve.session.gameMode, alex.session.gameMode))
+        // At Alex, ~ is where Alex is.
+        steve.runs("/execute at Alex run setblock ~ ~ ~ stone")
+        assertEquals(listOf(CommandMessage("commands.setblock.success", true)), steve.output())
+        assertEquals(stone, world.stateAt(BlockPos(20, -63, 3)))
+        // As Alex, @s is Alex, but the position stays the runner's.
+        steve.runs("/execute as Alex run tp @s ~ ~5 ~")
+        assertNear(Vec3(steve.session.feet.x, -58f, steve.session.feet.z), alex.session.feet)
+        steve.runs("/execute positioned 10 -60 10 align xz positioned ~2 ~ ~ run setblock ~ ~ ~ stone")
+        assertEquals(stone, world.stateAt(BlockPos(12, -60, 10)))
+        steve.runs("/execute positioned as Alex anchored eyes run tp Steve ~ ~ ~")
+        assertNear(Vec3(alex.session.feet.x, alex.session.feet.y + 1.52f, alex.session.feet.z), steve.session.feet)
+        steve.runs("/execute align xx run say x")
+        assertEquals(listOf(CommandMessage("commands.execute.align.invalidInput", false)), steve.output())
+        alex.received()
+    }
+
+    @Test
+    fun `execute's tests stop the chain or let it go on, and alone say whether they passed`() {
+        val (steve, alex) = steveAndAlex()
+        steve.runs("/tag Alex add red")
+        steve.output()
+
+        steve.runs("/execute if entity @a[tag=red]")
+        assertEquals(listOf(CommandMessage("commands.execute.trueCondition", true)), steve.output())
+        steve.runs("/execute unless entity @a[tag=red]")
+        assertEquals(listOf(CommandMessage("commands.execute.falseCondition", false, listOf("unless", "entity"))), steve.output())
+        steve.runs("/execute if block 0 -64 0 stone run setblock 0 -60 0 stone")
+        assertEquals(listOf(CommandMessage("commands.setblock.success", true)), steve.output())
+        steve.runs("/execute if block 0 -60 1 stone run setblock 0 -59 0 stone")
+        assertEquals(listOf(CommandMessage("commands.execute.falseCondition", false, listOf("if", "block"))), steve.output())
+        steve.runs("/execute if blocks 0 -64 0 1 -64 0 5 -64 5 all")
+        assertEquals(listOf(CommandMessage("commands.execute.trueConditionWithCount", true, listOf("2"))), steve.output())
+
+        steve.runs("/scoreboard objectives add points dummy")
+        steve.runs("/scoreboard players set Alex points 4")
+        steve.runs("/scoreboard players set Steve points 9")
+        steve.output()
+        steve.runs("/execute if score Alex points matches 1..5")
+        assertEquals(listOf(CommandMessage("commands.execute.trueCondition", true)), steve.output())
+        steve.runs("/execute if score Alex points > Steve points")
+        assertEquals(listOf(CommandMessage("commands.execute.falseCondition", false, listOf("if", "score"))), steve.output())
+        steve.runs("/execute as @a if score @s points matches 9.. run tag @s add winner")
+        assertEquals(setOf("winner"), steve.session.tags)
+        assertFalse("winner" in alex.session.tags)
+        steve.runs("/execute if score Alex nothing matches 1")
+        assertEquals(
+            listOf(CommandMessage("commands.execute.ifUnlessScore.objectiveNotFound", false, listOf("nothing")), CommandMessage("commands.execute.falseCondition", false, listOf("if", "score"))),
+            steve.output(),
+        )
+        alex.received()
+    }
+
+    @Test
+    fun `players' clients get execute's chained subcommands, as BDS sends them, so they complete the chain`() {
+        val available = commands.map.availableTo(CommandPermission.ADMIN)
+        assertEquals(listOf("as", "at", "in", "positioned", "rotated", "facing", "align", "anchored", "if", "unless", "run"), available.chainedValues)
+        val chain = available.chained.single()
+        assertEquals("ExecuteChainedOption_0", chain.name)
+        assertEquals(listOf("Option_If_Unless", "Option_If_Unless"), chain.words.drop(8).take(2).map { (_, enum) -> available.enums[enum].name })
+        val execute = available.commands.single { it.name == "execute" }
+        assertEquals(listOf(0), execute.chained)
+        assertEquals(18, execute.overloads.size)
+        val first = execute.overloads.first()
+        assertEquals(CommandParameter.VALID or CommandParameter.CHAINED, first.last().symbol)
+        assertEquals("command" to 2, execute.overloads.last().last().let { it.name to it.options })
+    }
+
+    @Test
+    fun `a mistake anywhere in an execute line runs none of it, and a command that fails says who it failed as`() {
+        val (steve, alex) = steveAndAlex()
+
+        steve.runs("/execute as @a in mars run tag @s add x")
+        assertEquals(listOf(CommandMessage("commands.generic.syntax", false, listOf(" as @a in ", "mars", " run tag @"))), steve.output())
+        steve.runs("/execute as @a run nope")
+        assertEquals(listOf(CommandMessage("commands.generic.syntax", false, listOf("as @a run ", "nope", ""))), steve.output())
+        assertTrue(steve.session.tags.isEmpty())
+
+        assertEquals(
+            listOf(CommandMessage("commands.generic.noTargetMatch", false), CommandMessage("commands.execute.failed", false, listOf("kill", "[Null]"))),
+            commands.run(console, "execute run kill @e[type=cow]").messages,
+        )
+        alex.received()
     }
 
     @Test

@@ -451,6 +451,7 @@ internal fun savedMob(mob: Mob, id: Long): NbtMap {
         .putFloat("FallDistance", mob.fallDistance)
         .putBoolean("Persistent", !mob.despawns)
         .apply { mob.nameTag?.let { putString("CustomName", it) } }
+        .apply { if (mob.tags.isNotEmpty()) putList("Tags", NbtType.STRING, mob.tags.toList()) }
         .apply { mob.leashOwner?.takeIf { mob.leashHolder != null }?.let { putString("LeasherUUID", it) } }
         .apply { mob.tiedAt?.takeIf { mob.leashHolder != null }?.let { putList("LeashFence", NbtType.INT, listOf(it.x, it.y, it.z)) } }
         // A trader's level, experience and offers.
@@ -503,6 +504,7 @@ internal fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, v
     if (mob.kind == MobKind.ENDERMAN && held != null) blocks.defaultOf(held.item.name)?.let { mob.carry(held, it.networkId) }
     if (data.containsKey("Persistent") && !data.getBoolean("Persistent")) mob.despawns = true
     data.getString("CustomName", "").takeIf { it.isNotEmpty() }?.let { mob.nameTag = it }
+    mob.tags += data.getList("Tags", NbtType.STRING, emptyList())
     data.getString("LeasherUUID", "").takeIf { it.isNotEmpty() }?.let { mob.leashOwner = it }
     data.getList("LeashFence", NbtType.INT, emptyList()).takeIf { it.size == 3 }?.let { mob.pendingKnot = BlockPos(it[0], it[1], it[2]) }
     mob.restoreLooks(int("Variant"), int("MarkVariant"), int("Strength"))

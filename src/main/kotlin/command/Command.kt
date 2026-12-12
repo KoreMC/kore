@@ -5,8 +5,12 @@ import org.koremc.protocol.CommandPermission
 import org.koremc.world.BlockPos
 import org.koremc.world.Vec3
 
-/** A parameter of a way to write a command: its name, as the client shows it, what it takes, and whether it can be left out. */
-data class Param(val name: String, val type: ParamType, val optional: Boolean = false)
+/**
+ * A parameter of a way to write a command: its name, as the client shows
+ * it, what it takes, and whether it can be left out. Its value goes under
+ * [key], its name unless two share one, as `/execute if score`'s objectives do.
+ */
+data class Param(val name: String, val type: ParamType, val optional: Boolean = false, val key: String = name)
 
 /**
  * One way to write a command, and what the command does written that way:
@@ -71,7 +75,7 @@ fun command(
     build: CommandBuilder.() -> Unit,
 ) = Command(name, permission, cheat, CommandBuilder().apply(build).overloads, aliases, description, sentToClients)
 
-fun required(name: String, type: ParamType) = Param(name, type)
+fun required(name: String, type: ParamType, key: String = name) = Param(name, type, key = key)
 
 fun optional(name: String, type: ParamType) = Param(name, type, optional = true)
 
@@ -88,6 +92,9 @@ interface CommandSource {
     val origin: Vec3
     val yaw: Float
     val pitch: Float
+
+    /** The player or other entity running it, which `@s` means: a player, themselves; the console, nobody; `/execute as`, whoever it names. */
+    val entity: Selectable? get() = this as? Selectable
 }
 
 /** A command failing, with the key of the message that says why and the message's parameters. */

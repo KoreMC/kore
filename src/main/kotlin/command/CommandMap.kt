@@ -1,6 +1,7 @@
 package org.koremc.command
 
 import org.koremc.protocol.AvailableCommands
+import org.koremc.protocol.ChainedSubcommands
 import org.koremc.protocol.CommandData
 import org.koremc.protocol.CommandEnum
 import org.koremc.protocol.CommandMessage
@@ -59,27 +60,87 @@ class CommandMap(val commands: List<Command>, allowCheats: Boolean) {
         val command = byName[name.lowercase()]?.takeIf { it.permission <= source.permission }
             ?: return failed("commands.generic.unknown", name)
         if (!mayRun(command, source.permission)) return failed("commands.generic.disabled")
+        val (overload, values) = try {
+            match(command, text, reader.cursor, source.permission)?.also { (overload, values) -> checkRest(command, overload, values, source.permission) }
+        } catch (e: SyntaxError) {
+            return syntaxError(text, e)
+        } ?: return failed("commands.generic.unknown", name)
+        return invoke(command, overload, values, source)
+    }
 
+    /**
+     * Goes on with [rest] of a line [command] started, as one of its
+     * chained subcommands, like `/execute`'s `at @s`, run by [source]. The
+     * whole line was read when it was first run, so it fits.
+     */
+    fun runChained(command: String, rest: Rest, source: CommandSource): CommandResult {
+        val chained = byName.getValue(command)
+        val (overload, values) = try {
+            match(chained, rest.line, rest.start, source.permission)
+        } catch (e: SyntaxError) {
+            return syntaxError(rest.line, e)
+        } ?: return failed("commands.generic.unknown", command)
+        return invoke(chained, overload, values, source)
+    }
+
+    private fun invoke(command: Command, overload: Overload, values: Map<String, Any>, source: CommandSource): CommandResult {
+        if (!mayRun(command, overload, source.permission)) return failed("commands.generic.disabled")
+        val call = CommandCall(source, values)
+        try {
+            overload.run(call)
+        } catch (e: CommandFailure) {
+            call.messages += CommandMessage(e.key, success = false, e.params)
+        }
+        return CommandResult(call.messages, call.successes)
+    }
+
+    /**
+     * The first way to write [command] that the line from [from] fits, with
+     * its parameters' values, or null if someone with [permission] may write
+     * it no way. A line that fits none throws the syntax error that got
+     * furthest into it.
+     */
+    private fun match(command: Command, text: String, from: Int, permission: CommandPermission): Pair<Overload, Map<String, Any>>? {
         var furthest: SyntaxError? = null
         for (overload in command.overloads) {
             // A way to write it they may not is as unknown to them, as a subcommand only operators may run is to the rest.
-            if ((overload.permission ?: command.permission) > source.permission) continue
-            val values = try {
-                parse(overload, CommandReader(text, reader.cursor))
+            if ((overload.permission ?: command.permission) > permission) continue
+            try {
+                return overload to parse(overload, CommandReader(text, from))
             } catch (e: SyntaxError) {
                 if (furthest == null || e.start > furthest.start) furthest = e
-                continue
             }
-            if (!mayRun(command, overload, source.permission)) return failed("commands.generic.disabled")
-            val call = CommandCall(source, values)
-            try {
-                overload.run(call)
-            } catch (e: CommandFailure) {
-                call.messages += CommandMessage(e.key, success = false, e.params)
-            }
-            return CommandResult(call.messages, call.successes)
         }
-        val error = furthest ?: return failed("commands.generic.unknown", name)
+        throw furthest ?: return null
+    }
+
+    /**
+     * Reads on through what [values] leave to read, as chained subcommands
+     * and command lines, as `/execute` leaves them, so that a mistake
+     * anywhere in the line is a syntax error before any of it runs, as the
+     * game has it. A command line naming a command there isn't is one too.
+     */
+    private fun checkRest(command: Command, overload: Overload, values: Map<String, Any>, permission: CommandPermission) {
+        for (param in overload.params) {
+            val rest = values[param.key] as? Rest ?: continue
+            val next = when (param.type) {
+                is ChainedType -> command
+                CommandLineType -> {
+                    val reader = CommandReader(rest.line, rest.start)
+                    val start = reader.skipSpaces().cursor
+                    val named = reader.word().removePrefix("/")
+                    val found = byName[named.lowercase()]?.takeIf { it.permission <= permission } ?: reader.failAt(start)
+                    match(found, rest.line, reader.cursor, permission)?.let { (inner, innerValues) -> checkRest(found, inner, innerValues, permission) }
+                    continue
+                }
+                else -> continue
+            }
+            val (inner, innerValues) = match(next, rest.line, rest.start, permission) ?: continue
+            checkRest(next, inner, innerValues, permission)
+        }
+    }
+
+    private fun syntaxError(text: String, error: SyntaxError): CommandResult {
         val before = text.substring(maxOf(0, error.start - SYNTAX_ERROR_CONTEXT), error.start)
         val after = text.substring(error.end, minOf(text.length, error.end + SYNTAX_ERROR_CONTEXT))
         return failed("commands.generic.syntax", before, text.substring(error.start, error.end), after)
@@ -90,7 +151,7 @@ class CommandMap(val commands: List<Command>, allowCheats: Boolean) {
         val values = HashMap<String, Any>()
         for (param in overload.params) {
             if (param.optional && reader.atEnd) break
-            values[param.name] = param.type.read(reader)
+            values[param.key] = param.type.read(reader)
         }
         if (!reader.atEnd) reader.failAt(reader.cursor)
         return values
@@ -118,6 +179,14 @@ class CommandMap(val commands: List<Command>, allowCheats: Boolean) {
             softEnums.getOrPut(name) { SoftEnum(name, values) }
             return softEnums.keys.indexOf(name)
         }
+        val chainedWords = LinkedHashMap<String, Int>()
+        val chained = LinkedHashMap<String, ChainedSubcommands>()
+        fun chainedIndex(type: ChainedType): Int {
+            chained.getOrPut(type.name) {
+                ChainedSubcommands(type.name, type.words.map { (word, enum) -> chainedWords.getOrPut(word) { chainedWords.size } to enumIndex(enum.name, enum.values) })
+            }
+            return chained.keys.indexOf(type.name)
+        }
         val described = commands.map { command ->
             // A command's other names go in an enum with its own, or the client stops showing the one it was given.
             val aliases = if (command.aliases.isEmpty()) -1 else enumIndex("${command.name.replaceFirstChar(Char::uppercaseChar)}Aliases", listOf(command.name) + command.aliases)
@@ -127,13 +196,17 @@ class CommandMap(val commands: List<Command>, allowCheats: Boolean) {
                     when (val type = param.type) {
                         is EnumType -> CommandParameter(param.name, CommandParameter.VALID or CommandParameter.ENUM or enumIndex(type.name, type.values), param.optional)
                         is SoftEnumType -> CommandParameter(param.name, CommandParameter.VALID or CommandParameter.SOFT_ENUM or softEnumIndex(type.name, type.values), param.optional)
+                        // As BDS marks them: a chained subcommand with option 4, a command line with 2.
+                        is ChainedType -> CommandParameter(param.name, CommandParameter.VALID or CommandParameter.CHAINED or chainedIndex(type), param.optional, options = 4)
+                        CommandLineType -> CommandParameter(param.name, CommandParameter.VALID or CommandLineType.symbol, param.optional, options = 2)
                         is BasicType -> CommandParameter(param.name, CommandParameter.VALID or type.symbol, param.optional)
                         is SuffixedIntType -> error("${command.name} goes to the client with a suffixed parameter")
                     }
                 }
             }
-            CommandData(command.name, command.description, command.permission, aliases, overloads)
+            val sets = command.overloads.flatMap { it.params }.mapNotNull { it.type as? ChainedType }.distinctBy { it.name }.map(::chainedIndex)
+            CommandData(command.name, command.description, command.permission, aliases, overloads, sets)
         }
-        return AvailableCommands(words.keys.toList(), enums.values.toList(), described, softEnums.values.toList())
+        return AvailableCommands(words.keys.toList(), enums.values.toList(), described, softEnums.values.toList(), chainedWords.keys.toList(), chained.values.toList())
     }
 }

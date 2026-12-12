@@ -1678,6 +1678,11 @@ class Session(
     /** The player's experience level, which selectors can pick them out by. */
     override val level get() = experience.level
 
+    /** The tags `/tag` gave the player, which selectors pick them out by, kept with the player, in the order they were given. */
+    override val tags = LinkedHashSet<String>()
+
+    override val dimension get() = world.dimension
+
     /** Whether the player is one of the server's operators. */
     override val isOperator get() = player?.let { commands.operators.contains(it.displayName, it.xuid) } == true
 
@@ -7897,6 +7902,7 @@ class Session(
             .putShort("Fire", vitals.fireTicks.toShort())
             .putInt("TimeSinceRest", sinceRest)
             .putList("ActiveEffects", NbtType.COMPOUND, savedEffects())
+            .apply { if (tags.isNotEmpty()) putList("Tags", NbtType.STRING, tags.toList()) }
             .build()
     }
 
@@ -7956,6 +7962,7 @@ class Session(
             }
         }
         experience = PlayerExperience(data.getInt("PlayerLevel", 0).coerceAtLeast(0), data.getFloat("PlayerLevelProgress", 0f).coerceIn(0f, 1f))
+        tags += data.getList("Tags", NbtType.STRING, emptyList())
         // A bed's spawn, if one's saved, takes the place of a /spawnpoint spot.
         val bed = listOf("SpawnBlockPositionX", "SpawnBlockPositionY", "SpawnBlockPositionZ")
         if (bed.all(data::containsKey) && bed.none { data.getInt(it) == Int.MIN_VALUE }) {

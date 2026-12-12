@@ -1099,6 +1099,9 @@ class Mob(
     var despawns = false
         internal set
 
+    /** The tags `/tag` gave it, which selectors pick it out by and its file's `has_tag` filters test, kept in the order they were given, as the game saves them. */
+    override val tags = LinkedHashSet<String>()
+
     /** The name it was given, by a name tag or a renamed spawn egg, which shows over it and keeps it from despawning. */
     var nameTag: String? = null
         set(value) {

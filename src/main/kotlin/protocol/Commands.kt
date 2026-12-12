@@ -107,6 +107,8 @@ data class CommandData(
     /** The index of the enum holding the command's names, its own among them, or -1 for a command with no other. */
     val aliases: Int,
     val overloads: List<List<CommandParameter>>,
+    /** The chained subcommand sets its overloads use, by index, as `/execute` uses its one. */
+    val chained: List<Int> = emptyList(),
 )
 
 /**
@@ -124,8 +126,18 @@ data class CommandParameter(val name: String, val symbol: Int, val optional: Boo
         /** Set on a symbol whose low bits index a soft enum. */
         const val SOFT_ENUM = 0x4000000
 
+        /** Set on a symbol whose low bits index a set of chained subcommands, which the rest of the line goes on with. */
+        const val CHAINED = 0x8000000
+
     }
 }
+
+/**
+ * A set of chained subcommands, like `/execute`'s: each word one can
+ * start with, by index into [AvailableCommands.chainedValues], with the
+ * index of the enum its overloads start with, which holds the word.
+ */
+data class ChainedSubcommands(val name: String, val words: List<Pair<Int, Int>>)
 
 /** A set of words a parameter may take, as indices into the packet's [AvailableCommands.enumValues]. */
 data class CommandEnum(val name: String, val values: List<Int>)
@@ -148,13 +160,17 @@ class AvailableCommands(
     val enums: List<CommandEnum>,
     val commands: List<CommandData>,
     val softEnums: List<SoftEnum> = emptyList(),
+    /** The words chained subcommands start with, which [chained] point at by index. */
+    val chainedValues: List<String> = emptyList(),
+    val chained: List<ChainedSubcommands> = emptyList(),
 ) : ServerPacket {
     override val id get() = AVAILABLE_COMMANDS
 
     override fun encodeBody(out: ByteBuf) {
         out.writeVarUInt(enumValues.size)
         enumValues.forEach(out::writeString)
-        out.writeVarUInt(0) // Chained subcommand values, which only /execute has
+        out.writeVarUInt(chainedValues.size)
+        chainedValues.forEach(out::writeString)
         out.writeVarUInt(0) // Suffixes, like the L of /xp 5L
         out.writeVarUInt(enums.size)
         for (enum in enums) {
@@ -162,7 +178,15 @@ class AvailableCommands(
             out.writeVarUInt(enum.values.size)
             enum.values.forEach(out::writeIntLE)
         }
-        out.writeVarUInt(0) // Chained subcommands
+        out.writeVarUInt(chained.size)
+        for (set in chained) {
+            out.writeString(set.name)
+            out.writeVarUInt(set.words.size)
+            for ((word, enum) in set.words) {
+                out.writeVarUInt(word)
+                out.writeVarUInt(enum)
+            }
+        }
         out.writeVarUInt(commands.size)
         for (command in commands) {
             out.writeString(command.name)
@@ -170,10 +194,12 @@ class AvailableCommands(
             out.writeShortLE(0) // Flags
             out.writeString(command.permission.wireName)
             out.writeIntLE(command.aliases)
-            out.writeVarUInt(0) // Chained subcommands it uses
+            out.writeVarUInt(command.chained.size)
+            command.chained.forEach(out::writeIntLE)
             out.writeVarUInt(command.overloads.size)
             for (overload in command.overloads) {
-                out.writeBoolean(false) // Chaining
+                // A command with chained subcommands marks every overload as chaining, `run`'s too, as BDS sends /execute's.
+                out.writeBoolean(command.chained.isNotEmpty())
                 out.writeVarUInt(overload.size)
                 for (parameter in overload) {
                     out.writeString(parameter.name)

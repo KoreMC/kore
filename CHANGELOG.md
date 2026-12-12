@@ -20,6 +20,7 @@ Each release, newest first, with the client version it's for. What's done since 
 - Plugins get a player's XUID as `player.xuid`, and the join event no longer has `persistentId`
 - The allowlist, kept in `allowlist.json` as the dedicated server keeps it
 - The dedicated server's `save`, `transfer`, `changesetting` and `permission` commands
+- `/execute` and `/tag`, with `tag=` in selectors
 
 ## 0.2.0
 

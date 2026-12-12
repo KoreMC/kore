@@ -155,6 +155,61 @@ object MessageType : BasicType(0x44, "message") {
     override fun read(reader: CommandReader): String = reader.rest()
 }
 
+/** The rest of a command line from [start], as [ChainedType] and [CommandLineType] read it, there for the command to go on reading. */
+class Rest(val line: String, val start: Int) {
+    val text: String get() = line.substring(start)
+}
+
+/** Everything left, which mustn't be nothing, as a [Rest]. */
+private fun readRest(reader: CommandReader): Rest {
+    val start = reader.skipSpaces().cursor
+    if (start >= reader.line.length) reader.failAt(start)
+    reader.cursor = reader.line.length
+    return Rest(reader.line, start)
+}
+
+/**
+ * A chained subcommand, which goes on with the rest of the line, as each
+ * of `/execute`'s does: the client completes it from [words], each a word
+ * a subcommand starts with and the enum of its overloads that holds it.
+ * The command reads the rest itself, with the overloads that start so.
+ */
+class ChainedType(val name: String, val words: List<Pair<String, EnumType>>) : ParamType(name) {
+    override fun read(reader: CommandReader): Rest = readRest(reader)
+}
+
+/** A whole command line, like `/execute run`'s, read as the rest of the line, for the command to run. */
+object CommandLineType : BasicType(0x5A, "command") {
+    override fun read(reader: CommandReader): Rest = readRest(reader)
+}
+
+/** A comparison, like `/execute if score`'s `<=`. */
+object CompareOperatorType : BasicType(0x07, "compare operator") {
+    /** The comparisons there are, by how they're written. */
+    val comparisons: Map<String, (Int, Int) -> Boolean> = mapOf(
+        "<" to { a, b -> a < b }, "<=" to { a, b -> a <= b }, "=" to { a, b -> a == b }, ">=" to { a, b -> a >= b }, ">" to { a, b -> a > b },
+    )
+
+    override fun read(reader: CommandReader): String {
+        val start = reader.skipSpaces().cursor
+        return reader.word().takeIf { it in comparisons } ?: reader.failAt(start)
+    }
+}
+
+/** A range of whole numbers, as `/execute if score ... matches` takes one: `5`, `1..4`, `..5` or `6..`, read as its ends, either open. */
+object IntRangeType : BasicType(0x17, "integer range") {
+    override fun read(reader: CommandReader): Pair<Int?, Int?> {
+        val start = reader.skipSpaces().cursor
+        val word = reader.word()
+        val dots = word.indexOf("..")
+        if (dots < 0) return (word.toIntOrNull() ?: reader.failAt(start)).let { it to it }
+        val low = word.substring(0, dots)
+        val high = word.substring(dots + 2)
+        if (low.isEmpty() && high.isEmpty()) reader.failAt(start)
+        return (if (low.isEmpty()) null else low.toIntOrNull() ?: reader.failAt(start)) to (if (high.isEmpty()) null else high.toIntOrNull() ?: reader.failAt(start))
+    }
+}
+
 /** JSON, like the rawtext `/tellraw` takes: the rest of the line, which the command reads as JSON itself. */
 object JsonType : BasicType(0x4A, "json") {
     override fun read(reader: CommandReader): String = reader.rest()

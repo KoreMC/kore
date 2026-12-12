@@ -93,6 +93,9 @@ import org.koremc.world.Effect
 import org.koremc.world.Features
 import org.koremc.world.FlatWorld
 import org.koremc.world.MobKind
+import org.koremc.world.Mob
+import org.koremc.world.restoreMob
+import org.koremc.world.savedMob
 import org.koremc.world.PLAYER_EYE_HEIGHT
 import org.koremc.world.ProjectileKind
 import org.koremc.world.Vec3
@@ -194,6 +197,9 @@ class PlayersTest {
 
     /** What every player had when they last left, or null for players new to the world. */
     private var saved: NbtMap? = null
+
+    /** What the last save of a player saved. */
+    private var lastSave: NbtMap? = null
     private val game = GameData(
         world, emptyList(), org.koremc.protocol.BlockDefinitions(emptyList()), creative, emptyMap(), Drops(emptyList(), creative, palette),
         items = ItemStacks(listOf(helmet, chestplate, shield, sword, axe, mace, snowball, rod, enderPearl, bow, arrow, crossbow, trident, windCharge, splashPotion, lingeringPotion, firework, bucket, milkBucket, wheat),
@@ -202,7 +208,9 @@ class PlayersTest {
         players = object : PlayerSaves {
             override fun load(player: UUID) = saved
 
-            override fun save(player: UUID, data: NbtMap) {}
+            override fun save(player: UUID, data: NbtMap) {
+                lastSave = data
+            }
         },
         random = longestRolls,
     )
@@ -333,6 +341,23 @@ class PlayersTest {
 
     /** A tick of showing players to each other, as the server runs it. */
     private fun tick() = clients.forEach { it.session.syncPlayers() }
+
+    @Test
+    fun `players and mobs keep their tags, saved as the game saves them`() {
+        saved = NbtMap.builder().putList("Tags", NbtType.STRING, listOf("red", "blue")).build()
+        val steve = Client(1, "Steve", "1111")
+        assertEquals(listOf("red", "blue"), steve.session.tags.toList())
+        steve.session.tags += "green"
+        steve.session.savePlayer()
+        assertEquals(listOf("red", "blue", "green"), assertNotNull(lastSave).getList("Tags", NbtType.STRING))
+
+        val cow = world.addMob(Mob(world.newEntityId(), MobKind.COW, Vec3(3.5f, -63f, 3.5f), 0f))
+        cow.tags += "pet"
+        val data = savedMob(cow, 1)
+        assertEquals(listOf("pet"), data.getList("Tags", NbtType.STRING))
+        world.removeMob(cow.id)
+        assertEquals(setOf("pet"), world.restoreMob(MobKind.COW, data, Vec3(3.5f, -63f, 3.5f), Vec3(0f, 0f, 0f), game.items).tags)
+    }
 
     @Test
     fun `players see mobs appear, hurt and knock them back with a hit, milk a grown cow and feed one, which falls in love`() {

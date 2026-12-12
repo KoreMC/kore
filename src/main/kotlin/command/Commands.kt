@@ -19,7 +19,9 @@ import org.koremc.protocol.CommandPermission.OWNER
 import org.koremc.protocol.Difficulty
 import org.koremc.protocol.GameMode
 import org.koremc.protocol.PlaySound
+import org.koremc.protocol.ProtocolEnums
 import org.koremc.protocol.SetDifficulty
+import org.koremc.protocol.UpdateSoftEnumPacket
 import org.koremc.protocol.Transfer
 import org.koremc.protocol.SetSpawnPosition
 import org.koremc.protocol.SetTitle
@@ -41,6 +43,7 @@ import org.koremc.world.STAND_HALF_WIDTH
 import org.koremc.world.STAND_HEIGHT
 import org.koremc.world.STAND_NAME
 import org.koremc.world.BlockBox
+import org.koremc.world.Dimension
 import org.koremc.world.DAY_LENGTH
 import org.koremc.world.EFFECT_KINDS
 import org.koremc.world.Edited
@@ -213,6 +216,9 @@ class Commands(
     private val cloneModes = EnumType("CloneMode", listOf("force", "move", "normal"))
 
     /** The blocks, which the client completes by their short names, as it does items. */
+    /** The tags there are, which the client offers as `/tag`'s names as they're given. */
+    private val tagNames = SoftEnumType(TAG_NAMES, emptyList(), anyWord = true)
+
     private val blockNames = SoftEnumType("Block", world.blocks.states.map { it.name.removePrefix("minecraft:") }.distinct().sorted(), namespace = "minecraft")
 
     private val effectNames = EnumType("Effect", EFFECT_KINDS.map { it.name })
@@ -261,11 +267,17 @@ class Commands(
     val map = CommandMap(vanilla(), config.allowCheats)
 
     /** Runs [line] for [source]. */
-    fun run(source: CommandSource, line: String): CommandResult {
+    fun run(source: CommandSource, line: String): CommandResult = within(source) { map.run(source, line) }
+
+    /** Does [work] in the dimension [source] is in: the one `/execute` took it to, or a player's own. */
+    private fun <T> within(source: CommandSource, work: () -> T): T {
         val before = game
-        game = (source as? Session)?.let { home.inside(it.world) } ?: home
+        game = when (source) {
+            is ExecuteSource -> home.inside(source.dimension) ?: home
+            else -> (source.entity as? Session)?.let { home.inside(it.world) } ?: home
+        }
         try {
-            return map.run(source, line)
+            return work()
         } finally {
             game = before
         }
@@ -276,7 +288,7 @@ class Commands(
             list(), me(), tell(), tellRaw(), say(), title(), titleRaw(), gameMode(), give(), clear(), teleport(), kill(), effect(), xp(), enchant(),
             time(), weather(), toggleDownfall(), dayLock(), difficulty(), gameRule(), setWorldSpawn(), spawnPoint(), clearSpawnPoint(),
             setBlock(), fill(), clone(), testForBlock(), testForBlocks(), testFor(), playSound(), stopSound(), particle(), summon(),
-            kick(), op(), deop(), permission(), allowlist(), setMaxPlayers(), stop(), save(), transfer(), changeSetting(), scoreboard(),
+            tag(), execute(), kick(), op(), deop(), permission(), allowlist(), setMaxPlayers(), stop(), save(), transfer(), changeSetting(), scoreboard(),
         ) + listOfNotNull(about().takeIf { config.koreCommands.about }, reload().takeIf { config.koreCommands.reload })
         val all = commands + fromPlugins(commands.flatMap { listOf(it.name) + it.aliases }.toSet() + setOf("help", "?"))
         return all + help(all.flatMap { listOf(it.name) + it.aliases } + listOf("help", "?"))
@@ -342,8 +354,8 @@ class Commands(
     }
 
     /** Whoever ran a plugin's command, as Script API's `CustomCommandOrigin`. */
-    private fun originOf(source: CommandSource): JsonObject = when (source) {
-        is Session -> JsonObject(mapOf("sourceType" to JsonPrimitive("Entity"), "sourceEntity" to playerRef(source)))
+    private fun originOf(source: CommandSource): JsonObject = when (val entity = source.entity) {
+        is Session -> JsonObject(mapOf("sourceType" to JsonPrimitive("Entity"), "sourceEntity" to playerRef(entity)))
         else -> JsonObject(mapOf("sourceType" to JsonPrimitive("Server")))
     }
 
@@ -422,11 +434,11 @@ class Commands(
     /** A private message, which the players it's for see in grey italics, as does whoever sent it. */
     private fun tell() = command("tell", ANY, cheat = false, aliases = listOf("w", "msg")) {
         overload(required("target", TargetType), required("message", MessageType)) {
-            val targets = players("target").filter { it !== source }.ifEmpty { fail("commands.message.sameTarget") }
+            val targets = players("target").filter { it !== source.entity }.ifEmpty { fail("commands.message.sameTarget") }
             val message = expand(string("message"))
             for (target in targets) {
                 target.message(Text(Text.TRANSLATION, "§7§o%commands.message.display.incoming", parameters = listOf(source.name, message), needsTranslation = true, xuid = xuidOf(source)))
-                val sender = source as? Session
+                val sender = source.entity as? Session
                 if (sender == null) {
                     success("commands.message.display.outgoing", target.name, message)
                 } else {
@@ -462,7 +474,7 @@ class Commands(
         val modeName = "%gameMode.${resolved.name.lowercase()}"
         for (target in playersOrSelf("player")) {
             target.changeGameMode(resolved)
-            if (target === source) {
+            if (target === source.entity) {
                 success("commands.gamemode.success.self", modeName)
             } else {
                 success("commands.gamemode.success.other", modeName, target.name)
@@ -485,7 +497,7 @@ class Commands(
             for (target in targets) {
                 target.give(stack)
                 success("commands.give.success", stack.item.displayName, amount, target.name)
-                if (target !== source) target.message(Text(Text.TRANSLATION, "%commands.give.successRecipient", parameters = listOf(stack.item.displayName, amount.toString()), needsTranslation = true))
+                if (target !== source.entity) target.message(Text(Text.TRANSLATION, "%commands.give.successRecipient", parameters = listOf(stack.item.displayName, amount.toString()), needsTranslation = true))
             }
         }
     }
@@ -1265,6 +1277,257 @@ class Commands(
         }
     }
 
+    /**
+     * `/tag`, as Bedrock's: adds, removes and lists the tags of players and
+     * mobs, which selectors pick them out by with `tag=`. Adding or removing
+     * counts once, however many it changed, as BDS counts it.
+     */
+    private fun tag() = command("tag", GAME_DIRECTORS, cheat = true) {
+        overload(required("entity", WildcardTargetType), required("action", EnumType("TagChangeAction", listOf("add", "remove"))), required("name", tagNames)) {
+            val found = entities("entity")
+            val tag = string("name")
+            val adding = string("action") == "add"
+            val changed = found.filter { entity -> entity.tags?.let { if (adding) it.add(tag) else it.remove(tag) } == true }
+            val verb = if (adding) "add" else "remove"
+            if (changed.isEmpty()) fail("commands.tag.$verb.failed")
+            if (adding) players.forEach { it.tell(UpdateSoftEnumPacket(TAG_NAMES, listOf(tag), ProtocolEnums.SoftEnumUpdateType.ADD)) }
+            if (found.size == 1) success("commands.tag.$verb.success.single", tag, changed.single().name) else success("commands.tag.$verb.success.multiple", tag, changed.size)
+        }
+        overload(required("entity", WildcardTargetType), required("action", EnumType("TagListAction", listOf("list")))) {
+            val found = entities("entity")
+            val all = found.flatMap { it.tags.orEmpty() }
+            val listed = all.joinToString(", ")
+            val single = found.singleOrNull()
+            when {
+                single != null && all.isEmpty() -> success("commands.tag.list.single.empty", single.name)
+                single != null -> success("commands.tag.list.single.success", single.name, all.size, listed)
+                all.isEmpty() -> success("commands.tag.list.multiple.empty", found.size)
+                else -> success("commands.tag.list.multiple.success", found.size, all.size, listed)
+            }
+        }
+    }
+
+    /**
+     * `/execute`, as Bedrock's, with its chained subcommands: each changes
+     * who runs what follows, where, facing which way and in which
+     * dimension, or tests something, and goes on with the rest of the line,
+     * once for each entity it picks, till `run` runs a command. A test with
+     * nothing after it says whether it passed. The whole line is read
+     * first, so a mistake anywhere in it runs none of it.
+     */
+    private fun execute() = command("execute", GAME_DIRECTORS, cheat = true) {
+        fun word(name: String, vararg words: String) = EnumType(name, words.toList())
+        val asWord = word("Option_As", "as")
+        val ifUnless = word("Option_If_Unless", "if", "unless")
+        val positioned = word("Option_Positioned", "positioned")
+        val rotated = word("Option_Rotated", "rotated")
+        val facingWord = word("Option_Facing", "facing")
+        val anchor = word("ActorLocation", "eyes", "feet")
+        val chain = ChainedType(
+            "ExecuteChainedOption_0",
+            listOf(
+                "as" to asWord, "at" to word("Option_At", "at"), "in" to word("Option_In", "in"), "positioned" to positioned,
+                "rotated" to rotated, "facing" to facingWord, "align" to word("Option_Align", "align"), "anchored" to word("Option_Anchored", "anchored"),
+                "if" to ifUnless, "unless" to ifUnless, "run" to word("Option_Run", "run"),
+            ),
+        )
+        val next = required("chainedCommand", chain)
+        val after = optional("chainedCommand", chain)
+        val subcommand = "subcommand"
+        val secondary = "secondary subcommand"
+
+        overload(required(subcommand, asWord), required("origin", TargetType), next) {
+            for (entity in entities("origin")) goOn(chainContext().copy(entity = entity))
+        }
+        overload(required(subcommand, word("Option_At", "at")), required("origin", TargetType), next) {
+            val context = chainContext()
+            for (entity in entities("origin")) {
+                goOn(context.copy(origin = entity.feet, positionOf = entity, yaw = entity.yaw, pitch = entity.pitch, dimension = entity.dimension ?: context.dimension))
+            }
+        }
+        overload(required(subcommand, word("Option_In", "in")), required("dimension", word("Dimension", "overworld", "nether", "the_end")), next) {
+            val context = chainContext()
+            val to = when (string("dimension")) {
+                "nether" -> Dimension.NETHER
+                "the_end" -> Dimension.THE_END
+                else -> Dimension.OVERWORLD
+            }
+            // Into or out of the Nether, a step across is 8 times as far, as BDS scales x and z.
+            val scale = when {
+                context.dimension == Dimension.NETHER && to != Dimension.NETHER -> NETHER_SCALE
+                context.dimension != Dimension.NETHER && to == Dimension.NETHER -> 1 / NETHER_SCALE
+                else -> 1f
+            }
+            val at = context.origin
+            goOn(context.copy(origin = Vec3(at.x * scale, at.y, at.z * scale), positionOf = null, dimension = to))
+        }
+        overload(required(subcommand, positioned), required("position", PositionType), next) {
+            goOn(chainContext().copy(origin = point("position"), positionOf = null))
+        }
+        overload(required(subcommand, positioned), required(secondary, asWord), required("origin", TargetType), next) {
+            val context = chainContext()
+            for (entity in entities("origin")) goOn(context.copy(origin = entity.feet, positionOf = entity))
+        }
+        overload(required(subcommand, rotated), required("yaw", RelativeFloatType), required("pitch", RelativeFloatType), next) {
+            val context = chainContext()
+            goOn(context.copy(yaw = relative("yaw")!!.from(context.yaw.toDouble()).toFloat(), pitch = relative("pitch")!!.from(context.pitch.toDouble()).toFloat()))
+        }
+        overload(required(subcommand, rotated), required(secondary, asWord), required("origin", TargetType), next) {
+            val context = chainContext()
+            for (entity in entities("origin")) goOn(context.copy(yaw = entity.yaw, pitch = entity.pitch))
+        }
+        overload(required(subcommand, facingWord), required("position", PositionType), next) {
+            val context = chainContext()
+            val (yaw, pitch) = facing(context.origin, point("position"))
+            goOn(context.copy(yaw = yaw, pitch = pitch))
+        }
+        overload(required(subcommand, facingWord), required(secondary, word("Option_Entity", "entity")), required("origin", TargetType), required("anchor", anchor), next) {
+            val context = chainContext()
+            for (entity in entities("origin")) {
+                val (yaw, pitch) = facing(context.origin, anchorOf(entity, string("anchor") == "eyes"))
+                goOn(context.copy(yaw = yaw, pitch = pitch))
+            }
+        }
+        overload(required(subcommand, word("Option_Align", "align")), required("axes", StringType), next) {
+            val axes = string("axes")
+            if (axes.isEmpty() || axes.any { it !in "xyz" } || axes.toSet().size != axes.length) fail("commands.execute.align.invalidInput")
+            val context = chainContext()
+            val at = context.origin
+            fun floored(axis: Char, value: Float) = if (axis in axes) kotlin.math.floor(value) else value
+            goOn(context.copy(origin = Vec3(floored('x', at.x), floored('y', at.y), floored('z', at.z)), positionOf = null))
+        }
+        overload(required(subcommand, word("Option_Anchored", "anchored")), required("anchored", anchor), next) {
+            val context = chainContext()
+            val origin = context.positionOf?.let { anchorOf(it, string("anchored") == "eyes") } ?: context.origin
+            goOn(context.copy(origin = origin, positionOf = null))
+        }
+        overload(required(subcommand, ifUnless), required(secondary, word("Option_Condition_Block", "block")), required("position", BlockPositionType), required("block", blockNames), after) {
+            testBlock()
+        }
+        overload(
+            required(subcommand, ifUnless), required(secondary, word("Option_Condition_Block", "block")), required("position", BlockPositionType), required("block", blockNames),
+            required("blockStates", BlockStatesType), after,
+        ) {
+            testBlock()
+        }
+        overload(
+            required(subcommand, ifUnless), required(secondary, word("Option_Condition_Blocks", "blocks")), required("begin", BlockPositionType), required("end", BlockPositionType),
+            required("destination", BlockPositionType), required("scan mode", word("BlocksScanMode", "all", "masked")), after,
+        ) {
+            val source = BlockBox(block("begin"), block("end"))
+            if (source.volume > MAX_EXECUTE_BLOCKS) {
+                error("commands.execute.ifUnlessBlocks.tooManyBlocks", MAX_EXECUTE_BLOCKS, source.volume)
+                return@overload condition(false, "blocks")
+            }
+            val target = source.movedTo(block("destination"))
+            val count = if (source.inWorld && target.inWorld) world.compare(source, target.min, masked = string("scan mode") == "masked") else null
+            condition(count != null, "blocks", count)
+        }
+        overload(required(subcommand, ifUnless), required(secondary, word("Option_Condition_Entity", "entity")), required("target", TargetType), after) {
+            condition(pickEntities(target("target")).isNotEmpty(), "entity")
+        }
+        val scoreWord = word("Option_Condition_Score", "score")
+        val objectives = SoftEnumType(OBJECTIVE_NAMES, emptyList(), anyWord = true)
+        overload(
+            required(subcommand, ifUnless), required(secondary, scoreWord), required("target", TargetType), required("objective", objectives),
+            required("operation", CompareOperatorType), required("source", TargetType), required("objective", objectives, key = SOURCE_OBJECTIVE), after,
+        ) {
+            val mine = scoreFor(target("target"), string("objective"))
+            val theirs = scoreFor(target("source"), string(SOURCE_OBJECTIVE))
+            val compare = CompareOperatorType.comparisons.getValue(string("operation"))
+            condition(mine != null && theirs != null && compare(mine, theirs), "score")
+        }
+        overload(
+            required(subcommand, ifUnless), required(secondary, scoreWord), required("target", TargetType), required("objective", objectives),
+            required("matches", word("ScoreRangeMode", "matches")), required("range", IntRangeType), after,
+        ) {
+            val score = scoreFor(target("target"), string("objective"))
+            @Suppress("UNCHECKED_CAST")
+            val (low, high) = value("range") as Pair<Int?, Int?>
+            condition(score != null && (low == null || score >= low) && (high == null || score <= high), "score")
+        }
+        overload(required(subcommand, word("Option_Run", "run")), required("command", CommandLineType)) {
+            runInChain((value("command") as Rest).text)
+        }
+    }
+
+    /** Where the chain is: the source, if it's partway through one, or else a new one from where it is. */
+    private fun CommandCall.chainContext(): ExecuteSource = ExecuteSource.of(source, world.dimension)
+
+    /** Goes on with the rest of the chain in [context], taking in what it said and did. */
+    private fun CommandCall.goOn(context: ExecuteSource) {
+        val result = within(context) { map.runChained("execute", value("chainedCommand") as Rest, context) }
+        messages += result.messages
+        successes += result.successes
+    }
+
+    /**
+     * Ends a test: one that failed ends the chain, saying so, while one
+     * that passed goes on, or with nothing after it, says it passed. `unless`
+     * turns the test round. [count] is how many blocks `blocks` matched.
+     */
+    private fun CommandCall.condition(passed: Boolean, test: String, count: Int? = null) {
+        val word = string("subcommand")
+        if (passed == (word == "unless")) {
+            if (count != null) fail("commands.execute.falseConditionWithCount", word, test, count) else fail("commands.execute.falseCondition", word, test)
+        }
+        when {
+            has("chainedCommand") -> goOn(chainContext())
+            count != null -> success("commands.execute.trueConditionWithCount", count)
+            else -> success("commands.execute.trueCondition")
+        }
+    }
+
+    /** `if block`: whether the block there is the one named, with the states given. One outside the world is never it. */
+    private fun CommandCall.testBlock() {
+        val pos = block("position")
+        if (pos.y !in MIN_Y..MAX_Y) {
+            error("commands.execute.outRangedDetectPosition", pos.x, pos.y, pos.z)
+            return condition(false, "block")
+        }
+        val matches = blockFilter("block", "blockStates")
+        condition(world.stateAt(pos)?.let(matches) == true, "block")
+    }
+
+    /**
+     * [target]'s score on [objectiveName], for `if score`, or null, saying
+     * why there's none: one target only, from a selector that picks one; a
+     * name no player online has is a fake player's.
+     */
+    private fun CommandCall.scoreFor(target: Target, objectiveName: String): Int? {
+        val holder = when (target) {
+            is Target.Name -> pick(target).firstOrNull()?.let { Participant.Player(it.uniqueId) } ?: Participant.Fake(target.name)
+            is Target.Selector -> {
+                val found = pick(target)
+                if (found.size > 1) {
+                    error("commands.execute.ifUnlessScore.targets.tooMany", found.size)
+                    return null
+                }
+                Participant.Player((found.singleOrNull() ?: return null.also { error("commands.generic.noTargetMatch") }).uniqueId)
+            }
+        }
+        val objective = board.objective(objectiveName) ?: return null.also { error("commands.execute.ifUnlessScore.objectiveNotFound", objectiveName) }
+        if (board.idOf(holder) == null) return null.also { error("commands.execute.ifUnlessScore.targets.empty", (target as? Target.Name)?.name ?: nameOf(holder)) }
+        return board.score(objective, holder) ?: null.also { error("commands.execute.ifUnlessScore.score.notFound", objectiveName, nameOf(holder)) }
+    }
+
+    /**
+     * `run`: runs [line] as the chain has it, taking in what it said. One
+     * that did nothing it counts as done says so, naming who it ran as, or
+     * `[Null]` for nobody.
+     */
+    private fun CommandCall.runInChain(line: String) {
+        val context = chainContext()
+        val result = run(context, line)
+        messages += result.messages
+        successes += result.successes
+        if (result.successes == 0 && result.messages.isNotEmpty() && result.messages.none { it.success }) {
+            val named = line.trim().removePrefix("/").substringBefore(' ').lowercase()
+            val command = map.find(named, context.permission)?.name ?: named
+            error("commands.execute.failed", command, context.entity?.name ?: "[Null]")
+        }
+    }
+
     /** Sets how many players can be on the server at once, while it runs, though never fewer than are on. */
     private fun setMaxPlayers() = command("setmaxplayers", ADMIN, cheat = false) {
         overload(required("maxPlayers", IntType)) {
@@ -1477,7 +1740,7 @@ class Commands(
             }
             val reason = string("reason")
             for (player in found) {
-                if (player === source) {
+                if (player === source.entity) {
                     error("commands.kick.not.yourself")
                     continue
                 }
@@ -1753,10 +2016,10 @@ class Commands(
     }
 
     /** The players [target] means, for whoever runs the command, from where they are. */
-    private fun CommandCall.pick(target: Target): List<Session> = target.select(players, source as? Session, source.origin, source.yaw, source.pitch)
+    private fun CommandCall.pick(target: Target): List<Session> = target.select(players, source.entity as? Session, source.origin, source.yaw, source.pitch)
 
     /** What [target] means among everything commands can pick out, for whoever runs the command, from where they are. */
-    private fun CommandCall.pickEntities(target: Target): List<Selectable> = target.select(entities, source as? Session, source.origin, source.yaw, source.pitch)
+    private fun CommandCall.pickEntities(target: Target): List<Selectable> = target.select(entities, source.entity, source.origin, source.yaw, source.pitch)
 
     /** The players the parameter called [name] means, of whom there must be one at least. */
     private fun CommandCall.players(name: String): List<Session> = pick(target(name)).ifEmpty { fail("commands.generic.noTargetMatch") }
@@ -1765,7 +2028,7 @@ class Commands(
     private fun CommandCall.playersOrSelf(name: String): List<Session> = if (has(name)) players(name) else self()
 
     /** Whoever ran the command, as a player. */
-    private fun CommandCall.self(): List<Session> = listOfNotNull(source as? Session).ifEmpty { fail("commands.generic.noTargetMatch") }
+    private fun CommandCall.self(): List<Session> = listOfNotNull(source.entity as? Session).ifEmpty { fail("commands.generic.noTargetMatch") }
 
     /** The players and other entities the parameter called [name] means, of which there must be one at least. */
     private fun CommandCall.entities(name: String): List<Selectable> = pickEntities(target(name)).ifEmpty { fail("commands.generic.noTargetMatch") }
@@ -1780,15 +2043,18 @@ class Commands(
      * world.
      */
     private val entities: List<Selectable>
-        get() = players +
-            world.items.map { WorldEntity(ITEM_TYPE, it.stack.item.displayName, it.position, ITEM_SIZE, ITEM_SIZE, it::teleport) { world.removeItem(it.id) } } +
+        get() = players + worldEntities()
+
+    /** Everything commands can pick out but players, in the dimension the command runs in. */
+    private fun worldEntities(): List<WorldEntity> = (
+        world.items.map { WorldEntity(ITEM_TYPE, it.stack.item.displayName, it.position, ITEM_SIZE, ITEM_SIZE, it::teleport) { world.removeItem(it.id) } } +
             world.orbs.map { WorldEntity(ORB_TYPE, ORB_NAME, it.position, ITEM_SIZE, ITEM_SIZE, it::teleport) { world.removeOrb(it.id) } } +
             world.fallingBlocks.map {
                 WorldEntity(FALLING_BLOCK_TYPE, FALLING_BLOCK_NAME, it.position, FALLING_BLOCK_SIZE, FALLING_BLOCK_SIZE, it::teleport) { world.removeFallingBlock(it.id) }
             } +
             world.projectiles.map { WorldEntity(it.kind.entity, it.kind.title, it.position, it.kind.width, it.kind.height, it::teleport) { world.removeProjectile(it.id) } } +
             // A mob killed dies, dropping what it drops.
-            world.mobs.filter { !it.dead }.map { WorldEntity(it.kind.entity, it.kind.title, it.position, it.width, it.height, it::teleport, it::kill) } +
+            world.mobs.filter { !it.dead }.map { WorldEntity(it.kind.entity, it.kind.title, it.position, it.width, it.height, it::teleport, it.tags, it.yaw, it::kill) } +
             // An armour stand killed goes, dropping nothing, as BDS's does.
             world.stands.map { WorldEntity(ARMOR_STAND, STAND_NAME, it.at, 2 * STAND_HALF_WIDTH, STAND_HEIGHT, it::teleport) { world.removeStand(it.id) } } +
             // As BDS's: a boat killed leaves nothing but a chest boat's items, a cart its own item whole and what was in it, lit TNT nothing.
@@ -1806,6 +2072,7 @@ class Commands(
             // A painting stays on its wall; killed, it comes down as broken.
             world.paintings.map { WorldEntity(PAINTING, PAINTING_NAME, it.at, it.motive.width.toFloat(), it.motive.height.toFloat(), {}) { world.takeDownPainting(it, drops = true, game.items) } } +
             world.hooks.map { WorldEntity(FISHING_HOOK, HOOK_NAME, Vec3(it.position[0], it.position[1], it.position[2]), HOOK_HEIGHT, HOOK_HEIGHT, it::teleport) { world.removeHook(it.id) } }
+        ).onEach { it.dimension = world.dimension }
 
     /** [message] with each selector in it, like `@a`, written out as the names of what it means. */
     private fun CommandCall.expand(message: String): String = message.split(' ').joinToString(" ") { word ->
@@ -1816,7 +2083,7 @@ class Commands(
 
     private fun tellEveryone(text: Text) = players.forEach { it.message(text) }
 
-    private fun xuidOf(source: CommandSource) = (source as? Session)?.player?.xuid.orEmpty()
+    private fun xuidOf(source: CommandSource) = (source.entity as? Session)?.player?.xuid.orEmpty()
 
     /** An item's full name, from the name a command gave, which can leave out the namespace. */
     private fun itemName(name: String) = if (':' in name) name else "minecraft:$name"
@@ -1835,12 +2102,27 @@ private class WorldEntity(
     override val width: Float,
     override val height: Float,
     val teleport: (Vec3) -> Unit,
+    /** Its tags, for what can have them: mobs, so far. */
+    override val tags: MutableSet<String>? = null,
+    override val yaw: Float = 0f,
     val remove: () -> Unit,
 ) : Selectable {
-    override val yaw get() = 0f
     override val pitch get() = 0f
     override val gameMode: GameMode? get() = null
+    override var dimension: Dimension? = null
 }
+
+/** The soft enum of the tags there are, which players' clients complete `/tag`'s names from. */
+const val TAG_NAMES = "TagValues"
+
+/** Where `/execute if score` keeps the source's objective, as both its objectives are named `objective`. */
+private const val SOURCE_OBJECTIVE = "sourceObjective"
+
+/** How much farther a step in the overworld goes than one in the Nether, as `/execute in` scales positions across. */
+private const val NETHER_SCALE = 8f
+
+/** The most blocks `/execute if blocks` compares, as BDS's cap. */
+private const val MAX_EXECUTE_BLOCKS = 32768
 
 /** The soft enum of the objectives' names, which players' clients complete `/scoreboard`'s objectives from. */
 const val OBJECTIVE_NAMES = "ScoreboardObjectives"

@@ -64,6 +64,45 @@ class CommandsTest {
     }
 
     @Test
+    fun `chained subcommands list their words, each with the enum its overloads start with, and every overload of the command chains`() {
+        val commands = AvailableCommands(
+            enumValues = listOf("as", "run"),
+            enums = listOf(CommandEnum("Option_As", listOf(0)), CommandEnum("Option_Run", listOf(1))),
+            commands = listOf(
+                CommandData(
+                    "execute", "commands.execute.description", CommandPermission.GAME_DIRECTORS, aliases = -1,
+                    listOf(
+                        listOf(CommandParameter("subcommand", 0x300000, false), CommandParameter("chainedCommand", 0x8100000, false, options = 4)),
+                        listOf(CommandParameter("subcommand", 0x300001, false), CommandParameter("command", 0x10005A, false, options = 2)),
+                    ),
+                    chained = listOf(0),
+                ),
+            ),
+            chainedValues = listOf("as", "run"),
+            chained = listOf(ChainedSubcommands("ExecuteChainedOption_0", listOf(0 to 0, 1 to 1))),
+        )
+
+        // As BDS 1.26.70 sends /execute's.
+        val expected = Unpooled.buffer().writeVarUInt(76)
+            .writeVarUInt(2).writeString("as").writeString("run")
+            .writeVarUInt(2).writeString("as").writeString("run")
+            .writeVarUInt(0)
+            .writeVarUInt(2).writeString("Option_As").writeVarUInt(1).writeIntLE(0).writeString("Option_Run").writeVarUInt(1).writeIntLE(1)
+            .writeVarUInt(1).writeString("ExecuteChainedOption_0").writeVarUInt(2).writeVarUInt(0).writeVarUInt(0).writeVarUInt(1).writeVarUInt(1)
+            .writeVarUInt(1).writeString("execute").writeString("commands.execute.description").writeShortLE(0).writeString("gamedirectors")
+            .writeIntLE(-1).writeVarUInt(1).writeIntLE(0)
+            .writeVarUInt(2)
+            .writeBoolean(true).writeVarUInt(2)
+            .writeString("subcommand").writeIntLE(0x300000).writeBoolean(false).writeByte(0)
+            .writeString("chainedCommand").writeIntLE(0x8100000).writeBoolean(false).writeByte(4)
+            .writeBoolean(true).writeVarUInt(2)
+            .writeString("subcommand").writeIntLE(0x300001).writeBoolean(false).writeByte(0)
+            .writeString("command").writeIntLE(0x10005A).writeBoolean(false).writeByte(2)
+            .writeVarUInt(0).writeVarUInt(0)
+        assertContentEquals(ByteBufUtil.getBytes(expected), commands.encode())
+    }
+
+    @Test
     fun `soft enums come last, their words written out`() {
         val commands = AvailableCommands(emptyList(), emptyList(), emptyList(), listOf(SoftEnum("Item", listOf("stone", "dirt"))))
 
