@@ -124,6 +124,9 @@ enum class BlockUpdate {
 
     /** A dry sponge soaking up the water around it, or a wet one in a hot biome drying. */
     SPONGE,
+
+    /** A suspicious block's brushing fading, once it's left alone. */
+    BRUSH,
 }
 
 /**
@@ -457,6 +460,7 @@ fun FlatWorld.tickBlocks(random: Random = Random.Default): Changes {
             BlockUpdate.FIRE -> changed += tickFire(at, state, random)
             BlockUpdate.HATCH -> hatchTick(at, sounds, events, changed, random)
             BlockUpdate.SPONGE -> spongeTick(at, state, sponges, random)
+            BlockUpdate.BRUSH -> if (fadeBrushing(at, state)) reshaped += at
         }
     }
     if (features.liquids) changed += fillFromAbove(since, events)

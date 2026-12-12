@@ -148,4 +148,48 @@ class BlocksWithUsesTest {
         world.setLiquid(at.side(Face.WEST), world.liquidState(Liquid.WATER, 0))
         assertTrue(!assertIs<AnchorUse.Exploded>(use(null)).blast.breaks, "water on two sides keeps the blocks")
     }
+
+    @Test
+    fun `a brush strokes suspicious sand clean in ten strokes, half a second apart, giving up what a structure buried in it`() {
+        world.loot = data.loot
+        world[at] = block("minecraft:suspicious_sand")
+        world.setBlockEntity(at, NbtMap.builder().putString("id", "BrushableBlock").putString("LootTable", "loot_tables/entities/desert_well_brushable_block.json").build())
+        fun stroke() = world.brush(at, world.stateAt(at)!!, Face.UP, items, data.enchantments, kotlin.random.Random(1))
+        fun wait(ticks: Int) = repeat(ticks) { world.tickBlocks(kotlin.random.Random(1)) }
+
+        assertNotNull(stroke())
+        assertNull(stroke(), "too soon")
+        assertEquals(1, world.stateAt(at)?.properties?.get("brushed_progress"))
+        repeat(8) {
+            wait(11)
+            assertEquals(HeldAfter.KEPT, assertNotNull(stroke()).held)
+        }
+        assertEquals(3, world.stateAt(at)?.properties?.get("brushed_progress"))
+        wait(11)
+        val clean = assertNotNull(stroke())
+        assertEquals(HeldAfter.WORN, clean.held)
+        assertEquals("brush_completed", clean.sound?.sound)
+        assertEquals("minecraft:sand", world.stateAt(at)?.name)
+        assertNull(world.blockEntityAt(at))
+        val found = world.items.single()
+        assertEquals(at.side(Face.UP).centre, found.position, "out on the side brushed")
+    }
+
+    @Test
+    fun `suspicious gravel left alone fades back once it isn't busy`() {
+        world[at] = block("minecraft:suspicious_gravel")
+        fun stroke() = world.brush(at, world.stateAt(at)!!, Face.NORTH, items, data.enchantments)
+        fun wait(ticks: Int) = repeat(ticks) { world.tickBlocks(kotlin.random.Random(1)) }
+        repeat(3) {
+            assertNotNull(stroke())
+            wait(11)
+        }
+        assertEquals(2, world.stateAt(at)?.properties?.get("brushed_progress"))
+        wait(15)
+        assertEquals(2, world.stateAt(at)?.properties?.get("brushed_progress"), "still busy from the last stroke")
+        wait(100)
+        assertEquals(0, world.stateAt(at)?.properties?.get("brushed_progress"))
+        assertEquals(0, world.blockEntityAt(at)?.getInt("brush_count"))
+        assertEquals("minecraft:suspicious_gravel", world.stateAt(at)?.name)
+    }
 }

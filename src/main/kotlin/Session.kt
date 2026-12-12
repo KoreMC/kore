@@ -640,6 +640,9 @@ import org.koremc.world.useComposter
 import org.koremc.world.useFrame
 import org.koremc.world.useJukebox
 import org.koremc.world.useCampfire
+import org.koremc.world.isBrushable
+import org.koremc.world.brush
+import org.koremc.world.BRUSH
 import org.koremc.world.setFire
 import org.koremc.world.useAnchor
 import org.koremc.world.AnchorUse
@@ -776,6 +779,9 @@ private const val KNOCK_OUT_MILLIS = 250L
 
 /** What the client says swung a player's arm as they used something on a block. */
 private const val INTERACT_SWING = "interact"
+
+/** How often the brush's sound plays, at most, for one player brushing. */
+private const val BRUSH_SOUND_TICKS = 8
 
 /** The game's message for what a jukebox has just started playing, which the song's title fills in. */
 private const val NOW_PLAYING = "record.nowPlaying"
@@ -3404,6 +3410,8 @@ class Session(
             viewers().forEach { it.showSwing(entityId, INTERACT_SWING) }
             return
         }
+        // A brush works on a block for as long as the button's held, each use the client sends a stroke.
+        if (clicked != null && clicked.name != AIR && heldStack?.item?.takeIf { it.runtimeId == use.heldItem }?.name == BRUSH) return useBrush(use, clicked)
         // With something in hand, sneaking passes over what a block does when it's clicked, but not what the item does to it.
         val blockFirst = !sneaking || use.heldItem == 0
         if (blockFirst && isBed(clicked?.name)) {
@@ -3437,6 +3445,27 @@ class Session(
                 log.debug("{} clicked {} at {}, which Kore can't open yet", player?.displayName, clicked.name, use.position)
             else -> onPlace(use)
         }
+    }
+
+    /** The block tick the brush's sound may next play at for this player, as BDS plays it at most every eight. */
+    private var brushSoundDue = 0L
+
+    /**
+     * A brush used on [clicked], as BDS's brush is, each use the client
+     * sends as the button's held: a suspicious block gets a stroke, as
+     * [brush] has it, and any block makes the brush's sound, at most every
+     * eight ticks, as the block it is plainly.
+     */
+    private fun useBrush(use: ItemUse, clicked: BlockState) {
+        val face = Face.of(use.face) ?: return
+        val pos = use.position
+        if (!canBuild() || !inReach(pos)) return
+        val used = if (clicked.isBrushable) world.brush(pos, clicked, face, game.items, game.enchantments, game.random) else null
+        if (world.blockTicks >= brushSoundDue) {
+            brushSoundDue = world.blockTicks + BRUSH_SOUND_TICKS
+            showAround(listOf(pos to LevelSoundEvent("brush", pos.centre, (world.blocks.defaultOf(clicked.name) ?: clicked).networkId)))
+        }
+        used?.let { showUsed(it, pos.side(face)) }
     }
 
     /**

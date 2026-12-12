@@ -495,6 +495,7 @@ class FlatWorld(
         machines.remove(pos)
         campfires.remove(pos)
         potItems.remove(pos)
+        brushing.remove(pos)
         poweredOpen.remove(pos)
         torchToggles.remove(pos)
         redstoneDue.remove(pos)
@@ -601,6 +602,9 @@ class FlatWorld(
 
     /** The items each chest, barrel and shulker box keeps, by where it is, once a player has opened it or put something in it. */
     private val containers = HashMap<BlockPos, Container>()
+
+    /** The suspicious blocks being brushed, by where they are. */
+    internal val brushing = HashMap<BlockPos, Brushable>()
 
     /** What each decorated pot holds, by where it is, which its block entity keeps too. */
     internal val potItems = HashMap<BlockPos, ItemStack>()

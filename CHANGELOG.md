@@ -222,6 +222,9 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- Brushing suspicious sand and gravel, as BDS's brush does, for as long as the button's held: a stroke every half second
+  shows it a step more brushed, and the tenth brushes it clean, wearing the brush, turning it back into sand or gravel and
+  bringing out what a structure buried in it, rolled from its loot table, on the side brushed. Left alone, its brushing fades
 - Respawn anchors, as BDS's: glowstone charges one, up to four charges, and a charged one used goes off, as anchors do
   outside the Nether, with a blast of power 5 that starts fires, breaking nothing with water on two or more of its sides.
   The respawnBlocksExplode rule turns that off. Blasts that start fires, like an anchor's, now set them where blocks went, a
