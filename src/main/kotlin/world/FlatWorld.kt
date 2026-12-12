@@ -480,6 +480,7 @@ class FlatWorld(
         if (state.isComparator) comparators += pos else comparators -= pos
         if (state.name == BEACON) beacons.putIfAbsent(pos, 0)
         // A vault set down takes BDS's plain config, whatever its state says, as BDS's did.
+        if (state.name == TRIAL_SPAWNER && pos !in trialSpawners) trialSpawners[pos] = TrialSpawner().also { setBlockEntity(pos, it.data()) }
         if (state.name == VAULT && pos !in vaults) vaults[pos] = Vault.plain(false).also { setBlockEntity(pos, it.data()) }
         if (state.isDaylightDetector) daylightDetectors += pos else daylightDetectors -= pos
         if (features.redstone) powerChanges += pos
@@ -499,6 +500,7 @@ class FlatWorld(
         potItems.remove(pos)
         brushing.remove(pos)
         vaults.remove(pos)
+        trialSpawners.remove(pos)
         poweredOpen.remove(pos)
         torchToggles.remove(pos)
         redstoneDue.remove(pos)
@@ -605,6 +607,12 @@ class FlatWorld(
 
     /** The items each chest, barrel and shulker box keeps, by where it is, once a player has opened it or put something in it. */
     private val containers = HashMap<BlockPos, Container>()
+
+    /** Every trial spawner, by where it is, which its block entity keeps too. */
+    internal val trialSpawners = HashMap<BlockPos, TrialSpawner>()
+
+    /** The items ominous trial spawners hang over their trials, until they fall. */
+    val ominousItems = mutableListOf<OminousItem>()
 
     /** Every vault, by where it is, which its block entity keeps too. */
     internal val vaults = HashMap<BlockPos, Vault>()

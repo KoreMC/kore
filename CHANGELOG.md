@@ -222,6 +222,12 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- Trial spawners, as BDS runs them: one sees a survival or adventure player within 14 blocks and starts a trial,
+  spawning its mobs a few at a time, more for each player past the first, wearing the trial's gear if it's ominous. Once all
+  are beaten it draws a reward table and puts out a reward for each of its players, then cools down for half an hour. A
+  trial chamber's own spawner keeps its configs, and a spawn egg sets its mob. A player with Bad Omen trades it for Trial
+  Omen, which turns a spawner ominous: its mobs vanish, it starts again with its ominous config, and it hangs items over the
+  trial that fall, or are shot down, as arrows, potions and wind charges. Peaceful, or doMobSpawning off, stops a trial
 - Vaults, as BDS's: one turns on as a player it hasn't rewarded comes near, showing a new item of its reward table each
   second, and off when they leave. A trial key, or an ominous one for an ominous vault, opens it once a player: it rolls
   its table and puts the items out of its top one a second, with BDS's sounds and events. A trial chamber's own vault

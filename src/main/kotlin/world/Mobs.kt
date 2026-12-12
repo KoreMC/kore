@@ -1652,6 +1652,9 @@ class Mob(
     /** Which of its gear it picked up, hand first then head to feet, which it always drops. */
     internal val pickedUp = BooleanArray(5)
 
+    /** The gear it picked up, hand first then head to feet. */
+    internal fun pickedUpGear(): List<ItemStack> = (listOf(mainhand) + worn).filterIndexed { slot, _ -> pickedUp[slot] }.filterNotNull()
+
     /** Puts on what its equipment table gave it: a weapon in its hand, armour where it's worn. */
     internal fun equip(stacks: List<ItemStack>) {
         for (stack in stacks) {

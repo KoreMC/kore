@@ -640,6 +640,15 @@ import org.koremc.world.useComposter
 import org.koremc.world.useFrame
 import org.koremc.world.useJukebox
 import org.koremc.world.useCampfire
+import org.koremc.protocol.NbtItem
+import org.koremc.world.BlockParticle
+import org.koremc.world.trialSpawnerShown
+import org.koremc.world.setTrialSpawnerMob
+import org.koremc.world.tickOminousItems
+import org.koremc.world.tickTrialSpawners
+import org.koremc.world.TrialPlayer
+import org.koremc.world.TrialsDid
+import org.koremc.world.TRIAL_SPAWNER
 import org.koremc.world.tickVaults
 import org.koremc.world.useVault
 import org.koremc.world.VaultPlayer
@@ -784,6 +793,10 @@ private const val KNOCK_OUT_MILLIS = 250L
 
 /** What the client says swung a player's arm as they used something on a block. */
 private const val INTERACT_SWING = "interact"
+
+/** The box an ominous trial spawner's hanging item has, as BDS gives it. */
+private const val OMINOUS_ITEM_WIDTH = 0.6f
+private const val OMINOUS_ITEM_HEIGHT = 1.8f
 
 /** How often the brush's sound plays, at most, for one player brushing. */
 private const val BRUSH_SOUND_TICKS = 8
@@ -3452,6 +3465,18 @@ class Session(
         }
     }
 
+    /** This player as a trial spawner finds them, or null for one it doesn't: only those playing in survival or adventure, alive. */
+    internal fun trialPlayer(): TrialPlayer? {
+        if (!isInGame || dead || (gameMode != GameMode.SURVIVAL && gameMode != GameMode.ADVENTURE)) return null
+        return TrialPlayer(uniqueId, entityId, eyes(), feet, effects[Effect.BAD_OMEN]?.amplifier, effects[Effect.TRIAL_OMEN] != null)
+    }
+
+    /** Bad Omen traded for Trial Omen, for [ticks], as a trial spawner found this player with it. */
+    internal fun takeTrialOmen(ticks: Int) {
+        takeEffects(Effect.BAD_OMEN)
+        giveEffect(EffectLevel(Effect.TRIAL_OMEN, 0), ticks, ambient = false)
+    }
+
     /** This player as a vault sees them. */
     internal fun vaultPlayer() = VaultPlayer(uniqueId, entityId, eyes())
 
@@ -4300,6 +4325,37 @@ class Session(
         }
         shownItems.retainAll(ids)
         shownItems += ids
+        if (packets.isNotEmpty()) send(*packets.toTypedArray())
+    }
+
+    /** The items ominous trial spawners hang that the client has been shown. */
+    private val shownOminousItems = HashSet<Long>()
+
+    /**
+     * Shows the client the items ominous trial spawners hang over their
+     * trials in the chunks it has, as BDS adds them: each its item and the
+     * ticks it has left, which the client counts down to its fall. Those
+     * gone go. Run once a tick.
+     */
+    fun syncOminousItems() {
+        if (state != State.IN_GAME || (shownOminousItems.isEmpty() && world.ominousItems.isEmpty())) return
+        val inView = world.ominousItems.filter { it.position.toBlockPos().chunk in sentChunks }
+        val ids = inView.mapTo(HashSet()) { it.id }
+        val packets = shownOminousItems.filter { it !in ids }.map(::RemoveActor).toMutableList<ServerPacket>()
+        for (item in inView) {
+            if (item.id in shownOminousItems) continue
+            val data = listOf(
+                flagsItem(emptySet()),
+                NbtItem(ActorDataId.DISPLAY_FIREWORK, ItemStacks.nbtOf(item.stack, 0).toBuilder().apply { remove("Slot") }.build()),
+                IntItem(ActorDataId.DISPLAY_OFFSET, item.left),
+                FloatItem(ActorDataId.WIDTH, OMINOUS_ITEM_WIDTH),
+                FloatItem(ActorDataId.HEIGHT, OMINOUS_ITEM_HEIGHT),
+                FloatItem(ActorDataId.SCALE, 1f),
+            )
+            packets += AddBoat(item.id, "minecraft:ominous_item_spawner", item.position, Vec3(0f, 0f, 0f), 0f, data)
+        }
+        shownOminousItems.retainAll(ids)
+        shownOminousItems += ids
         if (packets.isNotEmpty()) send(*packets.toTypedArray())
     }
 
@@ -6679,6 +6735,14 @@ class Session(
         if (use.repeated || !world.features.mobs || !inReach(use.position)) return
         // Only survival and creative players hatch eggs, as in BDS, whatever CanPlaceOn says.
         if (gameMode != GameMode.SURVIVAL && gameMode != GameMode.CREATIVE) return
+        // A trial spawner clicked spawns that mob from now on.
+        if (world.stateAt(use.position)?.name == TRIAL_SPAWNER) {
+            if (world.setTrialSpawnerMob(use.position, kind.entity)) {
+                world.trialSpawnerShown(use.position)?.let { shown -> viewers().showAround(listOf(use.position to BlockActorData(use.position, shown))) }
+                useUpHeld()
+            }
+            return
+        }
         // Water clicked has the mob hatch in it, as BDS does; anything else, in the space beyond the face clicked.
         val at = if (world.stateAt(use.position)?.liquid != null) use.position else use.position.side(face)
         val ground = world.collisionAt(at).maxOfOrNull { it.max[1] }?.toFloat() ?: at.y.toFloat()
@@ -8616,6 +8680,13 @@ internal fun Collection<Session>.tickMachines(game: GameData) {
     val songs = mutableListOf<SongChange>()
     world.armourTakers = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }.map { it.armourTaker() }
     val changed = world.tickMachines(game.recipes, game.fuel, brewed, fired, sounds, game.items, songs)
+    // Trial spawners run their trials, and the items ominous ones hang fall, while mobs do.
+    if (world.features.mobs) {
+        val trials = TrialsDid()
+        world.tickTrialSpawners(mapNotNull { it.trialPlayer() }, game.items, game.enchantments, game.random, trials)
+        world.tickOminousItems(game.random, trials)
+        showTrials(world, trials)
+    }
     // Vaults look for players and put out what they give whatever else runs.
     val did = VaultsDid()
     world.tickVaults(vaultPlayers(), game.items, game.enchantments, game.random, did)
@@ -8627,6 +8698,18 @@ internal fun Collection<Session>.tickMachines(game: GameData) {
             brewed.map { it to LevelSoundEvent(BREWED, it.centre, -1) } + fired.flatMap(::firing) +
             fired.mapNotNull { it.grew }.flatMap { world.packetsFor(Changes(emptyMap(), it.changed, events = it.events)) } +
             sounds.map { it.pos to LevelSoundEvent(it.sound, it.pos.centre, it.data) } + songs.flatMap(::songPackets) + songs.mapNotNull { world.nowPlaying(it.pos) },
+    )
+}
+
+/** Shows everyone with the chunk what trial spawners did: their blocks and what they show, their sounds, events and particles, and the players' Trial Omen. */
+internal fun Collection<Session>.showTrials(world: FlatWorld, did: TrialsDid) {
+    for ((id, ticks) in did.omens) find { it.entityId == id }?.takeTrialOmen(ticks)
+    if (did.changed.isEmpty() && did.shown.isEmpty() && did.sounds.isEmpty() && did.events.isEmpty() && did.particles.isEmpty()) return
+    showAround(
+        world.packetsFor(Changes(emptyMap(), did.changed.toList(), particles = did.particles.map { (at, name) -> BlockParticle(at.toBlockPos(), name, at) })) +
+            did.shown.mapNotNull { at -> world.trialSpawnerShown(at)?.let { at to BlockActorData(at, it) } } +
+            did.sounds.map { (at, sound, data) -> at.toBlockPos() to LevelSoundEvent(sound, at, data) } +
+            did.events.map { (at, event, data) -> at.toBlockPos() to LevelEvent(event, at, data) },
     )
 }
 
@@ -8918,6 +9001,7 @@ class Sessions(
         sessions.values.forEach { it.syncItems() }
         sessions.values.forEach { it.syncOrbs() }
         sessions.values.forEach { it.syncProjectiles() }
+        sessions.values.forEach { it.syncOminousItems() }
         sessions.values.forEach { it.syncHooks() }
         game.world.hooks.forEach { it.shownAll() }
         sessions.values.forEach { it.syncClouds() }

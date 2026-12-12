@@ -29,6 +29,7 @@ object Effect {
     const val SLOW_FALLING = 26
     const val CONDUIT_POWER = 27
     const val BAD_OMEN = 28
+    const val TRIAL_OMEN = 31
     const val WIND_CHARGED = 33
     const val WEAVING = 34
     const val OOZING = 35
