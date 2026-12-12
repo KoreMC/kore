@@ -556,8 +556,12 @@ class MobNews(
     val curse: Boolean = false,
 )
 
-/** An explosion a mob set off, as a creeper's: where, how strong, whether it sets fires, and whether it breaks blocks. */
-class Blast(val at: Vec3, val power: Float, val fire: Boolean, val breaks: Boolean, val tnt: Boolean = false, val owner: Long? = null)
+/**
+ * An explosion a mob set off, as a creeper's: where, how strong, whether
+ * it sets fires, and whether it breaks blocks. TNT's, and a block's, like
+ * a respawn anchor's, [byBlock], break blocks whatever mobGriefing says.
+ */
+class Blast(val at: Vec3, val power: Float, val fire: Boolean, val breaks: Boolean, val tnt: Boolean = false, val owner: Long? = null, val byBlock: Boolean = false)
 
 /**
  * What a mob's mind needs of the world this tick, shared by every mob:

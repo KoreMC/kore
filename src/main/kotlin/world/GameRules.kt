@@ -25,7 +25,7 @@ val GAME_RULE_DEFAULTS: Map<String, Any> = linkedMapOf(
  */
 val GAME_RULES_IN_USE = setOf(
     "doDaylightCycle", "doFireTick", "doImmediateRespawn", "doMobLoot", "doMobSpawning", "doTileDrops", "doWeatherCycle", "drowningDamage", "fallDamage", "fireDamage",
-    "keepInventory", "mobGriefing", "naturalRegeneration", "pvp", "randomTickSpeed", "showCoordinates", "showDaysPlayed", "showDeathMessages",
+    "keepInventory", "mobGriefing", "naturalRegeneration", "respawnBlocksExplode", "pvp", "randomTickSpeed", "showCoordinates", "showDaysPlayed", "showDeathMessages",
 )
 
 /**
@@ -94,6 +94,9 @@ class GameRules(saved: Map<String, Any> = emptyMap()) {
     val tntExplodes get() = values["tntexplodes"] == true
     val projectilesCanBreakBlocks get() = values["projectilescanbreakblocks"] == true
     val tntExplosionDropDecay get() = values["tntexplosiondropdecay"] == true
+
+    /** Whether a respawn anchor used outside the Nether goes off, as Kore's Overworld is. Off, it does nothing. */
+    val respawnBlocksExplode get() = values["respawnblocksexplode"] == true
     val doMobSpawning get() = values["domobspawning"] == true
     val doInsomnia get() = values["doinsomnia"] == true
 

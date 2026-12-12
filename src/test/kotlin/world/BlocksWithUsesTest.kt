@@ -2,6 +2,7 @@ package org.koremc.world
 
 import org.cloudburstmc.nbt.NbtMap
 import org.cloudburstmc.nbt.NbtType
+import org.koremc.registry.AIR
 import org.koremc.registry.BlockState
 import org.koremc.registry.ItemStacks
 import org.koremc.registry.assumeGameData
@@ -9,11 +10,13 @@ import org.koremc.registry.vanillaData
 import kotlin.test.BeforeTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 
-/** Decorated pots and chiseled bookshelves, in a world of the game's own blocks. */
-class PotsAndShelvesTest {
+/** Decorated pots, chiseled bookshelves and respawn anchors, in a world of the game's own blocks. */
+class BlocksWithUsesTest {
     private val data get() = vanillaData
     private lateinit var world: FlatWorld
     private lateinit var items: ItemStacks
@@ -116,5 +119,33 @@ class PotsAndShelvesTest {
         val broken = HashMap<BlockPos, BrokenBlock>()
         world.breakAt(at, world.stateAt(at)!!, broken)
         assertEquals(listOf("minecraft:book"), broken.getValue(at).contents.filterNotNull().map { it.item.name })
+    }
+
+    @Test
+    fun `glowstone charges a respawn anchor up to four, and a charged one goes off in the Overworld, calmed by water around it`() {
+        world[at] = block(RESPAWN_ANCHOR)
+        fun use(held: String?, explodes: Boolean = true) = world.useAnchor(at, world.stateAt(at)!!, held?.let(::item), explodes)
+
+        assertNull(use("stone"), "an empty anchor leaves the click to the item")
+        repeat(MAX_ANCHOR_CHARGE) {
+            val charged = assertIs<AnchorUse.Charged>(use("glowstone"))
+            assertEquals(HeldAfter.USED_UP, charged.used.held)
+            assertEquals("respawn_anchor.charge", charged.used.sound?.sound)
+        }
+        assertEquals(MAX_ANCHOR_CHARGE, world.stateAt(at)?.properties?.get(ANCHOR_CHARGE))
+        assertEquals(15, world.fullness(at))
+        assertEquals(0, assertIs<AnchorUse.Exploded>(use("glowstone", explodes = true)).changed.size - 1, "full, glowstone sets it off too")
+
+        world[at] = block(RESPAWN_ANCHOR, ANCHOR_CHARGE to 1)
+        assertEquals(0, assertIs<AnchorUse.Charged>(use(null, explodes = false)).used.changed.size, "with respawnBlocksExplode off, nothing happens")
+        val blast = assertIs<AnchorUse.Exploded>(use(null)).blast
+        assertEquals(AIR, world.stateAt(at)?.name)
+        assertEquals(ANCHOR_BLAST, blast.power)
+        assertTrue(blast.fire && blast.breaks && blast.byBlock)
+
+        world[at] = block(RESPAWN_ANCHOR, ANCHOR_CHARGE to 1)
+        world.setLiquid(at.side(Face.EAST), world.liquidState(Liquid.WATER, 0))
+        world.setLiquid(at.side(Face.WEST), world.liquidState(Liquid.WATER, 0))
+        assertTrue(!assertIs<AnchorUse.Exploded>(use(null)).blast.breaks, "water on two sides keeps the blocks")
     }
 }

@@ -640,6 +640,10 @@ import org.koremc.world.useComposter
 import org.koremc.world.useFrame
 import org.koremc.world.useJukebox
 import org.koremc.world.useCampfire
+import org.koremc.world.setFire
+import org.koremc.world.useAnchor
+import org.koremc.world.AnchorUse
+import org.koremc.world.RESPAWN_ANCHOR
 import org.koremc.world.shattersPot
 import org.koremc.world.useBookshelf
 import org.koremc.world.useDecoratedPot
@@ -3467,6 +3471,15 @@ class Session(
             blockFirst && clicked.name == BELL_BLOCK -> world.ringBell(pos, yaw)
             blockFirst && clicked.isJukebox -> world.useJukebox(pos, held, game.items)
             blockFirst && clicked.name == DECORATED_POT -> world.useDecoratedPot(pos, held)
+            blockFirst && clicked.name == RESPAWN_ANCHOR -> when (val anchor = world.useAnchor(pos, clicked, held, world.rules.respawnBlocksExplode)) {
+                is AnchorUse.Charged -> anchor.used
+                is AnchorUse.Exploded -> {
+                    showAround(world.packetsFor(Changes(emptyMap(), anchor.changed)))
+                    viewers().explode(anchor.blast, null, game)
+                    ItemUsedOn(emptyList())
+                }
+                null -> null
+            }
             blockFirst && clicked.name == CHISELED_BOOKSHELF -> world.useBookshelf(pos, clicked, face, use.clickPosition, held, game.recipes.tagged(BOOKSHELF_BOOKS))
             blockFirst && clicked.isCampfire && held?.item?.name != FLINT_AND_STEEL && held?.item?.name != FIRE_CHARGE -> world.useCampfire(pos, clicked, held, game.recipes)
             blockFirst && clicked.isComposter -> world.useComposter(pos, clicked, held, game.items)
@@ -8297,8 +8310,9 @@ internal fun Collection<Session>.tickClouds(game: GameData) {
 /**
  * [blast] going off, set off by [by], as the game's explosions do: the
  * blocks its rays reach break, unless mobGriefing says no, each dropping
- * one time in its power; the players and mobs near are hurt and thrown;
- * and everyone around hears and sees it.
+ * one time in its power, and a blast that sets fires sets some where
+ * blocks went; the players and mobs near are hurt and thrown; and
+ * everyone around hears and sees it.
  */
 internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData) {
     val world = game.world
@@ -8337,7 +8351,7 @@ internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData)
     showAround(world.blastPaintings(blast.at, blast.power, game.items).flatMap { paintingDown(it, world) })
     // It blows apart the armour stands near it, which BDS takes away without a sound.
     world.blastStands(blast.at, blast.power, game.random)
-    if (!blast.breaks || (!blast.tnt && !world.rules.mobGriefing)) return
+    if (!blast.breaks || (!blast.tnt && !blast.byBlock && !world.rules.mobGriefing)) return
     val broken = linkedMapOf<BlockPos, BrokenBlock>()
     val reshaped = mutableListOf<BlockPos>()
     for (pos in world.explosionBlocks(blast.at, blast.power, { game.mining[it]?.resistance ?: 0.0 }, game.random)) {
@@ -8353,6 +8367,10 @@ internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData)
         }
         reshaped += changes.reshaped
     }
+    // A blast that sets fires sets one in a third of the places it emptied that fire can burn, as BDS's do.
+    if (blast.fire) {
+        for (pos in broken.keys.toList()) if (world.stateAt(pos)?.name == AIR && game.random.nextInt(EXPLOSION_FIRE_ODDS) == 0) reshaped += world.setFire(pos, 0, game.random)
+    }
     if (broken.isEmpty() && reshaped.isEmpty()) return
     showAround(world.packetsFor(Changes(emptyMap(), (broken.keys + reshaped).distinct())))
     forEach { it.containerBroke(broken.keys) }
@@ -8366,6 +8384,9 @@ private const val KNOT_REACH = 6f
 
 /** How long after taking leads off a knot a fence click doesn't tie them back, in ticks. */
 private const val RETIE_WAIT = 10
+
+/** One in this many places a blast that sets fires empties catches fire. */
+private const val EXPLOSION_FIRE_ODDS = 3
 
 /** The explosion's burst of smoke, as the game shows it. */
 private const val EXPLOSION_PARTICLES = 2025

@@ -222,6 +222,10 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- Respawn anchors, as BDS's: glowstone charges one, up to four charges, and a charged one used goes off, as anchors do
+  outside the Nether, with a blast of power 5 that starts fires, breaking nothing with water on two or more of its sides.
+  The respawnBlocksExplode rule turns that off. Blasts that start fires, like an anchor's, now set them where blocks went, a
+  third of the time
 - Decorated pots, as BDS's: one keeps the sherds of the item it was placed from, takes one at a time of the item held, up
   to a stack of one kind, wobbling, and refuses anything else. It spills what it holds when it breaks, shatters into its
   sherds, and bricks for plain sides, broken with a tool or hit by a projectile, and drops whole, sherds and all, otherwise.
