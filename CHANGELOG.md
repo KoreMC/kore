@@ -4,6 +4,37 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+## 0.2.0
+
+The second release, for Minecraft Bedrock **1.26.70** (protocol 2259). Kore is still early: play it with friends, not on a public server yet.
+
+### What's new
+
+- Mobs, running from the game's own entity files as BDS runs them: farm animals, horses, donkeys, mules, llamas and camels, fish,
+  squid, frogs, turtles, axolotls, dolphins, bees, parrots, foxes, pandas, goats, bats, allays, golems and more, moving, finding
+  their way and thinking as the game's own do
+- Monsters: zombies, skeletons, spiders, creepers, endermen, witches, slimes and the drowned, and their kin, which spawn in the
+  dark, and guardians and phantoms
+- Taming wolves, cats, parrots and horses, breeding, riding, leads and llama caravans
+- Combat: players fight each other and mobs, with weapons, critical hits, knockback, shields, totems and Thorns, bows, crossbows,
+  tridents, the mace, snowballs, eggs, ender pearls, splash potions, wind charges and firework rockets
+- The Nether and the End, a platform each in the void, with nether and end portals between them, and respawn anchors
+- Minecarts and rails, boats and chest boats, TNT, fishing, armour stands and paintings
+- Trial spawners and vaults with ominous trials, and monster spawners
+- Beds and sleeping, bells, sponges, campfires, decorated pots, chiseled bookshelves, brushing, target blocks and lodestones
+- Plugins in TypeScript or JavaScript, shaped after the Script API, with events, commands, scoreboards, screen displays and
+  administration
+- A `config.json` for each world, Kore's own commands, `/scoreboard`, and the Off-hand Parity experiment
+- Players show the skins they join in
+
+### Not yet
+
+- Movement checks: the server takes the client's word for where a player is
+- Villagers and trading
+- Terrain: worlds are flat, and the Nether and the End are a platform each in the void
+
+### Everything in this release
+
 - Kore reads the game's own entity files, as behaviour packs write theirs, for the mobs to come: each entity's components, the
   component groups its events add and remove, its events, with their filters, randomize, sequence and first-valid nodes, triggers
   and properties, its upgrades, and the Molang they're written in, as Basalt runs them. What an entity's components make it is read
