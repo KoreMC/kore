@@ -231,6 +231,7 @@ private const val NAME_TAG_ITEM = 451
 
 /** The PlayerAction for breaking a block in creative. */
 private const val CREATIVE_DESTROY_BLOCK = 13
+private const val CHANGE_DIMENSION_ACK = 14
 
 // The steps of breaking a block in survival, numbered as PlayerActions are.
 private const val START_DESTROY = 0
@@ -2652,6 +2653,36 @@ class SessionTest {
         session.setBossBar("raid", null)
         assertEquals(listOf(event(raidId, update.REMOVE, "Wave 2", 0.4f, 1), RemoveActor(raidId).encode().toList()), receivedPackets().map { it.toList() })
         assertEquals(listOf("xp"), session.bossBars.keys.toList())
+    }
+
+    @Test
+    fun `plugins' boss bars come back on new entities once the client's done changing dimension, as they were`() {
+        spawn()
+        val first = world.newEntityId() + 1
+        fun event(on: Long, type: Int) = BossEventPacket(ProtocolTypes.ActorUniqueID(on), type, "Raid", "Raid", 0.4f, 2, 0).encode().toList()
+        fun entity(on: Long) = AddMob(
+            on, "minecraft:creeper", Vec3(0.5f, -10f, 0.5f), Vec3(0f, 0f, 0f), 0f, 40f, 100f,
+            flags = setOf(ActorFlag.INVISIBLE, ActorFlag.NO_AI, ActorFlag.SILENT), scale = 0f, width = 0f, height = 0f, colour = null,
+            properties = emptyList(), extra = listOf(StringItem(ActorDataId.NAME, "Raid")),
+        ).encode().toList()
+        // Only what's of the bar: its entity coming and going, and the bar's own events.
+        fun barPackets() = receivedPackets().map { it.toList() }.filter { it[0].toInt() == 13 || it[0].toInt() == 74 || (it[0].toInt() == 14 && it in listOf(RemoveActor(first), RemoveActor(first + 1)).map { r -> r.encode().toList() }) }
+        val update = ProtocolEnums.BossEventUpdateType
+        session.setBossBar("raid", BossBar("Raid", 40f, 2))
+        sent.clear()
+
+        session.changeDimension(Dimension.NETHER, Vec3(0.5f, 64f, 0.5f))
+        assertEquals(emptyList(), barPackets(), "not while the client's loading screen is up")
+
+        session.tickPortal()
+        // Each new bar takes the world's next entity ID, as none is made in between.
+        val second = first + 1
+        assertEquals(listOf(event(first, update.REMOVE), RemoveActor(first).encode().toList(), entity(second), event(second, update.ADD)), barPackets(), "once the client's told it's there")
+
+        clientSends(playerAction(CHANGE_DIMENSION_ACK, BlockPos(0, 0, 0)))
+        val third = second + 1
+        assertEquals(listOf(event(second, update.REMOVE), RemoveActor(second).encode().toList(), entity(third), event(third, update.ADD)), barPackets(), "and again once it acks")
+        assertEquals(mapOf("raid" to BossBar("Raid", 40f, 2)), session.bossBars)
     }
 
     @Test

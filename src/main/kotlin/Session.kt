@@ -1793,7 +1793,10 @@ class Session(
                     PlayerAction.CREATIVE_DESTROY_BLOCK -> onBreak(packet.position, creativeOnly = true)
                     PlayerAction.STOP_SLEEPING -> wake()
                     PlayerAction.SWAP_OFFHAND -> swapOffhand()
-                    PlayerAction.CHANGE_DIMENSION_ACK -> changingDimension = null
+                    PlayerAction.CHANGE_DIMENSION_ACK -> {
+                        changingDimension = null
+                        showBarsAgain()
+                    }
                     PlayerAction.DONE_RESPAWNING -> respawnAcross()
                 }
                 is MobEquipment -> onEquip(packet)
@@ -6149,7 +6152,7 @@ class Session(
      * The entity each of plugins' boss bars the client has is shown on, by
      * the bar's ID: the client only draws a bar for an entity it knows, so
      * each has one of its own, too small to see, silent and still, under the
-     * world beneath the player, where [tickBossBars] keeps it.
+     * world beneath the player, where [tickScreen] keeps it.
      */
     private val barEntities = mutableMapOf<String, Long>()
 
@@ -6200,6 +6203,24 @@ class Session(
     }
 
     /**
+     * Shows the client each of plugins' boss bars again once it's done
+     * changing dimension, as Basalt does: it let go of every entity it had,
+     * the bars' too, but keeps each bar's entry, blank, turning a new add for
+     * it away, so the bar goes first, then comes back on a new entity.
+     */
+    private fun showBarsAgain() {
+        if (barEntities.isEmpty()) return
+        val gone = barEntities.toMap()
+        barEntities.clear()
+        for ((id, entity) in gone) {
+            val bar = shownBars[id] ?: continue
+            // The entity's taken away too, in case the client still had it.
+            tell(barEvent(entity, ProtocolEnums.BossEventUpdateType.REMOVE, bar), RemoveActor(entity))
+            showBar(id, bar)
+        }
+    }
+
+    /**
      * Sends the sidebar and bars set before the player was in the game, and keeps the
      * bars' entities under them, as the client lets a bar go once its entity
      * is too far away.
@@ -6216,7 +6237,7 @@ class Session(
         tell(*barEntities.values.map { MoveActorAbsolute(it, at, onGround = false, teleport = true) }.toTypedArray())
     }
 
-    private fun barSpot() = Vec3(position.x, (MIN_Y - BAR_DEPTH).toFloat(), position.z)
+    private fun barSpot() = Vec3(position.x, (world.dimension.minY - BAR_DEPTH).toFloat(), position.z)
 
     private fun barEvent(entity: Long, type: Int, bar: BossBar) =
         BossEventPacket(ProtocolTypes.ActorUniqueID(entity), type, bar.title, bar.title, bar.progress / 100f, bar.color, BAR_OVERLAY)
@@ -6502,6 +6523,8 @@ class Session(
         if (arriving) {
             arriving = false
             send(MovePlayer(entityId, position, pitch, yaw, yaw, onGround = false, teleport = true), PlayerActionAck(entityId))
+            // The client may ack the change while its loading screen is still up, and let go of the bars after.
+            showBarsAgain()
         }
         // A client that never says it's respawned goes across all the same, a second on.
         if (respawnInto != null && ++respawnWait > RESPAWN_ACROSS_TICKS) respawnAcross()

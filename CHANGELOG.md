@@ -16,6 +16,7 @@ Each release, newest first, with the client version it's for. What's done since 
 - Zombie villagers can be cured with a golden apple, and cured villagers give discounts
 - Wandering traders visit villages with their llamas
 - Ocelot kittens come with wild ocelots
+- Boss bars stay on screen when a player changes dimension
 
 ## 0.2.0
 
