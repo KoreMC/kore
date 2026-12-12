@@ -93,6 +93,9 @@ import org.koremc.world.Effect
 import org.koremc.world.Features
 import org.koremc.world.FlatWorld
 import org.koremc.world.MobKind
+import org.koremc.world.savedActors
+import org.koremc.world.restoreActor
+import org.koremc.world.savedStand
 import org.koremc.world.Mob
 import org.koremc.world.restoreMob
 import org.koremc.world.savedMob
@@ -357,6 +360,20 @@ class PlayersTest {
         assertEquals(listOf("pet"), data.getList("Tags", NbtType.STRING))
         world.removeMob(cow.id)
         assertEquals(setOf("pet"), world.restoreMob(MobKind.COW, data, Vec3(3.5f, -63f, 3.5f), Vec3(0f, 0f, 0f), game.items).tags)
+
+        // Every entity keeps its tags, and its unique ID, which its scores are kept by.
+        val stand = world.addStand(floatArrayOf(5.5f, -63f, 5.5f), 0f)
+        stand.tags += "statue"
+        val saved = savedStand(stand, 77)
+        world.removeStand(stand.id)
+        assertTrue(world.restoreActor(saved, game.items))
+        val back = world.stands.single()
+        assertEquals(setOf("statue"), back.tags)
+        assertEquals(77, world.uniqueIdOf(back.id))
+        assertEquals(back.id, world.entityIdOf(77))
+        val written = world.savedActors(world::uniqueIdOf).values.flatten().single { it.getString("identifier") == "minecraft:armor_stand" }
+        assertEquals(77, written.getLong("UniqueID"))
+        assertEquals(listOf("statue"), written.getList("Tags", NbtType.STRING))
     }
 
     @Test

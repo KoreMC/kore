@@ -17,7 +17,14 @@ data class Param(val name: String, val type: ParamType, val optional: Boolean = 
  * who may write it this way, and whether it's a cheat, which are the
  * command's unless it says, as a plugin command's subcommands can.
  */
-class Overload(val params: List<Param>, val permission: CommandPermission? = null, val cheat: Boolean? = null, val run: CommandCall.() -> Unit)
+class Overload(
+    val params: List<Param>,
+    val permission: CommandPermission? = null,
+    val cheat: Boolean? = null,
+    /** Whether players' clients hear of it. One the game keeps from before, like `/execute`'s old way, is left to the server, as BDS leaves it. */
+    val sentToClients: Boolean = true,
+    val run: CommandCall.() -> Unit,
+)
 
 /**
  * A command players and the console can run: its [name], and any others
@@ -62,6 +69,11 @@ class CommandBuilder {
 
     fun overload(vararg params: Param, run: CommandCall.() -> Unit) {
         overloads += Overload(params.toList(), run = run)
+    }
+
+    /** A way to write the command that players' clients don't hear of, though it runs, and `/help` shows it. */
+    fun unsentOverload(vararg params: Param, run: CommandCall.() -> Unit) {
+        overloads += Overload(params.toList(), sentToClients = false, run = run)
     }
 }
 

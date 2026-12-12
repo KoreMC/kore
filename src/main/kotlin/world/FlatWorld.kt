@@ -292,6 +292,51 @@ class FlatWorld(
     /** An ID for a new entity, unique among players and items alike. */
     fun newEntityId() = nextEntityId++
 
+    /**
+     * The high half of the unique IDs of entities new to the world this run,
+     * whose low half is their entity ID: entity IDs start again from 1 each
+     * run, and so the unique IDs don't come round again.
+     */
+    private val uniqueIdBase = kotlin.random.Random.nextInt().toLong() shl 32
+
+    /** The unique IDs the entities loaded were saved under, by their entity IDs, which they keep when saved again. */
+    private val loadedUniqueIds = HashMap<Long, Long>()
+
+    /** The entity IDs of the entities loaded, by the unique IDs they were saved under. */
+    private val loadedEntityIds = HashMap<Long, Long>()
+
+    /**
+     * The unique ID the entity [id] is saved under, which lasts between
+     * runs, as the game's does: what its scores are kept by.
+     */
+    fun uniqueIdOf(id: Long): Long = loadedUniqueIds[id] ?: (uniqueIdBase or id)
+
+    /** The entity ID of the entity saved under [uniqueId], if it's one of this run's or loaded, though it may since have gone. */
+    fun entityIdOf(uniqueId: Long): Long? = loadedEntityIds[uniqueId] ?: (uniqueId and 0xFFFFFFFFL).takeIf { uniqueId and -0x100000000L == uniqueIdBase }
+
+    /** Keeps [uniqueId], which the entity [id] was saved under, as its own. */
+    internal fun keepUniqueId(id: Long, uniqueId: Long) {
+        if (uniqueId == 0L) return
+        loadedUniqueIds[id] = uniqueId
+        loadedEntityIds[uniqueId] = id
+    }
+
+    /** Forgets the unique IDs of loaded entities not among [live], which have gone. */
+    internal fun forgetUniqueIds(live: Set<Long>) {
+        loadedUniqueIds.keys.retainAll(live)
+        loadedEntityIds.values.retainAll(live)
+    }
+
+    /** Whether the entity [id], not a player, is in the world. */
+    fun hasEntity(id: Long): Boolean =
+        id in itemEntities || id in orbEntities || id in fallingEntities || id in projectileEntities || id in mobEntities || id in standEntities ||
+            id in boatEntities || id in cartEntities || id in tntEntities || id in paintingEntities || id in hookEntities
+
+    /** Every tag the entities in the world have, but players'. */
+    fun entityTags(): Set<String> = buildSet {
+        for (kind in listOf<Collection<Tagged>>(items, orbs, fallingBlocks, projectiles, mobs, stands, boats, carts, primedTnt, paintings, hooks)) for (entity in kind) addAll(entity.tags)
+    }
+
     /** The leash knots on fences, by entity ID: where each is tied. */
     val knots = linkedMapOf<Long, BlockPos>()
 

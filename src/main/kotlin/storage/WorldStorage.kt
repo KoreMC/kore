@@ -50,7 +50,6 @@ import java.nio.file.Path
 import java.util.UUID
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
-import kotlin.random.Random
 import org.koremc.world.Scoreboard
 
 private val log = LoggerFactory.getLogger(WorldStorage::class.java)
@@ -277,7 +276,7 @@ class WorldStorage private constructor(
         internal fun WorldDatabase.Changes.saveChanges() {
             for (pos in world.unsaved) world.chunks[pos]?.let { saveBlocks(pos, it) }
             saveBlockEntities(world.savedBlockEntities())
-            saveActors(world.savedActors { id -> run or id })
+            saveActors(world.savedActors(world::uniqueIdOf))
             saveTicks(world.savedTicks(), world.blockTicks)
         }
 
@@ -285,13 +284,6 @@ class WorldStorage private constructor(
         internal fun everSaved(): Boolean = db[chunkKey(dimension, ChunkPos(0, 0), VERSION)] != null || db[chunkKey(dimension, ChunkPos(0, 0), OLD_VERSION)] != null
     }
 
-
-    /**
-     * What this run's entities are saved under, beside their numbers, which
-     * start again from 1 each run, so that the unique IDs they're saved by
-     * don't come round again.
-     */
-    private val run = Random.nextInt().toLong() shl 32
 
     private var closed = false
 

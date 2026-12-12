@@ -190,8 +190,10 @@ class CommandMap(val commands: List<Command>, allowCheats: Boolean) {
         val described = commands.map { command ->
             // A command's other names go in an enum with its own, or the client stops showing the one it was given.
             val aliases = if (command.aliases.isEmpty()) -1 else enumIndex("${command.name.replaceFirstChar(Char::uppercaseChar)}Aliases", listOf(command.name) + command.aliases)
-            // The client can't take a number with a suffix, so the ways to write a command with one are left to Kore.
-            val overloads = command.overloads.filter { overload -> overload.params.none { it.type is SuffixedIntType } && mayRun(command, overload, permission) }.map { overload ->
+            // The client can't take a number with a suffix, so the ways to write a command with one are left to Kore, as are those the client isn't to hear of.
+            val overloads = command.overloads.filter { overload ->
+                overload.sentToClients && overload.params.none { it.type is SuffixedIntType } && mayRun(command, overload, permission)
+            }.map { overload ->
                 overload.params.map { param ->
                     when (val type = param.type) {
                         is EnumType -> CommandParameter(param.name, CommandParameter.VALID or CommandParameter.ENUM or enumIndex(type.name, type.values), param.optional)

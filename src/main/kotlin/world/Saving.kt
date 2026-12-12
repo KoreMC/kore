@@ -298,18 +298,21 @@ internal fun FlatWorld.savedActors(uniqueId: (Long) -> Long = { it }): Map<Chunk
             .putShort("Age", item.age.toShort())
             .putShort("Health", ITEM_HEALTH)
             .putLong("PickupDelay", item.pickupDelay.toLong())
+            .putTags(item.tags)
             .build()
     }
     val orbs = orbs.map { orb ->
         orb.position.toBlockPos().chunk to actor(ORB, uniqueId(orb.id), orb.position, orb.velocity, orb.onGround)
             .putInt(ORB_VALUE, orb.value)
             .putShort("Age", orb.age.toShort())
+            .putTags(orb.tags)
             .build()
     }
     val falling = fallingBlocks.map { falling ->
         falling.position.toBlockPos().chunk to actor(FALLING, uniqueId(falling.id), falling.position, falling.velocity, onGround = false)
             .putCompound(FALLING_STATE, blockStateNbt(falling.state))
             .putByte("Time", minOf(falling.age, Byte.MAX_VALUE.toInt()).toByte())
+            .putTags(falling.tags)
             .build()
     }
     val mobs = mobs.filter { !it.dead }.map { mob ->
@@ -320,6 +323,20 @@ internal fun FlatWorld.savedActors(uniqueId: (Long) -> Long = { it }): Map<Chunk
         primedTnt.map { lit -> lit.shown.toBlockPos().chunk to savedTnt(lit, uniqueId(lit.id)) }
     val paintings = paintings.map { painting -> painting.at.toBlockPos().chunk to savedPainting(painting, uniqueId(painting.id)) } +
         stands.map { stand -> stand.at.toBlockPos().chunk to savedStand(stand, uniqueId(stand.id)) }
+    // The loaded entities that have gone needn't keep their unique IDs.
+    forgetUniqueIds(
+        buildSet {
+            this@savedActors.items.mapTo(this) { it.id }
+            this@savedActors.orbs.mapTo(this) { it.id }
+            fallingBlocks.mapTo(this) { it.id }
+            this@savedActors.mobs.mapTo(this) { it.id }
+            this@savedActors.boats.mapTo(this) { it.id }
+            carts.mapTo(this) { it.id }
+            primedTnt.mapTo(this) { it.id }
+            this@savedActors.paintings.mapTo(this) { it.id }
+            stands.mapTo(this) { it.id }
+        },
+    )
     return (items + orbs + falling + mobs + boats + paintings).groupBy({ it.first }, { it.second })
 }
 
@@ -332,6 +349,7 @@ internal fun savedPainting(painting: Painting, id: Long): NbtMap = NbtMap.builde
     .putString("Motive", painting.motive.name)
     .putByte("Direction", painting.direction.toByte())
     .putByte("Dir", painting.oldDirection.toByte())
+    .putTags(painting.tags)
     .build()
 
 /** [boat] as BDS saves one: its wood as its Variant, its name, and a chest boat's items. */
@@ -345,6 +363,7 @@ internal fun savedBoat(boat: Boat, id: Long): NbtMap = NbtMap.builder()
     .putInt("Variant", boat.wood)
     .apply { boat.nameTag?.let { putString("CustomName", it) } }
     .apply { boat.slots?.let(::putItems) }
+    .putTags(boat.tags)
     .build()
 
 /** [stand] as BDS saves an armour stand: what it wears and holds as a mob's, and its Pose compound. */
@@ -361,6 +380,7 @@ internal fun savedStand(stand: ArmorStand, id: Long): NbtMap = NbtMap.builder()
     .putList("Mainhand", NbtType.COMPOUND, listOfNotNull(stand.mainhand?.let { ItemStacks.nbtOf(it, 0) }))
     .putList("Offhand", NbtType.COMPOUND, listOfNotNull(stand.offhand?.let { ItemStacks.nbtOf(it, 0) }))
     .putCompound("Pose", NbtMap.builder().putInt("PoseIndex", stand.pose).putInt("LastSignal", stand.lastSignal).build())
+    .putTags(stand.tags)
     .build()
 
 /** Lit TNT as BDS saves it: the middle of its box, as it's shown, and its fuse. */
@@ -372,6 +392,7 @@ internal fun savedTnt(lit: PrimedTnt, id: Long): NbtMap = NbtMap.builder()
     .putList("Rotation", NbtType.FLOAT, listOf(0f, 0f))
     .putByte("Fuse", lit.fuse.coerceIn(0, 255).toByte())
     .putBoolean("IsFuseLit", lit.lit)
+    .putTags(lit.tags)
     .build()
 
 /** [cart] as BDS saves one: a chest or hopper cart's items, and a TNT cart's fuse. */
@@ -389,6 +410,7 @@ internal fun savedCart(cart: Minecart, id: Long): NbtMap = NbtMap.builder()
             putBoolean("IsFuseLit", cart.lit)
         }
     }
+    .putTags(cart.tags)
     .build()
 
 /**
@@ -451,7 +473,7 @@ internal fun savedMob(mob: Mob, id: Long): NbtMap {
         .putFloat("FallDistance", mob.fallDistance)
         .putBoolean("Persistent", !mob.despawns)
         .apply { mob.nameTag?.let { putString("CustomName", it) } }
-        .apply { if (mob.tags.isNotEmpty()) putList("Tags", NbtType.STRING, mob.tags.toList()) }
+        .putTags(mob.tags)
         .apply { mob.leashOwner?.takeIf { mob.leashHolder != null }?.let { putString("LeasherUUID", it) } }
         .apply { mob.tiedAt?.takeIf { mob.leashHolder != null }?.let { putList("LeashFence", NbtType.INT, listOf(it.x, it.y, it.z)) } }
         // A trader's level, experience and offers.
@@ -535,6 +557,9 @@ internal fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, v
 internal fun blockStateNbt(state: BlockState): NbtMap =
     NbtMap.builder().putString("name", state.name).putCompound("states", state.properties).putInt("version", state.version).build()
 
+/** Puts [tags] in as the game saves an entity's, if it has any. */
+private fun NbtMapBuilder.putTags(tags: Set<String>): NbtMapBuilder = apply { if (tags.isNotEmpty()) putList("Tags", NbtType.STRING, tags.toList()) }
+
 /** The health the game gives an item lying in the world. */
 private const val ITEM_HEALTH: Short = 5
 
@@ -548,33 +573,34 @@ private fun actor(identifier: String, id: Long, position: Vec3, velocity: Vec3, 
     .putBoolean("OnGround", onGround)
 
 /**
- * Puts the item, orb, falling block or mob the game saved as [data] back
- * in the world, making an item's stack with [items]. Returns whether it
- * was one, as Kore keeps no other kind of entity.
+ * Puts the entity the game saved as [data] back in the world, with its
+ * tags, under the unique ID it was saved with, making an item's stack
+ * with [items]. Returns whether it was one Kore has.
  */
 internal fun FlatWorld.restoreActor(data: NbtMap, items: ItemStacks): Boolean {
     val position = data.getList("Pos", NbtType.FLOAT, emptyList()).takeIf { it.size == 3 }?.let { Vec3(it[0], it[1], it[2]) } ?: return false
     val velocity = data.getList("Motion", NbtType.FLOAT, emptyList()).takeIf { it.size == 3 }?.let { Vec3(it[0], it[1], it[2]) } ?: Vec3(0f, 0f, 0f)
-    when (data.getString("identifier")) {
+    val restored: Pair<Long, Tagged> = when (data.getString("identifier")) {
         ITEM -> {
             val (_, stack) = items.fromNbt(data.getCompound("Item", NbtMap.EMPTY)) ?: return true
             val item = spawnItem(stack, position, velocity, data.getLong("PickupDelay", 0).toInt().coerceAtLeast(0))
             item.age = data.getShort("Age", 0).toInt()
+            item.id to item
         }
         ORB -> {
             val value = data.getInt(ORB_VALUE, data.getInt("Value", 0)).takeIf { it > 0 } ?: return true
-            spawnOrb(value, position, velocity).age = data.getShort("Age", 0).toInt()
+            spawnOrb(value, position, velocity).also { it.age = data.getShort("Age", 0).toInt() }.let { it.id to it }
         }
         FALLING -> {
             val saved = data.getCompound(FALLING_STATE, NbtMap.EMPTY)
             val state = blocks.find(saved.getString("name", ""), saved.getCompound("states", NbtMap.EMPTY)) ?: return true
-            spawnFallingBlock(state, position, position.toBlockPos().y, velocity).age = data.getByte("Time", 0).toInt()
+            spawnFallingBlock(state, position, position.toBlockPos().y, velocity).also { it.age = data.getByte("Time", 0).toInt() }.let { it.id to it }
         }
         PAINTING -> {
             val name = data.getString("Motive", data.getString("Motif", ""))
             val direction = if (data.containsKey("Direction")) data.getByte("Direction").toInt() else null
             val old = if (data.containsKey("Dir")) data.getByte("Dir").toInt() else null
-            hangPainting(floatArrayOf(position.x, position.y, position.z), savedDirection(direction, old), motiveNamed(name))
+            hangPainting(floatArrayOf(position.x, position.y, position.z), savedDirection(direction, old), motiveNamed(name)).let { it.id to it }
         }
         ARMOR_STAND -> {
             val rotation = data.getList("Rotation", NbtType.FLOAT, emptyList())
@@ -589,6 +615,7 @@ internal fun FlatWorld.restoreActor(data: NbtMap, items: ItemStacks): Boolean {
             val pose = data.getCompound("Pose", NbtMap.EMPTY)
             stand.restorePose(pose.getInt("PoseIndex", 0), pose.getInt("LastSignal", 0))
             stand.setOnFire(data.getShort("Fire", 0).toInt().coerceAtLeast(0))
+            stand.id to stand
         }
         TNT -> {
             val lit = spawnTnt(Vec3(position.x, position.y - TNT_HALF_SIZE, position.z), data.getByte("Fuse", 0).toInt() and 0xFF, Random.Default)
@@ -596,6 +623,7 @@ internal fun FlatWorld.restoreActor(data: NbtMap, items: ItemStacks): Boolean {
             lit.velocity[0] = velocity.x
             lit.velocity[1] = velocity.y
             lit.velocity[2] = velocity.z
+            lit.id to lit
         }
         in CartKind.entries.map { it.identifier } -> {
             val cart = spawnCart(CartKind.of(data.getString("identifier"))!!, position)
@@ -609,6 +637,7 @@ internal fun FlatWorld.restoreActor(data: NbtMap, items: ItemStacks): Boolean {
                     if (slot in 0 until slots.size) slots[slot] = SlotStack(stack, newStackId())
                 }
             }
+            cart.id to cart
         }
         boatIdentifier(false), boatIdentifier(true) -> {
             val rotation = data.getList("Rotation", NbtType.FLOAT, emptyList())
@@ -621,12 +650,16 @@ internal fun FlatWorld.restoreActor(data: NbtMap, items: ItemStacks): Boolean {
                     if (slot in 0 until slots.size) slots[slot] = SlotStack(stack, newStackId())
                 }
             }
+            boat.id to boat
         }
         else -> {
             val kind = MobKind.of(data.getString("identifier")) ?: return false
-            restoreMob(kind, data, position, velocity, items)
+            restoreMob(kind, data, position, velocity, items).let { it.id to it }
         }
     }
+    val (id, entity) = restored
+    entity.tags += data.getList("Tags", NbtType.STRING, emptyList())
+    keepUniqueId(id, data.getLong("UniqueID", 0))
     return true
 }
 

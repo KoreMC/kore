@@ -23,6 +23,11 @@ interface PluginPlayer {
     val gameMode: GameMode
     val isOperator: Boolean
     val isInGame: Boolean
+    /** Their tags, in the order they were given. */
+    val tags: MutableSet<String>
+
+    /** Gives them [tag], which every client then completes `/tag`'s names from. Returns whether they hadn't it. */
+    fun addTag(tag: String): Boolean
 
     /** Shows them [text]. */
     fun message(text: Text)

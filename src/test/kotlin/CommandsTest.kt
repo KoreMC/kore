@@ -110,6 +110,11 @@ import org.koremc.world.CartKind
 import org.koremc.world.Display
 import org.koremc.world.DisplaySlot
 import org.koremc.world.Participant
+import org.koremc.command.TAG_NAMES
+import org.koremc.protocol.UpdateSoftEnumPacket
+import org.koremc.protocol.ProtocolEnums
+import org.koremc.protocol.ScoreEntry
+import org.koremc.protocol.SetScore
 
 private const val PROTOCOL = 2259
 
@@ -195,7 +200,7 @@ class CommandsTest {
     private val clients = mutableListOf<Client>()
 
     /** One player's client, with its own session on the shared server. */
-    private inner class Client(val entityId: Long, val name: String, val xuid: String) {
+    private inner class Client(val entityId: Long, val name: String, val xuid: String, keepJoining: Boolean = false) {
         private val key = ecKeyPair()
         private val batches = BatchCodec()
         private val sent = mutableListOf<ByteArray>()
@@ -215,8 +220,10 @@ class CommandsTest {
             sends(packResponse(2, "downloadingfinished"))
             sends(packResponse(3, "resourcepackstackfinished"))
             sends(ByteBufUtil.getBytes(Unpooled.buffer().writeVarUInt(69).writeVarInt(2).writeByte(2)))
-            sends(ByteBufUtil.getBytes(Unpooled.buffer().writeVarUInt(113).writeVarULong(entityId)))
             sent.clear()
+            // What the player hears once they're in the game, which a test can keep.
+            sends(ByteBufUtil.getBytes(Unpooled.buffer().writeVarUInt(113).writeVarULong(entityId)))
+            if (!keepJoining) sent.clear()
         }
 
         fun sends(packet: ByteArray) = session.receive(batches.encode(listOf(packet)))
@@ -401,6 +408,82 @@ class CommandsTest {
         val first = execute.overloads.first()
         assertEquals(CommandParameter.VALID or CommandParameter.CHAINED, first.last().symbol)
         assertEquals("command" to 2, execute.overloads.last().last().let { it.name to it.options })
+    }
+
+    @Test
+    fun `every kind of entity has tags, and entities hold scores, by their unique IDs, which execute tests`() {
+        val (steve, alex) = steveAndAlex()
+        val cow = world.addMob(Mob(world.newEntityId(), MobKind.COW, Vec3(5.5f, -63f, 5.5f), 0f))
+        val stand = world.addStand(floatArrayOf(7.5f, -63f, 7.5f), 0f)
+        steve.runs("/tag @e[type=armor_stand] add statue")
+        assertEquals(setOf("statue"), stand.tags)
+        steve.runs("/testfor @e[tag=statue]")
+        assertEquals(listOf(CommandMessage("commands.testfor.success", true, listOf("Armor Stand"))), steve.output())
+
+        steve.runs("/scoreboard objectives add points dummy")
+        steve.runs("/scoreboard objectives setdisplay sidebar points")
+        steve.output()
+        steve.runs("/scoreboard players set @e[type=cow] points 3")
+        val unique = world.uniqueIdOf(cow.id)
+        assertEquals(listOf(CommandMessage("commands.scoreboard.players.set.success", true, listOf("points", unique.toString(), "3"))), steve.output())
+        assertEquals(3, world.scoreboard.score(world.scoreboard.objective("points")!!, Participant.Entity(unique)))
+        val id = world.scoreboard.idOf(Participant.Entity(unique))!!
+        alex.received()
+        alex.session.showScoreboard()
+        assertTrue(alex.received().any { it.contentEquals(SetScore(listOf(ScoreEntry.Entity(id, "points", 3, cow.id))).encode()) }, "the sidebar shows it, by the entity the client knows")
+        steve.runs("/execute if score @e[type=cow] points matches 3")
+        assertEquals(listOf(CommandMessage("commands.execute.trueCondition", true)), steve.output())
+        steve.runs("/execute as @e[type=cow] if score @s points matches 2..")
+        assertEquals(listOf(CommandMessage("commands.execute.trueCondition", true)), steve.output())
+        assertEquals(unique, world.uniqueIdOf(cow.id), "it keeps its unique ID")
+    }
+
+    @Test
+    fun `execute's old way runs a command as each entity, at a position from it, and detect tests the block there`() {
+        val (steve, alex) = steveAndAlex()
+        alex.moves(Vec3(20.5f, -63 + 1.62f, 3.5f))
+
+        steve.runs("/execute @a ~ ~ ~ tag @s add old")
+        assertEquals(setOf("old"), steve.session.tags)
+        assertEquals(setOf("old"), alex.session.tags)
+        steve.output()
+        steve.runs("/execute Alex ~ ~2 ~ setblock ~ ~ ~ stone")
+        assertEquals(listOf(CommandMessage("commands.setblock.success", true)), steve.output())
+        assertEquals(stone, world.stateAt(BlockPos(20, -61, 3)))
+        // The layer under the players is stone.
+        steve.runs("/execute Alex ~ ~ ~ detect ~ ~-1 ~ stone 0 tag @s add onStone")
+        assertEquals(setOf("old", "onStone"), alex.session.tags)
+        steve.output()
+        steve.runs("/execute @a ~ ~ ~ detect ~ ~-1 ~ stone -1 tag @s add any")
+        assertTrue("any" in steve.session.tags && "any" in alex.session.tags)
+        steve.output()
+        steve.runs("/execute Alex ~ ~ ~ detect ~ ~-1 ~ stone 3 tag @s add three")
+        assertEquals(listOf(CommandMessage("commands.execute.allInvocationsFailed", false, listOf("tag @s add three"))), steve.output())
+        steve.runs("/execute Alex ~ ~ ~ detect ~ ~-500 ~ stone -1 say low")
+        assertEquals(
+            listOf(CommandMessage("commands.execute.outRangedDetectPosition", false, listOf("20", "-563", "3")), CommandMessage("commands.execute.allInvocationsFailed", false, listOf("say low"))),
+            steve.output(),
+        )
+        // The client hears only of the new way, as BDS tells it, while help shows both.
+        steve.runs("/help execute")
+        val help = steve.output().map { it.message }
+        assertTrue("- /execute <origin: target> <position: x y z> detect <detectPos: x y z> <block: Block> <data: int> <command: command>" in help)
+        alex.received()
+    }
+
+    @Test
+    fun `a player who joins hears every tag there is, to complete, and an unknown block is a mistake in the line`() {
+        val (steve, alex) = steveAndAlex()
+        world.addMob(Mob(world.newEntityId(), MobKind.COW, Vec3(5.5f, -63f, 5.5f), 0f)).tags += "pet"
+        steve.runs("/tag Alex add red")
+        alex.received()
+
+        val joined = Client(3, "Herobrine", "3333", keepJoining = true)
+        assertTrue(joined.received().any { it.contentEquals(UpdateSoftEnumPacket(TAG_NAMES, listOf("red", "pet"), ProtocolEnums.SoftEnumUpdateType.REPLACE).encode()) })
+
+        steve.output()
+        steve.runs("/execute if block 0 -64 0 nope run say hi")
+        assertEquals(listOf(CommandMessage("commands.generic.syntax", false, listOf("k 0 -64 0 ", "nope", " run say h"))), steve.output())
     }
 
     @Test

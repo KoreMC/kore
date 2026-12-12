@@ -159,7 +159,10 @@ const val FISHHOOK_HOOKTIME = 13
 const val FISHHOOK_TEASE = 14
 
 /** A cast fishing hook, of [owner]'s, with the rod's [lure] level and the angler's [luck], fishing from [table]. */
-class FishingHook internal constructor(val id: Long, val owner: Long, start: Vec3, velocity: Vec3, val lure: Int, val luck: Float, val table: String) {
+class FishingHook internal constructor(val id: Long, val owner: Long, start: Vec3, velocity: Vec3, val lure: Int, val luck: Float, val table: String) : Tagged {
+    /** Its tags, which `/tag` and plugins give it, and selectors pick it out by, in the order they were given, as the game saves them. */
+    override val tags = LinkedHashSet<String>()
+
     val position = floatArrayOf(start.x, start.y, start.z)
     val velocity = floatArrayOf(velocity.x, velocity.y, velocity.z)
     var pitch = 0f

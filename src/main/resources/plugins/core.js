@@ -815,6 +815,12 @@
         }
     }
 
+    /** [tag], which is text, as a tag must be. */
+    function tagOf(tag) {
+        if (typeof tag !== "string") throw new TypeError("A tag is text");
+        return tag;
+    }
+
     class Player {
         #id;
         #name;
@@ -883,6 +889,25 @@
 
         isOperator() {
             return call("player.isOperator", this.#id);
+        }
+
+        /** Gives them [tag], as /tag does. Returns whether they hadn't it. */
+        addTag(tag) {
+            return call("player.addTag", this.#id, tagOf(tag));
+        }
+
+        /** Takes [tag] off them. Returns whether they had it. */
+        removeTag(tag) {
+            return call("player.removeTag", this.#id, tagOf(tag));
+        }
+
+        hasTag(tag) {
+            return call("player.hasTag", this.#id, tagOf(tag));
+        }
+
+        /** Their tags, in the order they were given. */
+        getTags() {
+            return call("player.tags", this.#id);
         }
 
         /** Makes them an operator, or stops them being one, as /op and /deop do. Returns whether that changed anything. */

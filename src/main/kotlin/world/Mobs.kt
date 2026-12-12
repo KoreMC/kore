@@ -645,7 +645,7 @@ class Mob(
     heat: Float? = null,
     /** Who its spawn event's filters ask after as `other`: the mob it was, for `minecraft:entity_transformed`. */
     spawnOther: Other? = null,
-) : GoalMob, EntityView {
+) : GoalMob, EntityView, Tagged {
     private val probeWorld = MobProbeWorld(random, itemTags).also { it.heat = heat }
     private val run = DefinedEntity(definition)
     override val brain = Brain()

@@ -204,7 +204,10 @@ class Projectile(
     val fromCreative: Boolean = false,
     val fuse: Int = 0,
     val climbs: Boolean = false,
-) {
+) : Tagged {
+    /** Its tags, which `/tag` and plugins give it, and selectors pick it out by, in the order they were given, as the game saves them. */
+    override val tags = LinkedHashSet<String>()
+
     /** A trident's Loyalty, which brings it back to whoever threw it. */
     val loyalty = item?.levelOf(LOYALTY) ?: 0
 

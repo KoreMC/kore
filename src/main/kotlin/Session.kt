@@ -719,6 +719,7 @@ import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
 import org.koremc.command.OBJECTIVE_NAMES
+import org.koremc.command.TAG_NAMES
 import org.koremc.plugin.BossBar
 import org.koremc.plugin.ScreenText
 import org.koremc.plugin.Sidebar
@@ -6034,6 +6035,7 @@ class Session(
         state = State.IN_GAME
         send(*playerState(), commands.map.availableTo(permission), SetTime(world.time), *weatherNow())
         if (world.scoreboard.all.isNotEmpty()) objectiveNamesChanged()
+        tagNamesChanged()
         spawnPoint?.let { send(SetSpawnPosition(SetSpawnPosition.PLAYER, it)) }
         spawnBed?.let { bed -> send(SetSpawnPosition(SetSpawnPosition.PLAYER, bedStand ?: bed, bed)) }
         spawnAnchor?.let { anchor -> send(SetSpawnPosition(SetSpawnPosition.PLAYER, anchorStand ?: anchor, anchor, Dimension.NETHER.id)) }
@@ -6375,6 +6377,20 @@ class Session(
         if (isInGame) send(UpdateSoftEnumPacket(OBJECTIVE_NAMES, world.scoreboard.all.map { it.name }, ProtocolEnums.SoftEnumUpdateType.REPLACE))
     }
 
+    /** Tells the client every tag players and entities have, which it completes `/tag`'s names from, in place of those it knew. */
+    private fun tagNamesChanged() {
+        val players = everyone()
+        val tags = players.flatMapTo(sortedSetOf()) { it.tags } + players.map { it.world }.plus(world).distinct().flatMap { it.entityTags() }
+        if (isInGame && tags.isNotEmpty()) send(UpdateSoftEnumPacket(TAG_NAMES, tags.distinct(), ProtocolEnums.SoftEnumUpdateType.REPLACE))
+    }
+
+    /** Gives the player [tag], as `/tag` does, which every client then completes. Returns whether they hadn't it. */
+    override fun addTag(tag: String): Boolean {
+        if (!tags.add(tag)) return false
+        for (player in everyone()) if (player.isInGame) player.send(UpdateSoftEnumPacket(TAG_NAMES, listOf(tag), ProtocolEnums.SoftEnumUpdateType.ADD))
+        return true
+    }
+
     internal fun showScoreboard() {
         if (!isInGame) return
         val board = world.scoreboard
@@ -6393,11 +6409,16 @@ class Session(
         if (packets.isNotEmpty()) tell(*packets.toTypedArray())
     }
 
-    /** The score of [id] on [objective] as the client takes it: a fake player's by name, an online player's by their entity, and nobody else's. */
+    /**
+     * The score of [id] on [objective] as the client takes it: a fake
+     * player's by name, an online player's by their entity, an entity's by
+     * its own, while it's in the world, and nobody else's.
+     */
     private fun scoreEntry(objective: Objective, id: Long, score: Int): ScoreEntry? = when (val holder = world.scoreboard.participant(id)) {
         is Participant.Fake -> ScoreEntry.FakePlayer(id, objective.name, score, holder.name)
         is Participant.Player -> everyone().find { it.isInGame && it.uniqueId == holder.uniqueId }?.let { ScoreEntry.Player(id, objective.name, score, it.entityId) }
-        else -> null
+        is Participant.Entity -> world.entityIdOf(holder.uniqueId)?.takeIf(world::hasEntity)?.let { ScoreEntry.Entity(id, objective.name, score, it) }
+        null -> null
     }
 
     /** The score of [id] on [objective] is now [score], or none: the client hears if it's shown the objective. */
@@ -6442,6 +6463,7 @@ class Session(
         if (!isInGame) return
         send(abilities(), commands.map.availableTo(permission))
         if (world.scoreboard.all.isNotEmpty()) objectiveNamesChanged()
+        tagNamesChanged()
         log.info("{} is {}", name, if (isOperator) "an operator" else "no longer an operator")
     }
 

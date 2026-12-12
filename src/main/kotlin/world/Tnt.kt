@@ -42,7 +42,10 @@ private const val BOUNCE = -0.5f
 private const val DISPENSED_UP = 0.5f
 
 /** Lit TNT: its feet are the middle of the bottom of its box. [owner] is the player who lit it, if anyone, whom its blast's harm is put down to. */
-class PrimedTnt internal constructor(val id: Long, feet: Vec3, fuse: Int, angle: Float, val owner: Long? = null) {
+class PrimedTnt internal constructor(val id: Long, feet: Vec3, fuse: Int, angle: Float, val owner: Long? = null) : Tagged {
+    /** Its tags, which `/tag` and plugins give it, and selectors pick it out by, in the order they were given, as the game saves them. */
+    override val tags = LinkedHashSet<String>()
+
     val position = floatArrayOf(feet.x, feet.y, feet.z)
     val velocity: FloatArray = (angle * 2 * PI.toFloat()).let { a -> floatArrayOf(-sin(a) * SPREAD, HOP, -cos(a) * SPREAD) }
     var fuse = fuse

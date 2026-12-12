@@ -91,7 +91,10 @@ internal fun paintingAt(wall: BlockPos, direction: Int, motive: Motive): FloatAr
 }
 
 /** A painting on a wall, facing [direction]: 0 south, 1 west, 2 north, 3 east. */
-class Painting internal constructor(val id: Long, val position: FloatArray, val motive: Motive, direction: Int) {
+class Painting internal constructor(val id: Long, val position: FloatArray, val motive: Motive, direction: Int) : Tagged {
+    /** Its tags, which `/tag` and plugins give it, and selectors pick it out by, in the order they were given, as the game saves them. */
+    override val tags = LinkedHashSet<String>()
+
     val direction = direction and 3
 
     /** Ticks to its next look at whether it still hangs. */

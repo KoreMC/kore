@@ -20,7 +20,9 @@ Each release, newest first, with the client version it's for. What's done since 
 - Plugins get a player's XUID as `player.xuid`, and the join event no longer has `persistentId`
 - The allowlist, kept in `allowlist.json` as the dedicated server keeps it
 - The dedicated server's `save`, `transfer`, `changesetting` and `permission` commands
-- `/execute` and `/tag`, with `tag=` in selectors
+- `/execute`, its old form included, and `/tag`, with `tag=` in selectors
+- Every kind of entity has tags, and entities can hold scores
+- Plugins can give players tags and read them
 
 ## 0.2.0
 

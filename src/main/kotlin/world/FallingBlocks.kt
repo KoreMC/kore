@@ -84,7 +84,10 @@ internal fun FlatWorld.canFall(pos: BlockPos, state: BlockState) = state.fallsFr
  * the height [fromY]. [position] is the middle of its bottom, and
  * [velocity] is in blocks a tick, straight down.
  */
-class FallingBlock(val id: Long, val state: BlockState, position: Vec3, internal val fromY: Int, velocity: Vec3 = Vec3(0f, 0f, 0f)) {
+class FallingBlock(val id: Long, val state: BlockState, position: Vec3, internal val fromY: Int, velocity: Vec3 = Vec3(0f, 0f, 0f)) : Tagged {
+    /** Its tags, which `/tag` and plugins give it, and selectors pick it out by, in the order they were given, as the game saves them. */
+    override val tags = LinkedHashSet<String>()
+
     var position = position
         private set
     var velocity = velocity

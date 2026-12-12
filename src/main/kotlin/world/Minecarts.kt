@@ -177,7 +177,10 @@ private val BlockState.railDir get() = (properties[RAIL_DIRECTION] as? Int)?.tak
 internal val BlockState.railOn get() = properties[RAIL_DATA] == 1.toByte()
 
 /** A cart on the rails, or off them. */
-class Minecart internal constructor(val id: Long, val kind: CartKind, at: Vec3) {
+class Minecart internal constructor(val id: Long, val kind: CartKind, at: Vec3) : Tagged {
+    /** Its tags, which `/tag` and plugins give it, and selectors pick it out by, in the order they were given, as the game saves them. */
+    override val tags = LinkedHashSet<String>()
+
     /** Its position, [CART_OFFSET] above the bottom of its box. */
     val position = floatArrayOf(at.x, at.y, at.z)
     val velocity = FloatArray(3)

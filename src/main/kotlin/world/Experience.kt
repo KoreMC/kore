@@ -34,7 +34,10 @@ private val ORB_SIZES = intArrayOf(2477, 1237, 617, 307, 149, 73, 37, 17, 7, 3, 
  * tick. It falls and lands like an item, and flies to the nearest player
  * within eight blocks.
  */
-class ExperienceOrb(val id: Long, val value: Int, position: Vec3, velocity: Vec3) {
+class ExperienceOrb(val id: Long, val value: Int, position: Vec3, velocity: Vec3) : Tagged {
+    /** Its tags, which `/tag` and plugins give it, and selectors pick it out by, in the order they were given, as the game saves them. */
+    override val tags = LinkedHashSet<String>()
+
     var position = position
         private set
     var velocity = velocity

@@ -32,7 +32,10 @@ private class FakePlayer(override val entityId: Long, override val name: String)
     override var isOperator = entityId == 1L
     var kicked: String? = "not kicked"
     override val isInGame = true
+    override val tags = LinkedHashSet<String>()
     val shown = mutableListOf<Text>()
+
+    override fun addTag(tag: String) = tags.add(tag)
     val ran = mutableListOf<String>()
 
     override fun message(text: Text) {
@@ -563,6 +566,29 @@ class PluginApiTest {
         write("talker", code("third"))
         assertEquals(listOf(CommandChange("kore:gone", CommandChange.Kind.REMOVED)), plugins.reload().single().changes, "edited back, it runs again")
         assertEquals(CommandAnswer(true, "edited third"), plugins.run("kore:edited", emptyList(), JsonArray(emptyList())))
+    }
+
+    @Test
+    fun `a plugin gives a player tags, takes them off, and reads them`() {
+        val plugins = load(
+            "tags" to """
+                import { world } from '@kore-bds/core';
+                world.afterEvents.playerSpawn.subscribe(({ player }) => {
+                    const said = [player.addTag('red'), player.addTag('red'), player.addTag('blue'), player.hasTag('red'), player.removeTag('red'), player.removeTag('red')];
+                    world.sendMessage(said.join(' ') + ' ' + player.getTags().join(','));
+                    try {
+                        player.addTag(5);
+                    } catch (e) {
+                        world.sendMessage(e.message);
+                    }
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+
+        assertEquals(listOf("true false true true true false blue", "A tag is text"), told())
+        assertEquals(setOf("blue"), steve.tags)
     }
 
     @Test

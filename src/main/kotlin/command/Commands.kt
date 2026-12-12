@@ -1278,8 +1278,8 @@ class Commands(
     }
 
     /**
-     * `/tag`, as Bedrock's: adds, removes and lists the tags of players and
-     * mobs, which selectors pick them out by with `tag=`. Adding or removing
+     * `/tag`, as Bedrock's: adds, removes and lists the tags of entities,
+     * which selectors pick them out by with `tag=`. Adding or removing
      * counts once, however many it changed, as BDS counts it.
      */
     private fun tag() = command("tag", GAME_DIRECTORS, cheat = true) {
@@ -1449,6 +1449,66 @@ class Commands(
         overload(required(subcommand, word("Option_Run", "run")), required("command", CommandLineType)) {
             runInChain((value("command") as Rest).text)
         }
+        // The way to write it from before chained subcommands, which BDS still runs, though it doesn't tell clients of it. With
+        // detect first, as the command line of the other would take it in.
+        val legacyCommand = required("command", CommandLineType)
+        unsentOverload(
+            required("origin", TargetType), required("position", PositionType), required("detect", word("ExecuteDetect", "detect")), required("detectPos", BlockPositionType),
+            required("block", blockNames), required("data", IntType), legacyCommand,
+        ) {
+            runLegacy()
+        }
+        unsentOverload(required("origin", TargetType), required("position", PositionType), legacyCommand) { runLegacy() }
+    }
+
+    /**
+     * `/execute`'s old way: the command as each entity it picks, at the
+     * position given, which `~` and `^` start from the entity, in its
+     * dimension. With `detect`, it runs only where the block at the
+     * position given, from there, is the one named with the data given, or
+     * any of it with -1. A command that ran nowhere says so.
+     */
+    private fun CommandCall.runLegacy() {
+        val outer = chainContext()
+        val line = (value("command") as Rest).text
+        val position = value("position") as Coordinates
+        var ran = false
+        for (entity in entities("origin")) {
+            val at = position.point(entity.feet, entity.yaw, entity.pitch)
+            val context = outer.copy(entity = entity, origin = at, yaw = entity.yaw, pitch = entity.pitch, dimension = entity.dimension ?: outer.dimension, positionOf = null)
+            if (has("detectPos")) {
+                val pos = (value("detectPos") as Coordinates).block(at, entity.yaw, entity.pitch)
+                if (pos.y !in MIN_Y..MAX_Y) {
+                    error("commands.execute.outRangedDetectPosition", pos.x, pos.y, pos.z)
+                    continue
+                }
+                val matches = legacyBlockFilter()
+                if (within(context) { world.stateAt(pos) }?.let(matches) != true) continue
+            }
+            val result = run(context, line)
+            messages += result.messages
+            successes += result.successes
+            if (result.successes > 0) ran = true
+        }
+        if (!ran) fail("commands.execute.allInvocationsFailed", line)
+    }
+
+    /**
+     * Whether a block is the one `detect` names, with the data it gives: any
+     * of the block with -1; its default with 0, as a block's data 0 is; and
+     * otherwise, its states counted in the order the game lists them.
+     */
+    private fun CommandCall.legacyBlockFilter(): (BlockState) -> Boolean {
+        val block = "minecraft:" + string("block")
+        val default = world.blocks.defaultOf(block) ?: fail("commands.setblock.notFound", string("block"))
+        return when (val data = int("data")) {
+            -1 -> { state -> state.name == block }
+            0 -> { state -> state == default }
+            else -> {
+                val wanted = world.blocks.states.filter { it.name == block }.getOrNull(data)
+                return { state -> state == wanted }
+            }
+        }
     }
 
     /** Where the chain is: the source, if it's partway through one, or else a new one from where it is. */
@@ -1491,19 +1551,20 @@ class Commands(
 
     /**
      * [target]'s score on [objectiveName], for `if score`, or null, saying
-     * why there's none: one target only, from a selector that picks one; a
-     * name no player online has is a fake player's.
+     * why there's none: one target only, a player or an entity, from a
+     * selector that picks one; a name no player online has is a fake
+     * player's.
      */
     private fun CommandCall.scoreFor(target: Target, objectiveName: String): Int? {
         val holder = when (target) {
             is Target.Name -> pick(target).firstOrNull()?.let { Participant.Player(it.uniqueId) } ?: Participant.Fake(target.name)
             is Target.Selector -> {
-                val found = pick(target)
+                val found = pickEntities(target)
                 if (found.size > 1) {
                     error("commands.execute.ifUnlessScore.targets.tooMany", found.size)
                     return null
                 }
-                Participant.Player((found.singleOrNull() ?: return null.also { error("commands.generic.noTargetMatch") }).uniqueId)
+                participantOf(found.singleOrNull() ?: return null.also { error("commands.generic.noTargetMatch") })
             }
         }
         val objective = board.objective(objectiveName) ?: return null.also { error("commands.execute.ifUnlessScore.objectiveNotFound", objectiveName) }
@@ -1713,16 +1774,24 @@ class Commands(
     /**
      * Who [target] means on the scoreboard, with the names messages show
      * them by: `*`, everyone with a score on [objective], or on any; a
-     * selector or an online player's name, players; and any other name, a
+     * selector, players and entities, which messages call by their unique
+     * IDs, as BDS's do; an online player's name, them; and any other name, a
      * fake player.
      */
     private fun CommandCall.holders(target: Target, objective: Objective?): List<Pair<Participant, String>> {
         if (target is Target.Name && target.name == "*") {
             return board.participants(objective).map { id -> board.participant(id)!!.let { it to nameOf(it) } }.ifEmpty { fail("commands.generic.noTargetMatch") }
         }
-        val found = pick(target)
+        val found = if (target is Target.Name) pick(target) else pickEntities(target)
         if (found.isEmpty() && target is Target.Name) return listOf(Participant.Fake(target.name) to target.name)
-        return found.ifEmpty { fail("commands.generic.noTargetMatch") }.map { Participant.Player(it.uniqueId) to it.name }
+        return found.ifEmpty { fail("commands.generic.noTargetMatch") }.map { participantOf(it).let { holder -> holder to if (holder is Participant.Entity) nameOf(holder) else it.name } }
+    }
+
+    /** Who [entity] is on the scoreboard: a player by their unique ID, and an entity by its, as BDS keeps them. */
+    private fun participantOf(entity: Selectable): Participant = when (entity) {
+        is Session -> Participant.Player(entity.uniqueId)
+        is WorldEntity -> Participant.Entity(world.uniqueIdOf(entity.id))
+        else -> error("Only players and entities hold scores")
     }
 
     /** What messages call [holder]: an online player's name, a fake player's own, or for anyone else, as BDS calls them. */
@@ -2047,31 +2116,37 @@ class Commands(
 
     /** Everything commands can pick out but players, in the dimension the command runs in. */
     private fun worldEntities(): List<WorldEntity> = (
-        world.items.map { WorldEntity(ITEM_TYPE, it.stack.item.displayName, it.position, ITEM_SIZE, ITEM_SIZE, it::teleport) { world.removeItem(it.id) } } +
-            world.orbs.map { WorldEntity(ORB_TYPE, ORB_NAME, it.position, ITEM_SIZE, ITEM_SIZE, it::teleport) { world.removeOrb(it.id) } } +
+        world.items.map { WorldEntity(it.id, ITEM_TYPE, it.stack.item.displayName, it.position, ITEM_SIZE, ITEM_SIZE, it.tags, it::teleport) { world.removeItem(it.id) } } +
+            world.orbs.map { WorldEntity(it.id, ORB_TYPE, ORB_NAME, it.position, ITEM_SIZE, ITEM_SIZE, it.tags, it::teleport) { world.removeOrb(it.id) } } +
             world.fallingBlocks.map {
-                WorldEntity(FALLING_BLOCK_TYPE, FALLING_BLOCK_NAME, it.position, FALLING_BLOCK_SIZE, FALLING_BLOCK_SIZE, it::teleport) { world.removeFallingBlock(it.id) }
+                WorldEntity(it.id, FALLING_BLOCK_TYPE, FALLING_BLOCK_NAME, it.position, FALLING_BLOCK_SIZE, FALLING_BLOCK_SIZE, it.tags, it::teleport) { world.removeFallingBlock(it.id) }
             } +
-            world.projectiles.map { WorldEntity(it.kind.entity, it.kind.title, it.position, it.kind.width, it.kind.height, it::teleport) { world.removeProjectile(it.id) } } +
+            world.projectiles.map { WorldEntity(it.id, it.kind.entity, it.kind.title, it.position, it.kind.width, it.kind.height, it.tags, it::teleport) { world.removeProjectile(it.id) } } +
             // A mob killed dies, dropping what it drops.
-            world.mobs.filter { !it.dead }.map { WorldEntity(it.kind.entity, it.kind.title, it.position, it.width, it.height, it::teleport, it.tags, it.yaw, it::kill) } +
+            world.mobs.filter { !it.dead }.map { WorldEntity(it.id, it.kind.entity, it.kind.title, it.position, it.width, it.height, it.tags, it::teleport, it.yaw, it::kill) } +
             // An armour stand killed goes, dropping nothing, as BDS's does.
-            world.stands.map { WorldEntity(ARMOR_STAND, STAND_NAME, it.at, 2 * STAND_HALF_WIDTH, STAND_HEIGHT, it::teleport) { world.removeStand(it.id) } } +
+            world.stands.map { WorldEntity(it.id, ARMOR_STAND, STAND_NAME, it.at, 2 * STAND_HALF_WIDTH, STAND_HEIGHT, it.tags, it::teleport) { world.removeStand(it.id) } } +
             // As BDS's: a boat killed leaves nothing but a chest boat's items, a cart its own item whole and what was in it, lit TNT nothing.
             world.boats.map { boat ->
-                WorldEntity(boat.identifier, BOAT_NAME, Vec3(boat.position[0], boat.position[1] - BOAT_OFFSET, boat.position[2]), 2 * BOAT_HALF_WIDTH, BOAT_HEIGHT, boat::teleport) {
+                val feet = Vec3(boat.position[0], boat.position[1] - BOAT_OFFSET, boat.position[2])
+                WorldEntity(boat.id, boat.identifier, BOAT_NAME, feet, 2 * BOAT_HALF_WIDTH, BOAT_HEIGHT, boat.tags, boat::teleport) {
                     sessions().landRiders(world.killBoat(boat, game.items))
                 }
             } +
             world.carts.map { cart ->
-                WorldEntity(cart.kind.identifier, CART_NAME, Vec3(cart.position[0], cart.position[1] - CART_OFFSET, cart.position[2]), 2 * CART_HALF_WIDTH, CART_HEIGHT, cart::teleport) {
+                val feet = Vec3(cart.position[0], cart.position[1] - CART_OFFSET, cart.position[2])
+                WorldEntity(cart.id, cart.kind.identifier, CART_NAME, feet, 2 * CART_HALF_WIDTH, CART_HEIGHT, cart.tags, cart::teleport) {
                     sessions().landRiders(world.killCart(cart, game.items))
                 }
             } +
-            world.primedTnt.map { WorldEntity(TNT, TNT_NAME, Vec3(it.position[0], it.position[1], it.position[2]), 2 * TNT_HALF_SIZE, 2 * TNT_HALF_SIZE, it::teleport) { world.removeTnt(it.id) } } +
+            world.primedTnt.map {
+                WorldEntity(it.id, TNT, TNT_NAME, Vec3(it.position[0], it.position[1], it.position[2]), 2 * TNT_HALF_SIZE, 2 * TNT_HALF_SIZE, it.tags, it::teleport) { world.removeTnt(it.id) }
+            } +
             // A painting stays on its wall; killed, it comes down as broken.
-            world.paintings.map { WorldEntity(PAINTING, PAINTING_NAME, it.at, it.motive.width.toFloat(), it.motive.height.toFloat(), {}) { world.takeDownPainting(it, drops = true, game.items) } } +
-            world.hooks.map { WorldEntity(FISHING_HOOK, HOOK_NAME, Vec3(it.position[0], it.position[1], it.position[2]), HOOK_HEIGHT, HOOK_HEIGHT, it::teleport) { world.removeHook(it.id) } }
+            world.paintings.map {
+                WorldEntity(it.id, PAINTING, PAINTING_NAME, it.at, it.motive.width.toFloat(), it.motive.height.toFloat(), it.tags, {}) { world.takeDownPainting(it, drops = true, game.items) }
+            } +
+            world.hooks.map { WorldEntity(it.id, FISHING_HOOK, HOOK_NAME, Vec3(it.position[0], it.position[1], it.position[2]), HOOK_HEIGHT, HOOK_HEIGHT, it.tags, it::teleport) { world.removeHook(it.id) } }
         ).onEach { it.dimension = world.dimension }
 
     /** [message] with each selector in it, like `@a`, written out as the names of what it means. */
@@ -2092,18 +2167,19 @@ class Commands(
 /**
  * Something in the world besides a player that commands can pick out, by
  * the game's name for its kind, and what it's called, which for an item is
- * the item's name, as wide and tall as it is, which [teleport] moves and
- * [remove] takes away.
+ * the item's name, as wide and tall as it is, with its tags, which
+ * [teleport] moves and [remove] takes away.
  */
 private class WorldEntity(
+    /** Its entity ID. */
+    val id: Long,
     override val type: String,
     override val name: String,
     override val feet: Vec3,
     override val width: Float,
     override val height: Float,
+    override val tags: MutableSet<String>,
     val teleport: (Vec3) -> Unit,
-    /** Its tags, for what can have them: mobs, so far. */
-    override val tags: MutableSet<String>? = null,
     override val yaw: Float = 0f,
     val remove: () -> Unit,
 ) : Selectable {

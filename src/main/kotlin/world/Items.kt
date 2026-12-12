@@ -68,7 +68,10 @@ private const val BURN_PERIOD = 20
  * delay has run out. [position] is the middle of its bottom, and
  * [velocity] is in blocks a tick.
  */
-class ItemEntity(val id: Long, stack: ItemStack, position: Vec3, velocity: Vec3, pickupDelay: Int) {
+class ItemEntity(val id: Long, stack: ItemStack, position: Vec3, velocity: Vec3, pickupDelay: Int) : Tagged {
+    /** Its tags, which `/tag` and plugins give it, and selectors pick it out by, in the order they were given, as the game saves them. */
+    override val tags = LinkedHashSet<String>()
+
     var stack = stack
         set(value) {
             field = value

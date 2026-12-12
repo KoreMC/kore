@@ -61,7 +61,10 @@ private const val AIM_RELATIVE = 2.5f
 enum class StandSlot { HEAD, CHEST, LEGS, FEET, MAINHAND, OFFHAND }
 
 /** An armour stand, at [position], its feet, facing [yaw]. */
-class ArmorStand internal constructor(val id: Long, val position: FloatArray, var yaw: Float) {
+class ArmorStand internal constructor(val id: Long, val position: FloatArray, var yaw: Float) : Tagged {
+    /** Its tags, which `/tag` and plugins give it, and selectors pick it out by, in the order they were given, as the game saves them. */
+    override val tags = LinkedHashSet<String>()
+
     /** What it wears, head to feet. */
     val armour = arrayOfNulls<ItemStack>(4)
     var mainhand: ItemStack? = null

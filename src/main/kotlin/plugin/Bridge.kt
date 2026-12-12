@@ -189,6 +189,10 @@ internal class PluginOps(private val server: () -> PluginServer?) {
                 JsonNull
             }
             "player.isOperator" -> JsonPrimitive(player().isOperator)
+            "player.addTag" -> JsonPrimitive(player().addTag(text(1)))
+            "player.removeTag" -> JsonPrimitive(player().tags.remove(text(1)))
+            "player.hasTag" -> JsonPrimitive(text(1) in player().tags)
+            "player.tags" -> JsonArray(player().tags.map(::JsonPrimitive))
             // A title's texts come as their kind, "raw" or "json", and the text, as messages do.
             "player.setTitle" -> {
                 val player = player()

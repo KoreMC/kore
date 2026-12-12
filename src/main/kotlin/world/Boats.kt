@@ -117,7 +117,10 @@ const val BOAT_BUOYANCY = "{\"apply_gravity\":true,\"base_buoyancy\":1.0,\"big_w
     "\"liquid_blocks\":[\"minecraft:water\",\"minecraft:flowing_water\"],\"movement_type\":\"waves\"}\n"
 
 /** A boat or chest boat: its wood, 0 oak to 9 pale oak, 7 the raft, as BDS saves its Variant. */
-class Boat internal constructor(val id: Long, val wood: Int, val chest: Boolean, at: Vec3, var yaw: Float) {
+class Boat internal constructor(val id: Long, val wood: Int, val chest: Boolean, at: Vec3, var yaw: Float) : Tagged {
+    /** Its tags, which `/tag` and plugins give it, and selectors pick it out by, in the order they were given, as the game saves them. */
+    override val tags = LinkedHashSet<String>()
+
     /** Its position, [BOAT_OFFSET] above the bottom of its box. */
     val position = floatArrayOf(at.x, at.y, at.z)
     val velocity = FloatArray(3)
