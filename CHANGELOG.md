@@ -222,6 +222,8 @@ Each release, newest first, with the client version it's for. What's done since 
   Mojang's server. Attacks stay with the main hand
 - A swing's hand is read as the game always sends it. Before, an off-hand swing, as the swap key makes, dropped the
   whole batch it came in, swap and all, and off-hand swings went out to other players misread
+- The loot functions `set_potion`, `set_ominous_bottle_amplifier`, `set_armor_trim`, `enchant_randomly` and
+  `enchant_book_for_trading`, which the game's chest, trial chamber and equipment tables use. Kore's data now has those tables
 - Brushing suspicious sand and gravel, as BDS's brush does, for as long as the button's held: a stroke every half second
   shows it a step more brushed, and the tenth brushes it clean, wearing the brush, turning it back into sand or gravel and
   bringing out what a structure buried in it, rolled from its loot table, on the side brushed. Left alone, its brushing fades

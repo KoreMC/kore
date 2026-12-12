@@ -53,8 +53,12 @@ data class Drop(
     val durability: Float? = null,
     val enchantLevel: Int? = null,
     val treasure: Boolean = false,
-    /** Enchantments put on as they are, by name, with their levels: `specific_enchants`. */
+    /** Enchantments put on as they are, by name, with their levels: `specific_enchants` and `enchant_book_for_trading`. */
     val enchants: List<Pair<String, Int>> = emptyList(),
+    /** `enchant_randomly`: one enchantment the item takes, at any of its levels, with treasure ones let in when true. Null for none. */
+    val randomEnchant: Boolean? = null,
+    /** `set_armor_trim`: the trim's material and pattern, as the armour's NBT names them. */
+    val trim: Pair<String, String>? = null,
 )
 
 internal sealed interface Condition {
@@ -87,6 +91,16 @@ internal sealed interface Function {
     data class RandomGear(val chance: Float) : Function
     /** `specific_enchants`: each enchantment by name, with its level range. */
     data class Specific(val enchants: List<Triple<String, Int, Int>>) : Function
+    /** `enchant_book_for_trading`: one of these enchantments, by name, picked evenly, at a level in its range. */
+    data class OneOf(val enchants: List<Triple<String, Int, Int>>) : Function
+    /** `enchant_randomly`, with treasure enchantments let in or not. */
+    data class Randomly(val treasure: Boolean) : Function
+    /** `set_potion`: the potion, by name, which is its data, one more on a tipped arrow. */
+    data class Potion(val name: String) : Function
+    /** `set_ominous_bottle_amplifier`: the range of the bottle's amplifier, which is its data. */
+    data class Amplifier(val low: Int, val high: Int) : Function
+    /** `set_armor_trim`: the trim's material and pattern. */
+    data class Trim(val material: String, val pattern: String) : Function
 }
 
 internal sealed interface Gives {
@@ -129,8 +143,10 @@ class LootTable internal constructor(private val pools: List<Pool>) {
  * `entity_properties`' `on_fire`, `is_baby`, `has_variant`,
  * `has_mark_variant` and `passenger_of_entity`; one not known never passes.
  * The functions are `set_count`, `looting_enchant`, `furnace_smelt`,
- * `set_data`, `set_data_from_color_index` and `set_damage`; the ones that
- * name, enchant or write in an item come with the mobs whose loot has them.
+ * `set_data`, `set_data_from_color_index`, `set_damage`, `set_potion`,
+ * `set_ominous_bottle_amplifier`, `set_armor_trim` and the enchanting ones:
+ * `enchant_with_levels`, `enchant_random_gear`, `enchant_randomly`,
+ * `specific_enchants` and `enchant_book_for_trading`.
  */
 class LootTables(private val tables: Map<String, LootTable>) {
     val size get() = tables.size
@@ -231,9 +247,32 @@ private fun function(value: JsonElement): Function? {
                 e["level"].intRange(1).let { Triple(name, it.first, it.second) }
             },
         )
+        "enchant_book_for_trading" -> Function.OneOf(
+            (o["enchantments"] as? JsonArray).orEmpty().mapNotNull { entry ->
+                val e = entry.obj ?: return@mapNotNull null
+                val name = e["name"].text?.removePrefix("minecraft:") ?: return@mapNotNull null
+                val low = e["min"].int(1)
+                Triple(name, low, maxOf(low, e["max"].int(low)))
+            },
+        )
+        "enchant_randomly" -> Function.Randomly(o["treasure"].boolean(false))
+        "set_potion" -> o["id"].text?.let { Function.Potion(it.removePrefix("minecraft:")) }
+        "set_ominous_bottle_amplifier" -> o["amplifier"].intRange(0).let { Function.Amplifier(it.first, it.second) }
+        "set_armor_trim" -> Function.Trim(o["material"].text ?: return null, o["pattern"].text ?: return null)
         else -> null
     }
 }
+
+/** Bedrock's potions by name, as `set_potion` names them, each the data value of its bottle, in order; a tipped arrow's is one more. */
+private val POTION_NAMES = listOf(
+    "water", "mundane", "long_mundane", "thick", "awkward", "nightvision", "long_nightvision", "invisibility", "long_invisibility",
+    "leaping", "long_leaping", "strong_leaping", "fire_resistance", "long_fire_resistance", "swiftness", "long_swiftness",
+    "strong_swiftness", "slowness", "long_slowness", "water_breathing", "long_water_breathing", "healing", "strong_healing",
+    "harming", "strong_harming", "poison", "long_poison", "strong_poison", "regeneration", "long_regeneration",
+    "strong_regeneration", "strength", "long_strength", "strong_strength", "weakness", "long_weakness", "wither", "turtle_master",
+    "long_turtle_master", "strong_turtle_master", "slow_falling", "long_slow_falling", "strong_slowness", "wind_charged",
+    "weaving", "oozing", "infested", "freezing", "long_freezing",
+)
 
 private fun pools(list: JsonArray): List<Pool> = list.mapNotNull { it.obj }.map { pool ->
     Pool(
@@ -294,6 +333,8 @@ private fun give(entry: Entry, roll: Roll, depth: Int, out: MutableList<Drop>) {
             var enchant: Int? = null
             var treasure = false
             val enchants = mutableListOf<Pair<String, Int>>()
+            var randomly: Boolean? = null
+            var trim: Pair<String, String>? = null
             for (function in entry.functions) {
                 when (function) {
                     is Function.Count -> count = between(function.low to function.high, random)
@@ -317,6 +358,14 @@ private fun give(entry: Entry, roll: Roll, depth: Int, out: MutableList<Drop>) {
                         if (function.chance * special > random.nextFloat()) enchant = (special * random.nextInt(18)).toInt() + 5
                     }
                     is Function.Specific -> function.enchants.forEach { (name, low, high) -> enchants += name to between(low to high, random) }
+                    is Function.OneOf -> if (function.enchants.isNotEmpty()) {
+                        val (name, low, high) = function.enchants[random.nextInt(function.enchants.size)]
+                        enchants += name to between(low to high, random)
+                    }
+                    is Function.Randomly -> randomly = function.treasure
+                    is Function.Potion -> POTION_NAMES.indexOf(function.name).takeIf { it >= 0 }?.let { data = it + if (gives.name.removePrefix("minecraft:") == "arrow") 1 else 0 }
+                    is Function.Amplifier -> data = maxOf(0, between(function.low to function.high, random))
+                    is Function.Trim -> trim = function.material to function.pattern
                 }
             }
             val raw = gives.name.removePrefix("minecraft:")
@@ -324,7 +373,7 @@ private fun give(entry: Entry, roll: Roll, depth: Int, out: MutableList<Drop>) {
             // An item that kept its name keeps the data as its own: a suspicious stew's kind.
             val kept = if (name.removePrefix("minecraft:") == raw) data?.takeIf { it > 0 } ?: 0 else 0
             if (smelt) roll.smelt(name)?.let { name = it }
-            if (count > 0) out += Drop(name, count, kept, durability, enchant, treasure, enchants)
+            if (count > 0) out += Drop(name, count, kept, durability, enchant, treasure, enchants, randomly, trim)
         }
         is Gives.Table -> if (depth < MAX_DEPTH) roll.tables[gives.path]?.rollInto(roll, depth + 1, out)
         Gives.Nothing -> {}

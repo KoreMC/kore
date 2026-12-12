@@ -1,5 +1,6 @@
 package org.koremc.world
 
+import org.cloudburstmc.nbt.NbtMap
 import org.koremc.entity.Death
 import org.koremc.entity.Drop
 import org.koremc.inventory.enchantAt
@@ -657,7 +658,7 @@ private fun FlatWorld.catchFish(hook: FishingHook, angler: Angler, to: Vec3, ite
     return true
 }
 
-/** The stack a loot [drop] gives: its count and data, worn to the durability a function left, and enchanted at the level one set. */
+/** The stack a loot [drop] gives: its count and data, worn to the durability a function left, enchanted as functions said, and trimmed. */
 fun ItemStacks.stackOf(drop: Drop, enchantments: Enchantments, random: Random): ItemStack? {
     var stack = of(drop.name, drop.count, drop.data) ?: return null
     val max = stack.item.maxDurability
@@ -668,6 +669,19 @@ fun ItemStacks.stackOf(drop: Drop, enchantments: Enchantments, random: Random): 
     if (named.isNotEmpty()) {
         if (stack.item.name == "minecraft:book") stack = of("minecraft:enchanted_book", stack.count) ?: return stack
         stack = stack.withEnchantments(stack.enchantments.filter { have -> named.none { it.id == have.id } } + named)
+    }
+    // One enchantment it takes, at any of its levels; a book takes any, as an enchanted book.
+    drop.randomEnchant?.let { treasure ->
+        val book = stack.item.name == "minecraft:book"
+        val fits = enchantments.all.filter { (treasure || !it.treasure) && (book || it.goesOn(stack.item)) && stack.enchantments.none { have -> have.id == it.id } }
+        if (fits.isNotEmpty()) {
+            val chosen = fits[random.nextInt(fits.size)]
+            if (book) stack = of("minecraft:enchanted_book", stack.count) ?: return stack
+            stack = stack.withEnchantments(stack.enchantments + EnchantmentLevel(chosen.id, 1 + random.nextInt(maxOf(1, chosen.maxLevel))))
+        }
+    }
+    drop.trim?.let { (material, pattern) ->
+        stack = stack.copy(nbt = stack.nbt.toBuilder().putCompound("Trim", NbtMap.builder().putString("Material", material).putString("Pattern", pattern).build()).build())
     }
     return stack
 }
