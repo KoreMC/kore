@@ -92,6 +92,20 @@ interface PluginPlayer {
      * of the bar [id] they had, where it was, or with null takes it away.
      */
     fun setBossBar(id: String, bar: BossBar?)
+
+    /** The sidebar a plugin shows them, if any. */
+    val sidebar: Sidebar?
+
+    /** Shows them [sidebar] down the side of their screen, in place of the one they had, or with null takes it away. */
+    fun setSidebar(sidebar: Sidebar?)
+}
+
+/** A plugin's sidebar for one player: [title] over [lines], top first, as many as [MAX_LINES]. */
+data class Sidebar(val title: String, val lines: List<String>) {
+    companion object {
+        /** The most lines the client shows in a sidebar. */
+        const val MAX_LINES = 15
+    }
 }
 
 /**

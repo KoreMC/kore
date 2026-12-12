@@ -86,9 +86,10 @@
     const LocationOutOfWorldBoundariesError = error("LocationOutOfWorldBoundariesError");
     const ArgumentOutOfBoundsError = error("ArgumentOutOfBoundsError");
     const InvalidBossBarError = error("InvalidBossBarError");
+    const InvalidSidebarError = error("InvalidSidebarError");
     const errors = {
         WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError, InvalidEntityError, LocationOutOfWorldBoundariesError,
-        ArgumentOutOfBoundsError, InvalidBossBarError,
+        ArgumentOutOfBoundsError, InvalidBossBarError, InvalidSidebarError,
     };
 
     /** A command, or an enum, that can't be registered, and why, by one of CommandErrorReason. */
@@ -615,10 +616,67 @@
         }
     }
 
+    function sidebarText(text, what) {
+        if (typeof text !== "string") throw new TypeError(`${what} is plain text`);
+        return text;
+    }
+
+    function sidebarLines(lines) {
+        if (!Array.isArray(lines)) throw new TypeError("A sidebar's lines are a list of plain text");
+        return lines.map((line) => sidebarText(line, "A sidebar's line"));
+    }
+
+    /** A player's sidebar, down the side of their screen: setting its title or lines changes it at once. */
+    class Sidebar {
+        #id;
+
+        constructor(key, id) {
+            made(key);
+            this.#id = id;
+        }
+
+        #shown() {
+            const sidebar = call("player.sidebar", this.#id);
+            if (sidebar === null) throw new InvalidSidebarError("The player's sidebar has been taken away");
+            return sidebar;
+        }
+
+        get isValid() {
+            return call("player.valid", this.#id) && call("player.sidebar", this.#id) !== null;
+        }
+
+        get title() {
+            return this.#shown().title;
+        }
+
+        set title(title) {
+            call("player.changeSidebar", this.#id, "title", sidebarText(title, "A sidebar's title"));
+        }
+
+        /** A copy, frozen, as changing it wouldn't change the sidebar: setLine does. */
+        get lines() {
+            return Object.freeze(this.#shown().lines);
+        }
+
+        set lines(lines) {
+            call("player.changeSidebar", this.#id, "lines", sidebarLines(lines));
+        }
+
+        getLine(index) {
+            return this.#shown().lines[index];
+        }
+
+        setLine(index, text) {
+            if (typeof index !== "number") throw new TypeError("A sidebar's line is a number, from 0");
+            call("player.changeSidebar", this.#id, "line", index, sidebarText(text, "A sidebar's line"));
+        }
+    }
+
     /** What a player sees on their screen, over the world: titles, the action bar and the HUD. */
     class ScreenDisplay {
         #id;
         #bars = new Map();
+        #sidebar;
 
         constructor(key, id) {
             made(key);
@@ -691,6 +749,29 @@
         /** Kore's own: takes their boss bar [id] away, and says whether they had it. */
         removeBossBar(id) {
             return call("player.removeBossBar", this.#id, barId(id));
+        }
+
+        /** Kore's own: shows a sidebar down the side of their screen, in place of the one they had. */
+        setSidebar(options) {
+            if (options === null || typeof options !== "object") throw new TypeError("setSidebar takes { title, lines }");
+            const { title, lines = [] } = options;
+            call("player.setSidebar", this.#id, sidebarText(title, "A sidebar's title"), sidebarLines(lines));
+            return this.#side();
+        }
+
+        /** Kore's own: their sidebar, or undefined if they haven't one. */
+        getSidebar() {
+            return call("player.sidebar", this.#id) === null ? undefined : this.#side();
+        }
+
+        /** Kore's own: takes their sidebar away, and says whether they had one. */
+        removeSidebar() {
+            return call("player.removeSidebar", this.#id);
+        }
+
+        #side() {
+            this.#sidebar ??= new Sidebar(making, this.#id);
+            return this.#sidebar;
         }
 
         #boss(id) {
@@ -1169,11 +1250,11 @@
         Difficulty, Experiment, FlatPreset, GameMode, Generator,
         CommandErrorReason, CommandParamType, CommandPermissionLevel, CommandSource, CommandStatus, EntityComponentTypes,
         BossBarColor, HudElement, HudVisibility,
-        BossBar, EntityComponent, EntityFlightComponent, ScreenDisplay,
+        BossBar, EntityComponent, EntityFlightComponent, ScreenDisplay, Sidebar,
         Block, BlockPermutation, BlockType, Dimension, EntityType, ItemType, Player, World, WorldEventSignal,
         CommandError, CommandRegistry,
         StartupBeforeEventSignal, StartupEvent, System, SystemBeforeEvents, WorldRegistry,
-        ArgumentOutOfBoundsError, InvalidBossBarError, InvalidEntityError, LocationOutOfWorldBoundariesError,
+        ArgumentOutOfBoundsError, InvalidBossBarError, InvalidEntityError, InvalidSidebarError, LocationOutOfWorldBoundariesError,
         WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError,
         system, world,
     });

@@ -96,6 +96,13 @@ private class FakePlayer(override val entityId: Long, override val name: String)
     override fun showHudText(type: Int, text: String) { screen += "text $type $text" }
     override fun showToast(title: String, message: String) { screen += "toast $title / $message" }
 
+    private var shownSidebar: Sidebar? = null
+    override val sidebar get() = shownSidebar
+    override fun setSidebar(sidebar: Sidebar?) {
+        shownSidebar = sidebar
+        screen += "sidebar $sidebar"
+    }
+
     override val bossBars = linkedMapOf<String, BossBar>()
     override fun setBossBar(id: String, bar: BossBar?) {
         if (bar == null) bossBars.remove(id) else bossBars[id] = bar
@@ -778,6 +785,63 @@ class PluginApiTest {
                 "boss bar raid BossBar(title=Plain, progress=100.0, color=5)",
                 "boss bar raid null",
                 "boss bar raid null",
+            ),
+            steve.screen,
+        )
+    }
+
+    @Test
+    fun `a player's sidebar is set, read and changed through the sidebar it gives back, and taken away`() {
+        val plugins = load(
+            "side" to """
+                import { world, Sidebar } from '@kore-bds/core';
+                const caught = (attempt) => { try { attempt(); return 'none'; } catch (e) { return e.constructor.name; } };
+                world.afterEvents.playerSpawn.subscribe(({ player }) => {
+                    const screen = player.onScreenDisplay;
+                    const said = [screen.getSidebar() === undefined];
+                    const sidebar = screen.setSidebar({ title: '§6Mistvale', lines: ['Coins: 120', 'Rank: VIP'] });
+                    said.push(sidebar instanceof Sidebar, sidebar.title, sidebar.lines.join('|'), sidebar.getLine(1), sidebar.isValid, screen.getSidebar() === sidebar);
+                    sidebar.setLine(0, 'Coins: 125');
+                    sidebar.setLine(3, 'site');
+                    said.push(sidebar.lines.join('|'));
+                    sidebar.lines = ['A', 'B'];
+                    sidebar.title = 'New';
+                    said.push(
+                        caught(() => { sidebar.lines[0] = 'x'; }),
+                        caught(() => sidebar.setLine(15, 'x')),
+                        caught(() => sidebar.setLine(-1, 'x')),
+                        caught(() => { sidebar.lines = Array(16).fill('x'); }),
+                        caught(() => { sidebar.title = { rawtext: [] }; }),
+                        caught(() => screen.setSidebar({ lines: [] })),
+                    );
+                    said.push(screen.removeSidebar(), screen.removeSidebar(), sidebar.isValid, caught(() => sidebar.title), caught(() => sidebar.setLine(0, 'x')));
+                    screen.setSidebar({ title: 'Only a title' });
+                    said.push(sidebar.isValid, sidebar.lines.length);
+                    world.sendMessage(said.join(' '));
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+
+        assertEquals(
+            listOf(
+                "true true §6Mistvale Coins: 120|Rank: VIP Rank: VIP true true Coins: 125|Rank: VIP||site " +
+                    "TypeError ArgumentOutOfBoundsError ArgumentOutOfBoundsError ArgumentOutOfBoundsError TypeError TypeError " +
+                    "true false false InvalidSidebarError InvalidSidebarError true 0",
+            ),
+            told(),
+        )
+        assertEquals(
+            listOf(
+                "sidebar Sidebar(title=§6Mistvale, lines=[Coins: 120, Rank: VIP])",
+                "sidebar Sidebar(title=§6Mistvale, lines=[Coins: 125, Rank: VIP])",
+                "sidebar Sidebar(title=§6Mistvale, lines=[Coins: 125, Rank: VIP, , site])",
+                "sidebar Sidebar(title=§6Mistvale, lines=[A, B])",
+                "sidebar Sidebar(title=New, lines=[A, B])",
+                "sidebar null",
+                "sidebar null",
+                "sidebar Sidebar(title=Only a title, lines=[])",
             ),
             steve.screen,
         )

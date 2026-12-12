@@ -149,6 +149,7 @@ import org.koremc.plugin.JOIN_TIMEOUT_TICKS
 import org.koremc.plugin.JoinGate
 import org.koremc.plugin.NOT_ALLOWED_TO_JOIN
 import org.koremc.plugin.ScreenText
+import org.koremc.plugin.Sidebar
 import org.koremc.plugin.TitleTimes
 import org.koremc.protocol.Ability
 import org.koremc.protocol.AddMob
@@ -158,7 +159,11 @@ import org.koremc.protocol.MoveActorAbsolute
 import org.koremc.protocol.PermissionLevel
 import org.koremc.protocol.ProtocolEnums
 import org.koremc.protocol.ProtocolTypes
+import org.koremc.protocol.RemoveObjectivePacket
+import org.koremc.protocol.ScoreEntry
+import org.koremc.protocol.SetDisplayObjectivePacket
 import org.koremc.protocol.SetHud
+import org.koremc.protocol.SetScore
 import org.koremc.protocol.SetTitle
 import org.koremc.protocol.ToastRequestPacket
 import org.koremc.protocol.UpdateAbilities
@@ -2497,11 +2502,11 @@ class SessionTest {
         )
         assertEquals(listOf("raid", "xp"), session.bossBars.keys.toList())
 
-        session.tickBossBars()
+        session.tickScreen()
         assertEquals(emptyList(), receivedPackets(), "the entities stay put while the player hasn't gone far")
         session.teleport(Vec3(100f, 10f, 50f), 0f, 0f)
         sent.clear()
-        session.tickBossBars()
+        session.tickScreen()
         assertEquals(
             listOf(raidId, xpId).map { MoveActorAbsolute(it, Vec3(100f, -74f, 50f), onGround = false, teleport = true).encode().toList() },
             receivedPackets().map { it.toList() },
@@ -2514,15 +2519,49 @@ class SessionTest {
     }
 
     @Test
+    fun `a plugin's sidebar is an objective of its own, its lines fake players, sending only the lines that change`() {
+        spawn()
+        fun display(title: String) = SetDisplayObjectivePacket("sidebar", "kore:sidebar", title, "dummy", 0).encode().toList()
+        fun line(id: Long, score: Int, name: String) = ScoreEntry.FakePlayer(id, "kore:sidebar", score, name)
+        fun off(id: Long) = ScoreEntry.Remove(id, "kore:sidebar")
+        fun scores(vararg entries: ScoreEntry) = SetScore(entries.toList()).encode().toList()
+        val removed = RemoveObjectivePacket("kore:sidebar").encode().toList()
+
+        session.setSidebar(Sidebar("Mistvale", listOf("Coins: 120", "", "")))
+        assertEquals(
+            listOf(display("Mistvale"), scores(line(-1, 1, "Coins: 120"), line(-2, 2, ""), line(-3, 3, "§2"))),
+            receivedPackets().map { it.toList() },
+            "a blank line like one above has a hidden colour code after it",
+        )
+
+        session.setSidebar(Sidebar("Mistvale", listOf("Coins: 125", "", "")))
+        session.setSidebar(Sidebar("Mistvale", listOf("Coins: 125", "")))
+        session.setSidebar(Sidebar("Mistvale", listOf("Coins: 125", "", "site")))
+        assertEquals(
+            listOf(scores(off(-1), line(-4, 1, "Coins: 125")), scores(off(-3)), scores(line(-5, 3, "site"))),
+            receivedPackets().map { it.toList() },
+        )
+
+        session.setSidebar(Sidebar("Mistvale 2", listOf("Coins: 125")))
+        assertEquals(listOf(removed, display("Mistvale 2"), scores(line(-6, 1, "Coins: 125"))), receivedPackets().map { it.toList() }, "a new title is a new objective")
+
+        session.setSidebar(null)
+        session.setSidebar(null)
+        assertEquals(listOf(removed), receivedPackets().map { it.toList() })
+        assertNull(session.sidebar)
+    }
+
+    @Test
     fun `a boss bar set before the player's in the game goes to them once they are`() {
         loadWorld()
         session.setBossBar("early", BossBar("Early", 50f, 0))
-        session.tickBossBars()
+        session.setSidebar(Sidebar("Early", listOf("line")))
+        session.tickScreen()
         clientSends(requestChunkRadius(radius = 2, maxRadius = 2))
         clientSends(setLocalPlayerAsInitialised(runtimeId = 7))
         sent.clear()
-        session.tickBossBars()
-        assertEquals(listOf(13, 74), receivedPackets().map { it[0].toInt() }, "its entity, then the bar")
+        session.tickScreen()
+        assertEquals(listOf(107, 108, 13, 74), receivedPackets().map { it[0].toInt() }, "the sidebar and its lines, then the bar's entity and the bar")
     }
 
     @Test

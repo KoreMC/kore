@@ -79,6 +79,11 @@ internal class PluginOps(private val server: () -> PluginServer?) {
         fun ticks(at: Int) = number(at).let { if (it.isFinite() && it >= 0 && it <= Int.MAX_VALUE) it.toInt() else throw CallFailure("ArgumentOutOfBoundsError", "A title's times are ticks, none or more") }
         fun barProgress(at: Int) = number(at).let { if (it.isFinite() && it >= 0 && it <= 100) it.toFloat() else throw CallFailure("ArgumentOutOfBoundsError", "A boss bar's progress is 0 to 100, not $it") }
         fun barColor(at: Int) = number(at).toInt().takeIf { it in 0..7 } ?: throw IllegalArgumentException("${number(at)} isn't a BossBarColor")
+        fun lines(at: Int): List<String> {
+            val list = args.getOrNull(at)?.takeIf { it.hasArrayElements() } ?: throw IllegalArgumentException("$op needs a list of lines")
+            if (list.arraySize > Sidebar.MAX_LINES) throw CallFailure("ArgumentOutOfBoundsError", "A sidebar has at most ${Sidebar.MAX_LINES} lines, not ${list.arraySize}")
+            return (0 until list.arraySize).map { line -> list.getArrayElement(line).takeIf { it.isString }?.asString() ?: throw IllegalArgumentException("A sidebar's lines are plain text") }
+        }
         return when (op) {
             "world.players" -> JsonArray(server.players.map(::playerRef))
             "world.sendMessage" -> server.tellEveryone(message(0, 1)).let { JsonNull }
@@ -152,6 +157,44 @@ internal class PluginOps(private val server: () -> PluginServer?) {
                 val player = player()
                 val had = text(1) in player.bossBars
                 player.setBossBar(text(1), null)
+                JsonPrimitive(had)
+            }
+            "player.sidebar" -> player().sidebar?.let { sidebar ->
+                buildJsonObject {
+                    put("title", sidebar.title)
+                    put("lines", JsonArray(sidebar.lines.map(::JsonPrimitive)))
+                }
+            } ?: JsonNull
+            "player.setSidebar" -> {
+                val player = player()
+                player.setSidebar(Sidebar(text(1), lines(2)))
+                JsonNull
+            }
+            // Only a sidebar the player has changes: one taken away since stays away.
+            "player.changeSidebar" -> {
+                val player = player()
+                val sidebar = player.sidebar ?: throw CallFailure("InvalidSidebarError", "The player's sidebar has been taken away")
+                val changed = when (text(1)) {
+                    "title" -> sidebar.copy(title = text(2))
+                    "lines" -> sidebar.copy(lines = lines(2))
+                    // A line past the last comes after blank ones.
+                    "line" -> {
+                        val at = number(2).takeIf { it == Math.floor(it) && it >= 0 && it < Sidebar.MAX_LINES }?.toInt()
+                            ?: throw CallFailure("ArgumentOutOfBoundsError", "A sidebar's lines are 0 to ${Sidebar.MAX_LINES - 1}, not ${number(2)}")
+                        val lines = sidebar.lines.toMutableList()
+                        while (lines.size <= at) lines += ""
+                        lines[at] = text(3)
+                        sidebar.copy(lines = lines)
+                    }
+                    else -> throw IllegalArgumentException("A sidebar has no ${text(1)}")
+                }
+                player.setSidebar(changed)
+                JsonNull
+            }
+            "player.removeSidebar" -> {
+                val player = player()
+                val had = player.sidebar != null
+                player.setSidebar(null)
                 JsonPrimitive(had)
             }
             "player.setOperator" -> {

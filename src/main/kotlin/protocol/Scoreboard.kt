@@ -1,0 +1,50 @@
+package org.koremc.protocol
+
+import io.netty.buffer.ByteBuf
+
+private const val SET_SCORE = 108
+
+/**
+ * Scores set on objectives, or taken off them. Since 26.70 each entry
+ * says what it is, so one packet can take scores off and set others: its
+ * kind goes first, as a number and again as a name, as gophertunnel and
+ * Basalt write them.
+ */
+data class SetScore(val entries: List<ScoreEntry>) : ServerPacket {
+    override val id get() = SET_SCORE
+
+    override fun encodeBody(out: ByteBuf) {
+        out.writeVarUInt(entries.size)
+        for (entry in entries) {
+            out.writeVarUInt(entry.kind)
+            out.writeString(KINDS[entry.kind])
+            out.writeVarLong(entry.scoreboardId)
+            when (entry) {
+                // Only off this objective: with none, off every one.
+                is ScoreEntry.Remove -> out.writeBoolean(true).writeString(entry.objective)
+                is ScoreEntry.FakePlayer -> out.writeString(entry.objective).writeIntLE(entry.score).writeString(entry.name)
+            }
+        }
+    }
+
+    private companion object {
+        val KINDS = listOf("remove", "changeplayer", "changeentity", "changefakeplayer")
+    }
+}
+
+/** One score in a [SetScore], by the scoreboard ID of whoever holds it. */
+sealed interface ScoreEntry {
+    val kind: Int
+    val scoreboardId: Long
+    val objective: String
+
+    /** Takes [scoreboardId]'s score off [objective]. */
+    data class Remove(override val scoreboardId: Long, override val objective: String) : ScoreEntry {
+        override val kind get() = 0
+    }
+
+    /** Sets the score of a holder that's only a [name], not a player or an entity, on [objective]. */
+    data class FakePlayer(override val scoreboardId: Long, override val objective: String, val score: Int, val name: String) : ScoreEntry {
+        override val kind get() = 3
+    }
+}

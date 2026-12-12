@@ -665,10 +665,15 @@ import kotlin.math.sqrt
 import kotlin.random.Random
 import org.koremc.plugin.BossBar
 import org.koremc.plugin.ScreenText
+import org.koremc.plugin.Sidebar
 import org.koremc.plugin.TitleTimes
 import org.koremc.protocol.BossEventPacket
 import org.koremc.protocol.ProtocolEnums
+import org.koremc.protocol.RemoveObjectivePacket
+import org.koremc.protocol.ScoreEntry
+import org.koremc.protocol.SetDisplayObjectivePacket
 import org.koremc.protocol.SetHud
+import org.koremc.protocol.SetScore
 import org.koremc.protocol.SetTitle
 import org.koremc.protocol.ToastRequestPacket
 import org.koremc.world.stackOf
@@ -1125,6 +1130,14 @@ private const val SERVER_FULL = "disconnectionScreen.serverFull"
 
 /** A plugin's boss bar is one smooth bar, the progress overlay: the notched ones aren't Script API's or needed yet. */
 private const val BAR_OVERLAY = 0
+
+/** Plugins' sidebars' objective, which only its player is sent, in the sidebar, with the only criteria Bedrock has. */
+private const val SIDEBAR = "kore:sidebar"
+private const val SIDEBAR_SLOT = "sidebar"
+private const val DUMMY_CRITERIA = "dummy"
+
+/** Colour codes, which draw nothing at the end of a line. */
+private const val HIDDEN_CODES = "0123456789abcdef"
 
 /** What plugins' boss bars' entities are: a mob the client has, with no sounds of its own while it stands still. */
 private const val BAR_ENTITY = "minecraft:creeper"
@@ -5851,12 +5864,13 @@ class Session(
     }
 
     /**
-     * Sends the bars set before the player was in the game, and keeps the
+     * Sends the sidebar and bars set before the player was in the game, and keeps the
      * bars' entities under them, as the client lets a bar go once its entity
      * is too far away.
      */
-    internal fun tickBossBars() {
+    internal fun tickScreen() {
         if (!isInGame) return
+        sidebar?.let { if (!sidebarSent) showSidebar(it, again = false) }
         for ((id, bar) in shownBars) if (id !in barEntities) showBar(id, bar)
         if (barEntities.isEmpty()) return
         val at = barSpot()
@@ -5877,6 +5891,81 @@ class Session(
 
     // Never none at all, so the client never takes the entity for dead.
     private fun barHealthOf(bar: BossBar) = bar.progress.coerceAtLeast(BAR_LEAST)
+
+    override var sidebar: Sidebar? = null
+        private set
+
+    /** Whether the client has been sent [sidebar], and the scoreboard IDs of its lines, top first. */
+    private var sidebarSent = false
+    private val sidebarIds = mutableListOf<Long>()
+
+    /** The scoreboard IDs of sidebars' lines, counted down from -1, as the world's scoreboard counts its own up from 0. */
+    private var lastLineId = 0L
+
+    override fun setSidebar(sidebar: Sidebar?) {
+        val shown = this.sidebar.takeIf { sidebarSent }
+        this.sidebar = sidebar
+        // A sidebar set before the player's in the game goes to them once they are.
+        if (!isInGame) return
+        when {
+            sidebar == null -> if (shown != null) {
+                sidebarSent = false
+                sidebarIds.clear()
+                tell(RemoveObjectivePacket(SIDEBAR))
+            }
+            // A new title is a new objective: the client can't rename one.
+            shown == null || shown.title != sidebar.title -> showSidebar(sidebar, again = shown != null)
+            else -> changeLines(shown.lines, sidebar.lines)
+        }
+    }
+
+    /**
+     * Sends the client [sidebar] as an objective of its own in the sidebar,
+     * each line a fake player's score, counting up from the top.
+     */
+    private fun showSidebar(sidebar: Sidebar, again: Boolean) {
+        sidebarIds.clear()
+        val lines = lineNames(sidebar.lines).mapIndexed { at, name ->
+            ScoreEntry.FakePlayer(--lastLineId, SIDEBAR, at + 1, name).also { sidebarIds += it.scoreboardId }
+        }
+        sidebarSent = true
+        tell(
+            *listOfNotNull(
+                RemoveObjectivePacket(SIDEBAR).takeIf { again },
+                SetDisplayObjectivePacket(SIDEBAR_SLOT, SIDEBAR, sidebar.title, DUMMY_CRITERIA, ProtocolEnums.ObjectiveSortOrder.ASCENDING),
+                SetScore(lines).takeIf { lines.isNotEmpty() },
+            ).toTypedArray(),
+        )
+    }
+
+    /** Sends only the lines that changed, as a line's text is its fake player's name: the old one's taken off and the new one set. */
+    private fun changeLines(old: List<String>, new: List<String>) {
+        val was = lineNames(old)
+        val now = lineNames(new)
+        val entries = mutableListOf<ScoreEntry>()
+        for (at in 0 until maxOf(was.size, now.size)) {
+            if (was.getOrNull(at) == now.getOrNull(at)) continue
+            if (at < was.size) entries += ScoreEntry.Remove(sidebarIds[at], SIDEBAR)
+            if (at < now.size) {
+                val line = ScoreEntry.FakePlayer(--lastLineId, SIDEBAR, at + 1, now[at])
+                if (at < sidebarIds.size) sidebarIds[at] = line.scoreboardId else sidebarIds += line.scoreboardId
+                entries += line
+            }
+        }
+        while (sidebarIds.size > now.size) sidebarIds.removeAt(sidebarIds.lastIndex)
+        if (entries.isNotEmpty()) tell(SetScore(entries))
+    }
+
+    /** [lines] as their fake players' names, each different, as the client needs: a line like one above has hidden colour codes after it. */
+    private fun lineNames(lines: List<String>): List<String> {
+        val seen = mutableSetOf<String>()
+        return lines.mapIndexed { at, line ->
+            var name = line
+            var code = at
+            while (!seen.add(name)) name += "§" + HIDDEN_CODES[code++ % HIDDEN_CODES.length]
+            name
+        }
+    }
 
     override fun setHudVisibility(hide: Boolean, elements: List<Int>) {
         if (elements.isEmpty()) return
@@ -8615,7 +8704,7 @@ class Sessions(
         sessions.values.tickPower(game)
         sessions.values.forEach { it.tickHealth() }
         sessions.values.forEach { it.tickEffects() }
-        sessions.values.forEach { it.tickBossBars() }
+        sessions.values.forEach { it.tickScreen() }
         sessions.values.tickBeacons(game)
         game.world.tickOrbs(sessions.values.mapNotNull { it.orbTarget })
         sessions.values.flyProjectiles(game)

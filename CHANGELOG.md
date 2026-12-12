@@ -230,7 +230,8 @@ Each release, newest first, with the client version it's for. What's done since 
   show the client's other text, over the hotbar and in toasts. Boss bars are Kore's own too, and stack: `setBossBar(id, ...)`
   gives back a bar whose title, progress, from 0 to 100, and colour change it at once, and `getBossBar(id)`,
   `getBossBars()` and `removeBossBar(id)` find and take them away. The client draws the first 6, and those after move up as bars above
-  them go
+  them go. So is a sidebar for one player, `setSidebar({ title, lines })`, whose title and
+  lines change it at once, sending only the lines that changed
 - `@kore-bds/admin`, what administers the server, as Script API's `@minecraft/server-admin`, under one `server`
   object, starting with `server.beforeEvents.asyncPlayerJoin`: a signed-in player waits at the door, before the resource
   packs, until every plugin's promise settles, and a plugin can turn them away with a reason. A subscriber that throws,
