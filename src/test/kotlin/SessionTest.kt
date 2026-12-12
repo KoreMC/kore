@@ -2488,7 +2488,6 @@ class SessionTest {
         val gate = assertNotNull(waiting)
         assertEquals("Steve", gate.name)
         assertEquals(XUID, gate.xuid)
-        assertEquals(session.player?.uuid.toString(), gate.persistentId)
         assertTrue(sent.isEmpty(), "nothing until the plugin answers")
         assertEquals(JOIN_TIMEOUT_TICKS, scheduled.single().first)
 

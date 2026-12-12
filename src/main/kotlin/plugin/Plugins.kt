@@ -262,7 +262,6 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
         gate.whenClosed { gates.remove(token) }
         val payload = buildJsonObject {
             put("name", gate.name)
-            put("persistentId", gate.persistentId)
             gate.xuid?.let { put("xuid", it) }
         }
         try {

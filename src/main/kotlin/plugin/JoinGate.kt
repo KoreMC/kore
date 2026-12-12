@@ -25,8 +25,6 @@ const val JOIN_TIMED_OUT = "The server took too long to let you in. Try joining 
 class JoinGate(
     /** Their name, the name they signed in with. */
     val name: String,
-    /** What they're known by from one session to the next: the UUID their sign-in gives them. */
-    val persistentId: String,
     /** Their XUID, or null for a player who isn't signed in to Xbox Live, in offline mode. */
     val xuid: String?,
     private val allowPlayerJoining: Boolean,

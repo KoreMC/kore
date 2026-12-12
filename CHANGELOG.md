@@ -17,6 +17,7 @@ Each release, newest first, with the client version it's for. What's done since 
 - Wandering traders visit villages with their llamas
 - Ocelot kittens come with wild ocelots
 - Boss bars stay on screen when a player changes dimension
+- Plugins get a player's XUID as `player.xuid`, and the join event no longer has `persistentId`
 
 ## 0.2.0
 

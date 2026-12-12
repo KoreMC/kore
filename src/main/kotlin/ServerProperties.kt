@@ -75,7 +75,7 @@ private val SETTINGS = listOf(
     ) { value -> boolean(value)?.let { copy(allowPlayerJoining = it) } },
     Setting(
         "online-mode",
-        "Whether players have to be signed in to Xbox Live to join. Turn it off only to test: without it, anyone can join as anyone.\nAllowed values: \"true\" or \"false\"",
+        "Whether players have to be signed in to Xbox Live to join. Turn it off only to test, or behind a proxy that signs players in, and then let players reach the server only through the proxy: without it, anyone can join as anyone.\nAllowed values: \"true\" or \"false\"",
         { it.onlineMode.toString() },
     ) { value -> boolean(value)?.let { copy(onlineMode = it) } },
     Setting("server-port", "The port players connect to.\nAllowed values: whole numbers from 1 to 65535", { it.port.toString() }) { value ->

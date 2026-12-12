@@ -9,7 +9,7 @@ class JoinGateTest {
     private val decided = mutableListOf<String>()
 
     private fun gate(allowPlayerJoining: Boolean = true) =
-        JoinGate("Steve", "uuid", "1234", allowPlayerJoining) { admitted, message -> decided += if (admitted) "in" else "out $message" }
+        JoinGate("Steve", "1234", allowPlayerJoining) { admitted, message -> decided += if (admitted) "in" else "out $message" }
 
     @Test
     fun `with no plugin listening, a player comes in once it's sealed`() {

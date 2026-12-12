@@ -841,6 +841,11 @@
             return this.#name;
         }
 
+        /** Their Xbox user ID, or undefined for one with none, in offline mode without a proxy that passes it on. */
+        get xuid() {
+            return this.#xuid || undefined;
+        }
+
         get nameTag() {
             return this.#name;
         }
@@ -1317,23 +1322,17 @@
     class AsyncPlayerJoinBeforeEvent {
         #token;
         #name;
-        #persistentId;
         #xuid;
 
-        constructor(key, token, { name, persistentId, xuid }) {
+        constructor(key, token, { name, xuid }) {
             made(key);
             this.#token = token;
             this.#name = name;
-            this.#persistentId = persistentId;
             this.#xuid = xuid;
         }
 
         get name() {
             return this.#name;
-        }
-
-        get persistentId() {
-            return this.#persistentId;
         }
 
         get xuid() {

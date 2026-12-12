@@ -147,7 +147,7 @@ What administers the server comes from `@kore-bds/admin`, as Script API's `@mine
 import { server } from '@kore-bds/admin';
 
 server.beforeEvents.asyncPlayerJoin.subscribe(async (event) => {
-	if (banned.has(event.persistentId)) event.disallowJoin("You're banned.");
+	if (event.xuid && banned.has(event.xuid)) event.disallowJoin("You're banned.");
 });
 ```
 

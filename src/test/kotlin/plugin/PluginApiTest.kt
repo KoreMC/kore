@@ -186,7 +186,7 @@ class PluginApiTest {
             "watcher" to """
                 import { world, GameMode } from '@kore-bds/core';
                 world.afterEvents.playerSpawn.subscribe(({ player, initialSpawn }) => {
-                    if (initialSpawn) world.sendMessage(`joined ${'$'}{player.name} ${'$'}{player.id}`);
+                    if (initialSpawn) world.sendMessage(`joined ${'$'}{player.name} ${'$'}{player.id} ${'$'}{player.xuid}`);
                     const { x, y, z } = player.location;
                     player.sendMessage(`welcome ${'$'}{player.name} at ${'$'}{x} ${'$'}{y} ${'$'}{z} in ${'$'}{player.getGameMode()}, op ${'$'}{player.isOperator()}, first ${'$'}{initialSpawn}`);
                     player.setGameMode(GameMode.Creative);
@@ -206,7 +206,7 @@ class PluginApiTest {
         )
 
         plugins.playerSpawned(steve, initial = true)
-        assertEquals(listOf("joined Steve 1"), told())
+        assertEquals(listOf("joined Steve 1 x1"), told())
         assertEquals("welcome Steve at 1.5 -60 2.5 in Survival, op true, first true", steve.shown.single().message)
         assertEquals(GameMode.CREATIVE, steve.gameMode)
         assertEquals(Triple(Vec3(0f, -60f, 0f), 45f, 5f), Triple(steve.feet, steve.yaw, steve.pitch))
@@ -592,7 +592,7 @@ class PluginApiTest {
                 import { server } from '@kore-bds/admin';
                 import { system, world } from '@kore-bds/core';
                 server.beforeEvents.asyncPlayerJoin.subscribe((event) => new Promise((resolve) => {
-                    world.sendMessage(`waiting ${'$'}{event.name} ${'$'}{event.persistentId} ${'$'}{event.xuid} ${'$'}{event.isValid()}`);
+                    world.sendMessage(`waiting ${'$'}{event.name} ${'$'}{event.xuid} ${'$'}{'persistentId' in event} ${'$'}{event.isValid()}`);
                     system.runTimeout(resolve, 2);
                 }));
             """.trimIndent(),
@@ -605,11 +605,11 @@ class PluginApiTest {
             """.trimIndent(),
         )
         val decided = mutableListOf<String>()
-        val gate = JoinGate("Alex", "uuid-2", "2222", allowPlayerJoining = true) { admitted, message -> decided += if (admitted) "in" else "out $message" }
+        val gate = JoinGate("Alex", "2222", allowPlayerJoining = true) { admitted, message -> decided += if (admitted) "in" else "out $message" }
 
         plugins.playerJoining(gate)
         gate.seal()
-        assertEquals(listOf("waiting Alex uuid-2 2222 true"), told())
+        assertEquals(listOf("waiting Alex 2222 false true"), told())
         assertEquals(setOf("slow"), gate.waiting, "quick has answered, slow is waiting on a timer")
         plugins.tick()
         assertTrue(decided.isEmpty())
@@ -633,7 +633,7 @@ class PluginApiTest {
             """.trimIndent(),
         )
         val decided = mutableListOf<String>()
-        fun knock(name: String) = JoinGate(name, "uuid", null, allowPlayerJoining = true) { admitted, message -> decided += if (admitted) "$name in" else "$name out $message" }
+        fun knock(name: String) = JoinGate(name, null, allowPlayerJoining = true) { admitted, message -> decided += if (admitted) "$name in" else "$name out $message" }
             .also { plugins.playerJoining(it); it.seal() }
 
         knock("Griefer")
@@ -649,7 +649,7 @@ class PluginApiTest {
         write("waits", "import { server } from '@kore-bds/admin'; server.beforeEvents.asyncPlayerJoin.subscribe(() => new Promise(() => {}));")
         val plugins = Plugins.load(directory).also { loaded = it; it.attach(server) }
         val decided = mutableListOf<String>()
-        val gate = JoinGate("Alex", "uuid", null, allowPlayerJoining = true) { admitted, _ -> decided += if (admitted) "in" else "out" }
+        val gate = JoinGate("Alex", null, allowPlayerJoining = true) { admitted, _ -> decided += if (admitted) "in" else "out" }
 
         plugins.playerJoining(gate)
         gate.seal()

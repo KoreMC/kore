@@ -1879,7 +1879,7 @@ class Session(
         )
 
         // Plugins listening to asyncPlayerJoin have them wait at the door, and may turn them away.
-        val gate = JoinGate(player.displayName, player.uuid.toString(), player.xuid, config.allowPlayerJoining) { admitted, message ->
+        val gate = JoinGate(player.displayName, player.xuid, config.allowPlayerJoining) { admitted, message ->
             joinGate = null
             if (state != State.AWAITING_JOIN) return@JoinGate
             if (admitted) return@JoinGate admit()
