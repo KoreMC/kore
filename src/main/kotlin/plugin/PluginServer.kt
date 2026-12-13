@@ -1,10 +1,12 @@
 package org.koremc.plugin
 
+import kotlinx.serialization.json.JsonElement
 import org.koremc.command.CommandResult
 import org.koremc.protocol.GameMode
 import org.koremc.protocol.Text
 import org.koremc.world.BlockPos
 import org.koremc.world.Dimension
+import org.koremc.world.DynamicProperties
 import org.koremc.world.Scoreboard
 import org.koremc.world.Vec3
 import org.koremc.world.WeatherChange
@@ -120,6 +122,66 @@ interface PluginPlayer {
 
     /** Shows them [sidebar] down the side of their screen, in place of the one they had, or with null takes it away. */
     fun setSidebar(sidebar: Sidebar?)
+
+    /** Their health, in half hearts. */
+    val health: Float get() = 20f
+
+    /** The most health they can have, in half hearts: [baseMaxHealth], and what Health Boost adds. */
+    val maxHealth: Float get() = baseMaxHealth
+
+    /** The most health they can have without Health Boost: 20 unless a plugin set it. */
+    val baseMaxHealth: Float get() = 20f
+
+    /** Sets their health to [health], at most [maxHealth]: none kills them. */
+    fun setHealth(health: Float) {}
+
+    /** Lets them have up to [max] health without Health Boost, cutting what they have down to it, or with null, 20 again. */
+    fun setBaseMaxHealth(max: Float?) {}
+
+    /** Their absorption hearts, in half hearts, which a hurt takes first. */
+    val absorption: Float get() = 0f
+
+    /** Gives them [amount] absorption, in place of what they had. */
+    fun setAbsorption(amount: Float) {}
+
+    /** What plugins keep on them, which lasts as long as their save does. */
+    val dynamicProperties: DynamicProperties get() = DynamicProperties()
+
+    /** How many slots their inventory has: the hotbar's first, then the rest. */
+    val inventorySize: Int get() = 0
+
+    /** What's in [slot] of their inventory, if anything. */
+    fun item(slot: Int): PluginItem? = null
+
+    /** Puts [item] in [slot] of their inventory, or empties it, as the client's then told. */
+    fun setItem(slot: Int, item: PluginItem?) {}
+
+    /** Puts [item] among their items, onto stacks of the same kind first, then into empty slots. Returns how many didn't fit. */
+    fun addItem(item: PluginItem): Int = item.amount
+
+    /** What they wear, or hold, in [slot]. */
+    fun equipment(slot: EquipmentSlot): PluginItem? = null
+
+    /** Puts [item] in [slot], or empties it. Returns whether it could: armour only goes where it's worn. */
+    fun setEquipment(slot: EquipmentSlot, item: PluginItem?): Boolean = false
+
+    /** Their armour's points and toughness. */
+    val armour: Pair<Int, Int> get() = 0 to 0
+}
+
+/** Where a player wears or holds something, as Script API's `EquipmentSlot` names it. */
+enum class EquipmentSlot(val scriptName: String) {
+    HEAD("Head"),
+    CHEST("Chest"),
+    LEGS("Legs"),
+    FEET("Feet"),
+    MAINHAND("Mainhand"),
+    OFFHAND("Offhand"),
+    ;
+
+    companion object {
+        fun named(name: String) = entries.find { it.scriptName == name }
+    }
 }
 
 /** A plugin's sidebar for one player: [title] over [lines], top first, as many as [MAX_LINES]. */
@@ -184,10 +246,31 @@ interface PluginServer {
      * for a world the server doesn't play.
      */
     fun moveToWorld(player: PluginPlayer, name: String): Boolean = throw IllegalArgumentException("There's no world called $name that the server plays")
+
+    /** What plugins keep on the world, which it saves. */
+    val dynamicProperties: DynamicProperties
+
+    /** The most of the item called [typeId] a stack holds, or null if there's no such item. */
+    fun maxAmountOf(typeId: String): Int? = 64
 }
 
-/** An item as plugins see it: its [typeId], how many, and the name it was given, if any. */
-data class PluginItem(val typeId: String, val amount: Int, val nameTag: String? = null)
+/**
+ * An item as plugins see it: its [typeId], how many, the name it was
+ * given, if any, the [lore] under it, and the most a stack of it holds.
+ * What plugins keep on it is [properties], by plugin: from a plugin, only
+ * its own, which take the place of what it kept. Everything else the item
+ * is, like its enchantments and wear, is [data], which the server made
+ * and reads back.
+ */
+data class PluginItem(
+    val typeId: String,
+    val amount: Int,
+    val nameTag: String? = null,
+    val lore: List<String> = emptyList(),
+    val maxAmount: Int = 64,
+    val properties: Map<String, Map<String, JsonElement>> = emptyMap(),
+    val data: String? = null,
+)
 
 /**
  * A click on a block: the [face] clicked, as Script API's `Direction`

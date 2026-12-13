@@ -50,6 +50,7 @@ import java.nio.file.Path
 import java.util.UUID
 import kotlin.io.path.exists
 import kotlin.io.path.writeText
+import org.koremc.world.DynamicProperties
 import org.koremc.world.Scoreboard
 
 private val log = LoggerFactory.getLogger(WorldStorage::class.java)
@@ -315,6 +316,10 @@ class WorldStorage private constructor(
                 set(SCOREBOARD_KEY, write(world.scoreboard.toNbt()))
                 world.scoreboard.unsaved = false
             }
+            if (world.dynamicProperties.unsaved) {
+                set(DYNAMIC_PROPERTIES_KEY, write(world.dynamicProperties.toNbt()))
+                world.dynamicProperties.unsaved = false
+            }
             if (world.traders.unsaved) {
                 set(TRADER_SCHEDULE_KEY, write(world.traders.toNbt(world.traders.existing?.let(world::mobWith) != null)))
                 world.traders.unsaved = false
@@ -470,6 +475,11 @@ class WorldStorage private constructor(
                 runCatching { Scoreboard.fromNbt(readAll(saved).first()) }
                     .onSuccess { storage.world.scoreboard = it }
                     .onFailure { log.warn("Couldn't read the world's scoreboard, so it starts empty", it) }
+            }
+            storage.db[DYNAMIC_PROPERTIES_KEY]?.let { saved ->
+                runCatching { DynamicProperties.fromNbt(readAll(saved).first()) }
+                    .onSuccess { read -> read.plugins.forEach { storage.world.dynamicProperties.replace(it, read[it]) }; storage.world.dynamicProperties.unsaved = false }
+                    .onFailure { log.warn("Couldn't read what plugins kept on the world, so they start with nothing", it) }
             }
             log.info("{} the world \"{}\" in {}", if (existing) "Opened" else "Made", levelDat.name, directory)
             if (!existing) {

@@ -43,7 +43,14 @@
         BlockLocation: "BlockLocation",
     });
     const CommandStatus = Object.freeze({ Success: "Success", Failure: "Failure" });
-    const EntityComponentTypes = Object.freeze({ Flight: "kore:flight" });
+    const EntityComponentTypes = Object.freeze({
+        Absorption: "kore:absorption",
+        Equippable: "minecraft:equippable",
+        Flight: "kore:flight",
+        Health: "minecraft:health",
+        Inventory: "minecraft:inventory",
+    });
+    const EquipmentSlot = Object.freeze({ Chest: "Chest", Feet: "Feet", Head: "Head", Legs: "Legs", Mainhand: "Mainhand", Offhand: "Offhand" });
     const HudElement = Object.freeze({
         PaperDoll: 0, Armor: 1, ToolTips: 2, TouchControls: 3, Crosshair: 4, Hotbar: 5, Health: 6,
         ProgressBar: 7, Hunger: 8, AirBubbles: 9, HorseHealth: 10, StatusEffects: 11, ItemText: 12,
@@ -89,7 +96,7 @@
     const InvalidSidebarError = error("InvalidSidebarError");
     const errors = {
         WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError, InvalidEntityError, LocationOutOfWorldBoundariesError,
-        ArgumentOutOfBoundsError, InvalidBossBarError, InvalidSidebarError,
+        ArgumentOutOfBoundsError, InvalidBossBarError, InvalidSidebarError, TypeError,
     };
 
     /** A command, or an enum, that can't be registered, and why, by one of CommandErrorReason. */
@@ -355,19 +362,105 @@
         }
     }
 
+    // Whose dynamic properties on an item are this plugin's.
+    const PLUGIN = host.plugin;
+
+    /** The longest text a dynamic property, or its identifier, can be, as Script API's. */
+    const LONGEST_PROPERTY = 32767;
+
+    /** [identifier], which names a dynamic property, if it can. */
+    function propertyKey(identifier) {
+        if (typeof identifier !== "string" || identifier === "") throw new TypeError("A dynamic property's identifier is text, and not empty");
+        if (identifier.length > LONGEST_PROPERTY) throw new ArgumentOutOfBoundsError(`A dynamic property's identifier is at most ${LONGEST_PROPERTY} characters`);
+        return identifier;
+    }
+
+    /** [value] as a dynamic property keeps it: true or false, a finite number, text, or a Vector3. */
+    function propertyValue(value) {
+        if (typeof value === "boolean") return value;
+        if (typeof value === "string") {
+            if (value.length > LONGEST_PROPERTY) throw new ArgumentOutOfBoundsError(`A dynamic property's text is at most ${LONGEST_PROPERTY} characters`);
+            return value;
+        }
+        if (typeof value === "number") {
+            if (!Number.isFinite(value)) throw new TypeError("A dynamic property's number is finite");
+            return value;
+        }
+        if (value !== null && typeof value === "object" && ["x", "y", "z"].every((part) => typeof value[part] === "number" && Number.isFinite(value[part]))) {
+            return { x: value.x, y: value.y, z: value.z };
+        }
+        throw new TypeError("A dynamic property is true or false, a number, text or a Vector3");
+    }
+
+    /** [value] as the plugin gets it back: a vector as a copy of its own. */
+    function propertyCopy(value) {
+        return value !== null && typeof value === "object" ? { x: value.x, y: value.y, z: value.z } : value;
+    }
+
+    /** How many bytes [values] take, as UTF-8 JSON: what getDynamicPropertyTotalByteCount gives. */
+    function propertyBytes(values) {
+        let bytes = 0;
+        for (const character of JSON.stringify(values)) {
+            const code = character.codePointAt(0);
+            bytes += code < 0x80 ? 1 : code < 0x800 ? 2 : code < 0x10000 ? 3 : 4;
+        }
+        return bytes;
+    }
+
+    /** [values], an object of dynamic properties by identifier, each checked, for setDynamicProperties. */
+    function propertyEntries(values) {
+        if (values === null || typeof values !== "object") throw new TypeError("setDynamicProperties takes an object of values by identifier");
+        return Object.entries(values).map(([identifier, value]) => [propertyKey(identifier), value === undefined ? undefined : propertyValue(value)]);
+    }
+
+    /** The lines of lore an item can have, and the longest each can be: Kore's own limits. */
+    const MOST_LORE_LINES = 100;
+    const LONGEST_LORE_LINE = 255;
+
+    /** The most of the item called [typeId] a stack holds, or undefined before the world opens. Throws for no such item. */
+    function maxAmountOf(typeId) {
+        try {
+            return call("item.maxAmount", typeId);
+        } catch (error) {
+            if (error instanceof TypeError) throw error;
+            return undefined;
+        }
+    }
+
+    // How an ItemStack goes to the server, and comes from it.
+    const wire = Symbol("wire");
+
     /**
-     * Some of an item, as Script API's `ItemStack`: what it is, how many, and its name, if it was given one.
-     * It's a copy, as Script API's are: changing it changes no one's items.
+     * Some of an item, as Script API's `ItemStack`: what it is, how many, its name, lore, and what the plugin keeps
+     * on it. It's a copy, as Script API's are: changing it changes no one's items, until it's put somewhere.
      */
     class ItemStack {
         #type;
         #amount = 1;
         #nameTag;
+        #lore = [];
+        #properties = new Map();
+        #maxAmount;
+        // Everything else it is, like its enchantments, as the server made it: for the server to read back.
+        #data;
 
         constructor(itemType, amount = 1) {
+            if (itemType === making) {
+                // As the server sent it.
+                this.#type = new ItemType(making, amount.typeId);
+                this.#amount = amount.amount;
+                this.#nameTag = amount.nameTag;
+                this.#lore = [...(amount.lore ?? [])];
+                this.#properties = new Map(Object.entries(amount.properties ?? {}));
+                this.#maxAmount = amount.maxAmount;
+                this.#data = amount.data;
+                return;
+            }
             const id = typeof itemType === "string" ? itemType : itemType instanceof ItemType ? itemType.id : undefined;
             if (typeof id !== "string" || id === "") throw new TypeError("An ItemStack takes an item's name, or its ItemType");
-            this.#type = new ItemType(making, id.includes(":") ? id : `minecraft:${id}`);
+            const typeId = id.includes(":") ? id : `minecraft:${id}`;
+            this.#maxAmount = maxAmountOf(typeId);
+            this.#type = new ItemType(making, typeId);
             this.amount = amount;
         }
 
@@ -383,9 +476,20 @@
             return this.#amount;
         }
 
+        /** How many: 1 to 255, cut down to the most a stack of it holds. */
         set amount(value) {
             if (!Number.isInteger(value) || value < 1 || value > 255) throw new ArgumentOutOfBoundsError(`An item stack has 1 to 255 items, not ${value}`);
-            this.#amount = value;
+            this.#amount = Math.min(value, this.maxAmount);
+        }
+
+        /** The most a stack of it holds. */
+        get maxAmount() {
+            this.#maxAmount ??= maxAmountOf(this.typeId);
+            return this.#maxAmount ?? 64;
+        }
+
+        get isStackable() {
+            return this.maxAmount > 1;
         }
 
         get nameTag() {
@@ -398,11 +502,90 @@
             this.#nameTag = value === "" ? undefined : value;
         }
 
-        clone() {
-            const copy = new ItemStack(this.#type, this.#amount);
-            copy.nameTag = this.#nameTag;
-            return copy;
+        /** The lines of text under its name. */
+        getLore() {
+            return [...this.#lore];
         }
+
+        /** Puts [loreList] under its name, in place of what was there, or none for undefined: plain text, 100 lines of 255 characters at most. */
+        setLore(loreList) {
+            if (loreList === undefined || loreList === null) {
+                this.#lore = [];
+                return;
+            }
+            if (!Array.isArray(loreList) || !loreList.every((line) => typeof line === "string")) throw new TypeError("Lore is a list of plain text lines");
+            if (loreList.length > MOST_LORE_LINES) throw new ArgumentOutOfBoundsError(`An item has at most ${MOST_LORE_LINES} lines of lore`);
+            if (loreList.some((line) => line.length > LONGEST_LORE_LINE)) throw new ArgumentOutOfBoundsError(`A line of lore is at most ${LONGEST_LORE_LINE} characters`);
+            this.#lore = [...loreList];
+        }
+
+        /** Whether [itemStack] is the same item as this, with the same name, lore and properties, so the two could stack. */
+        isStackableWith(itemStack) {
+            if (!(itemStack instanceof ItemStack)) throw new TypeError("isStackableWith takes an ItemStack");
+            const mine = this[wire]();
+            const theirs = itemStack[wire]();
+            return this.isStackable && mine.typeId === theirs.typeId && mine.nameTag === theirs.nameTag && mine.data === theirs.data
+                && JSON.stringify(mine.lore) === JSON.stringify(theirs.lore) && JSON.stringify(mine.properties) === JSON.stringify(theirs.properties);
+        }
+
+        /** Whether it's the item called [itemName], with its namespace or without. */
+        matches(itemName) {
+            if (typeof itemName !== "string") throw new TypeError("matches takes an item's name");
+            return this.typeId === (itemName.includes(":") ? itemName : `minecraft:${itemName}`);
+        }
+
+        getDynamicProperty(identifier) {
+            return propertyCopy(this.#properties.get(propertyKey(identifier)));
+        }
+
+        getDynamicPropertyIds() {
+            return [...this.#properties.keys()];
+        }
+
+        getDynamicPropertyTotalByteCount() {
+            return propertyBytes(Object.fromEntries(this.#properties));
+        }
+
+        /** Keeps [value] on it as [identifier], or with undefined, takes it away. */
+        setDynamicProperty(identifier, value) {
+            const key = propertyKey(identifier);
+            if (value === undefined) this.#properties.delete(key);
+            else this.#properties.set(key, propertyValue(value));
+        }
+
+        setDynamicProperties(values) {
+            for (const [key, value] of propertyEntries(values)) {
+                if (value === undefined) this.#properties.delete(key);
+                else this.#properties.set(key, value);
+            }
+        }
+
+        clearDynamicProperties() {
+            this.#properties.clear();
+        }
+
+        clone() {
+            return new ItemStack(making, { ...this[wire](), maxAmount: this.#maxAmount });
+        }
+
+        /** What the server's sent of it. */
+        [wire]() {
+            return {
+                typeId: this.typeId,
+                amount: this.#amount,
+                nameTag: this.#nameTag,
+                lore: [...this.#lore],
+                properties: Object.fromEntries([...this.#properties].map(([key, value]) => [key, propertyCopy(value)])),
+                data: this.#data,
+            };
+        }
+    }
+
+    /** [itemStack] as the server takes it, or null for undefined. */
+    function itemWire(itemStack, what = "An item") {
+        if (itemStack === undefined || itemStack === null) return null;
+        if (!(itemStack instanceof ItemStack)) throw new TypeError(`${what} is an ItemStack, or undefined for none`);
+        return JSON.stringify(itemStack[wire]());
     }
 
     /** An effect on a player, as Script API's `Effect`: which, how strong, and for how long it was given. */
@@ -601,10 +784,435 @@
     }
     const DEFAULT_FLY_SPEED = Object.freeze({ horizontal: 0.05, vertical: 1 });
 
+    /** A number, for an attribute's value. */
+    function attributeValue(value) {
+        if (typeof value !== "number" || Number.isNaN(value)) throw new TypeError("An attribute's value is a number");
+        return value;
+    }
+
+    /** The most health a plugin can let a player have, or absorption it can give them, in half hearts: Kore's own limit. */
+    const MOST_HEALTH = 1024;
+
+    /** What an attribute of an entity's is, as Script API's: its value now, by default, and the range it's kept in. */
+    class EntityAttributeComponent extends EntityComponent {
+        /** Sets the value to [value], kept in the attribute's range. Returns whether it did. */
+        setCurrentValue(value) {
+            this.set(Math.min(Math.max(attributeValue(value), this.effectiveMin), this.effectiveMax));
+            return true;
+        }
+
+        resetToDefaultValue() {
+            this.set(this.defaultValue);
+        }
+
+        resetToMaxValue() {
+            this.set(this.effectiveMax);
+        }
+
+        resetToMinValue() {
+            this.set(this.effectiveMin);
+        }
+    }
+
+    /** A player's health, in half hearts: setting it to none kills them, but in creative. */
+    class EntityHealthComponent extends EntityAttributeComponent {
+        get typeId() {
+            return EntityComponentTypes.Health;
+        }
+
+        get currentValue() {
+            return call("player.health", this.entityId).current;
+        }
+
+        /** The most health they have by default: 20, unless a plugin set it. */
+        get defaultValue() {
+            return call("player.health", this.entityId).base;
+        }
+
+        /** The most health they can have: the default, and what Health Boost adds. */
+        get effectiveMax() {
+            return call("player.health", this.entityId).max;
+        }
+
+        get effectiveMin() {
+            return 0;
+        }
+
+        set(value) {
+            call("player.setHealth", this.entityId, value);
+        }
+
+        /** Kore's own: lets them have up to [value] health, 1 to 1024, without Health Boost, cutting what they have down to it. */
+        setMaxValue(value) {
+            if (attributeValue(value) < 1 || value > MOST_HEALTH) throw new ArgumentOutOfBoundsError(`The most health a player can have is 1 to ${MOST_HEALTH}, not ${value}`);
+            call("player.setMaxHealth", this.entityId, value);
+        }
+
+        /** Kore's own: lets them have up to 20 health again, without Health Boost. */
+        resetMaxValue() {
+            call("player.setMaxHealth", this.entityId, null);
+        }
+    }
+
+    /** Kore's own: a player's absorption, the golden hearts a hurt takes first, in half hearts. */
+    class EntityAbsorptionComponent extends EntityAttributeComponent {
+        get typeId() {
+            return EntityComponentTypes.Absorption;
+        }
+
+        get currentValue() {
+            return call("player.health", this.entityId).absorption;
+        }
+
+        get defaultValue() {
+            return 0;
+        }
+
+        get effectiveMax() {
+            return MOST_HEALTH;
+        }
+
+        get effectiveMin() {
+            return 0;
+        }
+
+        set(value) {
+            call("player.setAbsorption", this.entityId, value);
+        }
+    }
+
+    /**
+     * A slot of a container, or an equipment slot, as Script API's `ContainerSlot`: what's there, read as it's asked,
+     * and changed in place.
+     */
+    class ContainerSlot {
+        #read;
+        #write;
+        #valid;
+
+        constructor(key, read, write, valid) {
+            made(key);
+            this.#read = read;
+            this.#write = write;
+            this.#valid = valid;
+        }
+
+        get isValid() {
+            return this.#valid();
+        }
+
+        getItem() {
+            return this.#read();
+        }
+
+        setItem(itemStack) {
+            itemWire(itemStack);
+            this.#write(itemStack ?? undefined);
+        }
+
+        hasItem() {
+            return this.#read() !== undefined;
+        }
+
+        /** What's there, or a throw if there's nothing. */
+        #held() {
+            const item = this.#read();
+            if (item === undefined) throw new Error("There's nothing in the slot");
+            return item;
+        }
+
+        /** Changes what's there by [change], and puts it back. */
+        #change(change) {
+            const item = this.#held();
+            change(item);
+            this.#write(item);
+        }
+
+        get typeId() {
+            return this.#read()?.typeId;
+        }
+
+        get type() {
+            return this.#held().type;
+        }
+
+        get amount() {
+            return this.#read()?.amount ?? 0;
+        }
+
+        set amount(value) {
+            this.#change((item) => (item.amount = value));
+        }
+
+        get maxAmount() {
+            return this.#held().maxAmount;
+        }
+
+        get isStackable() {
+            return this.#held().isStackable;
+        }
+
+        get nameTag() {
+            return this.#read()?.nameTag;
+        }
+
+        set nameTag(value) {
+            this.#change((item) => (item.nameTag = value));
+        }
+
+        getLore() {
+            return this.#read()?.getLore() ?? [];
+        }
+
+        setLore(loreList) {
+            this.#change((item) => item.setLore(loreList));
+        }
+
+        getDynamicProperty(identifier) {
+            return this.#held().getDynamicProperty(identifier);
+        }
+
+        getDynamicPropertyIds() {
+            return this.#read()?.getDynamicPropertyIds() ?? [];
+        }
+
+        setDynamicProperty(identifier, value) {
+            this.#change((item) => item.setDynamicProperty(identifier, value));
+        }
+
+        clearDynamicProperties() {
+            this.#change((item) => item.clearDynamicProperties());
+        }
+
+        isStackableWith(itemStack) {
+            return this.#read()?.isStackableWith(itemStack) ?? false;
+        }
+    }
+
+    /** Whether [item] is [itemStack]'s kind: the same item, and stackable with it, or for an item that doesn't stack, the same item. */
+    function sameKind(item, itemStack) {
+        if (!(itemStack instanceof ItemStack)) throw new TypeError("It takes an ItemStack");
+        return item.typeId === itemStack.typeId && (item.isStackable ? item.isStackableWith(itemStack) : true);
+    }
+
+    /** A player's inventory, as Script API's `Container`: the hotbar's slots first, 0 to 8, then the rest, to 35. */
+    class Container {
+        #id;
+
+        constructor(key, id) {
+            made(key);
+            this.#id = id;
+        }
+
+        get isValid() {
+            return call("player.valid", this.#id);
+        }
+
+        get size() {
+            return call("player.inventorySize", this.#id);
+        }
+
+        /** What's in every slot, undefined for an empty one. */
+        #items() {
+            return revive(call("player.items", this.#id)).map((item) => item ?? undefined);
+        }
+
+        #slot(slot) {
+            const size = this.size;
+            if (!Number.isInteger(slot) || slot < 0 || slot >= size) throw new ArgumentOutOfBoundsError(`A slot is a whole number from 0 to ${size - 1}, not ${slot}`);
+            return slot;
+        }
+
+        get emptySlotsCount() {
+            return this.#items().filter((item) => item === undefined).length;
+        }
+
+        getItem(slot) {
+            return revive(call("player.item", this.#id, this.#slot(slot))) ?? undefined;
+        }
+
+        /** Puts a copy of [itemStack] in [slot], or empties it. */
+        setItem(slot, itemStack) {
+            call("player.setItem", this.#id, this.#slot(slot), itemWire(itemStack));
+        }
+
+        getSlot(slot) {
+            this.#slot(slot);
+            return new ContainerSlot(making, () => this.getItem(slot), (item) => this.setItem(slot, item), () => this.isValid);
+        }
+
+        /** Puts [itemStack] in, onto stacks of the same kind first, then into empty slots. Gives back what didn't fit, if any. */
+        addItem(itemStack) {
+            if (!(itemStack instanceof ItemStack)) throw new TypeError("addItem takes an ItemStack");
+            const left = call("player.addItem", this.#id, itemWire(itemStack));
+            if (left === 0) return undefined;
+            const rest = itemStack.clone();
+            rest.amount = left;
+            return rest;
+        }
+
+        clearAll() {
+            this.#items().forEach((item, slot) => {
+                if (item !== undefined) this.setItem(slot, undefined);
+            });
+        }
+
+        /** Whether there are at least as many of [itemStack]'s kind as it has, across every slot. */
+        contains(itemStack) {
+            if (!(itemStack instanceof ItemStack)) throw new TypeError("contains takes an ItemStack");
+            let found = 0;
+            for (const item of this.#items()) if (item !== undefined && sameKind(item, itemStack)) found += item.amount;
+            return found >= itemStack.amount;
+        }
+
+        /** The first slot with [itemStack]'s kind in it, if any. */
+        find(itemStack) {
+            const slot = this.#items().findIndex((item) => item !== undefined && sameKind(item, itemStack));
+            return slot < 0 ? undefined : slot;
+        }
+
+        findLast(itemStack) {
+            const slot = this.#items().findLastIndex((item) => item !== undefined && sameKind(item, itemStack));
+            return slot < 0 ? undefined : slot;
+        }
+
+        firstEmptySlot() {
+            const slot = this.#items().findIndex((item) => item === undefined);
+            return slot < 0 ? undefined : slot;
+        }
+
+        firstItem() {
+            const slot = this.#items().findIndex((item) => item !== undefined);
+            return slot < 0 ? undefined : slot;
+        }
+
+        /** Moves what's in [fromSlot] to [toSlot] of [toContainer]: into it if it's empty, or onto a stack of its kind, as much as fits. */
+        moveItem(fromSlot, toSlot, toContainer) {
+            if (!(toContainer instanceof Container)) throw new TypeError("moveItem moves to a Container");
+            const moving = this.getItem(fromSlot);
+            toContainer.#slot(toSlot);
+            if (moving === undefined) return;
+            const there = toContainer.getItem(toSlot);
+            if (there === undefined) {
+                this.setItem(fromSlot, undefined);
+                toContainer.setItem(toSlot, moving);
+                return;
+            }
+            if (!there.isStackableWith(moving)) throw new Error(`Slot ${toSlot} holds something else`);
+            const fits = Math.min(moving.amount, there.maxAmount - there.amount);
+            if (fits <= 0) return;
+            there.amount += fits;
+            toContainer.setItem(toSlot, there);
+            if (fits === moving.amount) {
+                this.setItem(fromSlot, undefined);
+            } else {
+                moving.amount -= fits;
+                this.setItem(fromSlot, moving);
+            }
+        }
+
+        /** Swaps what's in [slot] with what's in [otherSlot] of [otherContainer]. */
+        swapItems(slot, otherSlot, otherContainer) {
+            if (!(otherContainer instanceof Container)) throw new TypeError("swapItems swaps with a Container");
+            const mine = this.getItem(slot);
+            const theirs = otherContainer.getItem(otherSlot);
+            this.setItem(slot, theirs);
+            otherContainer.setItem(otherSlot, mine);
+        }
+
+        /** Moves what's in [fromSlot] into [toContainer], as addItem puts it. Gives back what didn't fit, which stays where it was. */
+        transferItem(fromSlot, toContainer) {
+            if (!(toContainer instanceof Container)) throw new TypeError("transferItem moves to a Container");
+            const moving = this.getItem(fromSlot);
+            if (moving === undefined) return undefined;
+            const left = toContainer.addItem(moving);
+            this.setItem(fromSlot, left);
+            return left;
+        }
+    }
+
+    /** A player's inventory, as Script API's `EntityInventoryComponent`. */
+    class EntityInventoryComponent extends EntityComponent {
+        get typeId() {
+            return EntityComponentTypes.Inventory;
+        }
+
+        get container() {
+            return new Container(making, this.entityId);
+        }
+
+        get inventorySize() {
+            return call("player.inventorySize", this.entityId);
+        }
+
+        get containerType() {
+            return "inventory";
+        }
+
+        get additionalSlotsPerStrength() {
+            return 0;
+        }
+
+        get canBeSiphonedFrom() {
+            return false;
+        }
+
+        get private() {
+            return false;
+        }
+
+        get restrictToOwner() {
+            return false;
+        }
+    }
+
+    /** [slot], if it's one of EquipmentSlot. */
+    function equipmentSlotOf(slot) {
+        if (!Object.values(EquipmentSlot).includes(slot)) throw new TypeError(`${String(slot)} isn't an EquipmentSlot`);
+        return slot;
+    }
+
+    /** What a player wears and holds, as Script API's `EntityEquippableComponent`. */
+    class EntityEquippableComponent extends EntityComponent {
+        get typeId() {
+            return EntityComponentTypes.Equippable;
+        }
+
+        get totalArmor() {
+            return call("player.armour", this.entityId).armor;
+        }
+
+        get totalToughness() {
+            return call("player.armour", this.entityId).toughness;
+        }
+
+        getEquipment(equipmentSlot) {
+            return revive(call("player.equipment", this.entityId, equipmentSlotOf(equipmentSlot))) ?? undefined;
+        }
+
+        /** Puts a copy of [itemStack] in the slot, or empties it. Returns whether it could: armour only goes where it's worn. */
+        setEquipment(equipmentSlot, itemStack) {
+            return call("player.setEquipment", this.entityId, equipmentSlotOf(equipmentSlot), itemWire(itemStack));
+        }
+
+        getEquipmentSlot(equipmentSlot) {
+            const slot = equipmentSlotOf(equipmentSlot);
+            return new ContainerSlot(making, () => this.getEquipment(slot), (item) => this.setEquipment(slot, item), () => this.isValid);
+        }
+    }
+
     // A player's components, by the types getComponent takes, with or without the namespace.
     const COMPONENTS = new Map([
+        [EntityComponentTypes.Absorption, EntityAbsorptionComponent],
+        ["absorption", EntityAbsorptionComponent],
+        [EntityComponentTypes.Equippable, EntityEquippableComponent],
+        ["equippable", EntityEquippableComponent],
         [EntityComponentTypes.Flight, EntityFlightComponent],
         ["flight", EntityFlightComponent],
+        [EntityComponentTypes.Health, EntityHealthComponent],
+        ["health", EntityHealthComponent],
+        [EntityComponentTypes.Inventory, EntityInventoryComponent],
+        ["inventory", EntityInventoryComponent],
     ]);
 
     /** A player in the game, by their ID: what they are and where reads the server as it's asked. */
@@ -1014,11 +1622,38 @@
 
         /** Every component they have. */
         getComponents() {
-            return [new EntityFlightComponent(making, this.#id)];
+            return [EntityAbsorptionComponent, EntityEquippableComponent, EntityFlightComponent, EntityHealthComponent, EntityInventoryComponent]
+                .map((type) => new type(making, this.#id));
         }
 
         hasComponent(componentId) {
             return COMPONENTS.has(String(componentId));
+        }
+
+        /** What the plugin keeps on them as [identifier], if anything: it lasts as long as their save does. */
+        getDynamicProperty(identifier) {
+            return call("player.property", this.#id, propertyKey(identifier)) ?? undefined;
+        }
+
+        getDynamicPropertyIds() {
+            return Object.keys(call("player.properties", this.#id));
+        }
+
+        getDynamicPropertyTotalByteCount() {
+            return propertyBytes(call("player.properties", this.#id));
+        }
+
+        /** Keeps [value] on them as [identifier], or with undefined, takes it away. */
+        setDynamicProperty(identifier, value) {
+            call("player.setProperty", this.#id, propertyKey(identifier), value === undefined ? null : JSON.stringify(propertyValue(value)));
+        }
+
+        setDynamicProperties(values) {
+            for (const [key, value] of propertyEntries(values)) call("player.setProperty", this.#id, key, value === undefined ? null : JSON.stringify(value));
+        }
+
+        clearDynamicProperties() {
+            call("player.clearProperties", this.#id);
         }
 
         /** Runs [commandString] as them, giving back how many things it did. */
@@ -1056,11 +1691,8 @@
         if ("$blockType" in value) return new BlockType(making, value.$blockType);
         if ("$itemType" in value) return new ItemType(making, value.$itemType);
         if ("$entityType" in value) return new EntityType(making, value.$entityType);
-        if (value.$item) {
-            const item = new ItemStack(value.$item.typeId, value.$item.amount);
-            if (value.$item.nameTag !== undefined) item.nameTag = value.$item.nameTag;
-            return item;
-        }
+        // Of what plugins keep on an item, only this plugin's.
+        if (value.$item) return new ItemStack(making, { ...value.$item, properties: value.$item.properties?.[PLUGIN] ?? {} });
         if ("$dimension" in value) return dimensionOf(value.$dimension) ?? overworld;
         // JSON a command was given, as it is.
         if ("$json" in value) return value.$json;
@@ -1313,6 +1945,32 @@
 
         sendMessage(text) {
             call("world.sendMessage", ...message(text));
+        }
+
+        /** What the plugin keeps on the world as [identifier], if anything: the world saves it. */
+        getDynamicProperty(identifier) {
+            return call("world.property", propertyKey(identifier)) ?? undefined;
+        }
+
+        getDynamicPropertyIds() {
+            return Object.keys(call("world.properties"));
+        }
+
+        getDynamicPropertyTotalByteCount() {
+            return propertyBytes(call("world.properties"));
+        }
+
+        /** Keeps [value] on the world as [identifier], or with undefined, takes it away. */
+        setDynamicProperty(identifier, value) {
+            call("world.setProperty", propertyKey(identifier), value === undefined ? null : JSON.stringify(propertyValue(value)));
+        }
+
+        setDynamicProperties(values) {
+            for (const [key, value] of propertyEntries(values)) call("world.setProperty", key, value === undefined ? null : JSON.stringify(value));
+        }
+
+        clearDynamicProperties() {
+            call("world.clearProperties");
         }
     }
 
@@ -1595,8 +2253,9 @@
     const core = Object.freeze({
         Difficulty, Experiment, FlatPreset, GameMode, Generator,
         CommandErrorReason, CommandParamType, CommandPermissionLevel, CommandSource, CommandStatus, EntityComponentTypes,
-        BossBarColor, Direction, DisplaySlotId, EntityDamageCause, EntityHealCause, HudElement, HudVisibility, ObjectiveSortOrder, PlayerDimensionChangeSource,
-        ScoreboardIdentityType, WeatherType,
+        BossBarColor, Direction, DisplaySlotId, EntityDamageCause, EntityHealCause, EquipmentSlot, HudElement, HudVisibility, ObjectiveSortOrder,
+        PlayerDimensionChangeSource, ScoreboardIdentityType, WeatherType,
+        Container, ContainerSlot, EntityAbsorptionComponent, EntityAttributeComponent, EntityEquippableComponent, EntityHealthComponent, EntityInventoryComponent,
         BossBar, EntityComponent, EntityFlightComponent, Scoreboard, ScoreboardIdentity, ScoreboardObjective, ScreenDisplay, Sidebar,
         Block, BlockPermutation, BlockType, Dimension, Effect, EntityType, ItemStack, ItemType, Player, World, WorldEventSignal,
         CommandError, CommandRegistry,

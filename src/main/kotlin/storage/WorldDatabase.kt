@@ -190,5 +190,8 @@ internal val MAP_PREFIX = "map_".toByteArray()
 /** The key the world's scoreboard is saved under, as BDS saves it. */
 internal val SCOREBOARD_KEY = "scoreboard".toByteArray()
 
+/** Where Kore keeps what plugins keep on the world. */
+internal val DYNAMIC_PROPERTIES_KEY = "KoreDynamicProperties".toByteArray()
+
 /** The wandering trader's schedule, as the game keeps it. */
 internal val TRADER_SCHEDULE_KEY = "schedulerWT".toByteArray()

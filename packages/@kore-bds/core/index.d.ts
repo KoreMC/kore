@@ -1018,9 +1018,17 @@ export class Effect {
 }
 
 /**
- * Some of an item, as Script API's `ItemStack`: what it is, how many, and
- * its name, if it was given one. Events give a copy of what a player held,
- * so changing it changes no one's items.
+ * A value a plugin can keep as a dynamic property: true or false, a
+ * number, text, or a {@link Vector3}.
+ */
+export type DynamicPropertyValue = boolean | number | string | Vector3;
+
+/**
+ * Some of an item, as Script API's `ItemStack`: what it is, how many, its
+ * name, the lore under it, and what the plugin keeps on it. Events and
+ * containers give copies, so changing one changes no one's items until
+ * it's put back somewhere. What else an item is, like its enchantments and
+ * wear, it keeps as it goes back.
  */
 export class ItemStack {
     /**
@@ -1031,9 +1039,12 @@ export class ItemStack {
      * The item, by its name, like `diamond` or `minecraft:diamond`, or its
      * {@link ItemType}.
      * @param amount
-     * How many, 1 to 255. One, if left out.
+     * How many, 1 to 255, cut down to the most a stack of it holds. One, if
+     * left out.
      * @throws {@link ArgumentOutOfBoundsError}
      * For an amount outside 1 to 255.
+     * @throws `TypeError`
+     * For an item there's no such, once the world's open.
      */
     constructor(itemType: ItemType | string, amount?: number);
     /**
@@ -1048,12 +1059,23 @@ export class ItemStack {
     readonly typeId: string;
     /**
      * @remarks
-     * How many, 1 to 255.
+     * How many. Set from 1 to 255, it's cut down to {@link maxAmount}.
      *
      * @throws {@link ArgumentOutOfBoundsError}
      * When set outside 1 to 255.
      */
     amount: number;
+    /**
+     * @remarks
+     * The most a stack of it holds: 64 for most items, 16 for some, like
+     * ender pearls, and 1 for tools and armour.
+     */
+    readonly maxAmount: number;
+    /**
+     * @remarks
+     * Whether a stack of it holds more than one.
+     */
+    readonly isStackable: boolean;
     /**
      * @remarks
      * The name it was given, as on an anvil, or undefined for none.
@@ -1067,6 +1089,78 @@ export class ItemStack {
      * A copy of it.
      */
     clone(): ItemStack;
+    /**
+     * @remarks
+     * The lines of text under its name.
+     */
+    getLore(): string[];
+    /**
+     * @remarks
+     * Puts `loreList` under its name, in place of what was there, or with
+     * undefined, takes it away. Kore takes plain text, at most 100 lines of
+     * at most 255 characters each; Script API's rawtext lines it doesn't.
+     *
+     * @throws {@link ArgumentOutOfBoundsError}
+     * For more lines, or longer ones.
+     * @throws `TypeError`
+     * For anything but a list of text.
+     */
+    setLore(loreList?: string[]): void;
+    /**
+     * @remarks
+     * Whether `itemStack` is the same item as this, with the same name, lore
+     * and dynamic properties, so the two could share a slot. An item that
+     * doesn't stack stacks with nothing.
+     */
+    isStackableWith(itemStack: ItemStack): boolean;
+    /**
+     * @remarks
+     * Whether it's the item called `itemName`, with or without `minecraft:`.
+     */
+    matches(itemName: string): boolean;
+    /**
+     * @remarks
+     * What the plugin keeps on it as `identifier`, or undefined for nothing.
+     * Each plugin's are its own: it never sees another's.
+     */
+    getDynamicProperty(identifier: string): DynamicPropertyValue | undefined;
+    /**
+     * @remarks
+     * The identifiers of what the plugin keeps on it.
+     */
+    getDynamicPropertyIds(): string[];
+    /**
+     * @remarks
+     * How many bytes what the plugin keeps on it takes, as UTF-8 JSON.
+     */
+    getDynamicPropertyTotalByteCount(): number;
+    /**
+     * @remarks
+     * Keeps `value` on it as `identifier`, or with undefined, takes it away.
+     * It goes with the item wherever it's put, and saves with it; clients
+     * are never sent it.
+     *
+     * @throws {@link ArgumentOutOfBoundsError}
+     * For an identifier, or text, longer than 32767 characters.
+     * @throws `TypeError`
+     * For an empty identifier, or a value that isn't true or false, a
+     * finite number, text or a Vector3.
+     */
+    setDynamicProperty(identifier: string, value?: DynamicPropertyValue): void;
+    /**
+     * @remarks
+     * Keeps each of `values` on it, by its identifier, as
+     * {@link setDynamicProperty} does.
+     *
+     * @throws {@link ArgumentOutOfBoundsError}
+     * @throws `TypeError`
+     */
+    setDynamicProperties(values: Record<string, DynamicPropertyValue | undefined>): void;
+    /**
+     * @remarks
+     * Takes away everything the plugin keeps on it.
+     */
+    clearDynamicProperties(): void;
 }
 
 /**
@@ -2359,9 +2453,26 @@ export class ScreenDisplay {
  */
 export enum EntityComponentTypes {
     /**
+     * Kore's own: a player's absorption, the golden hearts a hurt takes
+     * first.
+     */
+    Absorption = 'kore:absorption',
+    /**
+     * What a player wears and holds.
+     */
+    Equippable = 'minecraft:equippable',
+    /**
      * Kore's own: whether a player may fly, and is, and how fast they fly.
      */
     Flight = 'kore:flight',
+    /**
+     * A player's health, and how much they can have.
+     */
+    Health = 'minecraft:health',
+    /**
+     * A player's inventory.
+     */
+    Inventory = 'minecraft:inventory',
 }
 
 /**
@@ -2369,7 +2480,15 @@ export enum EntityComponentTypes {
  */
 export type EntityComponentReturnType<T extends string> = T extends EntityComponentTypes.Flight | 'kore:flight' | 'flight'
     ? EntityFlightComponent
-    : EntityComponent | undefined;
+    : T extends EntityComponentTypes.Health | 'minecraft:health' | 'health'
+      ? EntityHealthComponent
+      : T extends EntityComponentTypes.Absorption | 'kore:absorption' | 'absorption'
+        ? EntityAbsorptionComponent
+        : T extends EntityComponentTypes.Inventory | 'minecraft:inventory' | 'inventory'
+          ? EntityInventoryComponent
+          : T extends EntityComponentTypes.Equippable | 'minecraft:equippable' | 'equippable'
+            ? EntityEquippableComponent
+            : EntityComponent | undefined;
 
 /**
  * What every component of an entity's has.
@@ -2468,6 +2587,587 @@ export class EntityFlightComponent extends EntityComponent {
      * @throws {@link InvalidEntityError}
      */
     resetFlySpeed(): void;
+}
+
+/**
+ * An attribute of an entity's, as Script API's: its value now, by default,
+ * and the range it's kept in.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class EntityAttributeComponent extends EntityComponent {
+    private constructor();
+    /**
+     * @remarks
+     * Its value now.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly currentValue: number;
+    /**
+     * @remarks
+     * Its value by default.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly defaultValue: number;
+    /**
+     * @remarks
+     * The most it can be now.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly effectiveMax: number;
+    /**
+     * @remarks
+     * The least it can be now.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly effectiveMin: number;
+    /**
+     * @remarks
+     * Sets it to `value`, kept between {@link effectiveMin} and
+     * {@link effectiveMax}. Returns whether it did.
+     *
+     * @throws {@link InvalidEntityError}
+     * @throws `TypeError`
+     * For anything but a number.
+     */
+    setCurrentValue(value: number): boolean;
+    /**
+     * @remarks
+     * Sets it to {@link defaultValue}.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    resetToDefaultValue(): void;
+    /**
+     * @remarks
+     * Sets it to {@link effectiveMax}.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    resetToMaxValue(): void;
+    /**
+     * @remarks
+     * Sets it to {@link effectiveMin}.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    resetToMinValue(): void;
+}
+
+/**
+ * A player's health, in half hearts, as Script API's
+ * `EntityHealthComponent`. Setting it to none kills them, but not in
+ * creative. Kore's own {@link setMaxValue} sets how many hearts they can
+ * have.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class EntityHealthComponent extends EntityAttributeComponent {
+    private constructor();
+    /**
+     * @remarks
+     * `minecraft:health`.
+     */
+    readonly typeId: string;
+    /**
+     * @remarks
+     * The most health they have without Health Boost: 20, unless a plugin
+     * set it with {@link setMaxValue}.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly defaultValue: number;
+    /**
+     * @remarks
+     * The most health they can have: {@link defaultValue}, and what Health
+     * Boost adds.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly effectiveMax: number;
+    /**
+     * @remarks
+     * Kore's own: lets them have up to `value` health, in half hearts,
+     * without Health Boost, cutting what they have down to it if it's more.
+     * It lasts as long as their save does, through deaths too.
+     *
+     * @example
+     * ```ts
+     * // Three rows of hearts.
+     * player.getComponent(EntityComponentTypes.Health).setMaxValue(60);
+     * ```
+     * @throws {@link ArgumentOutOfBoundsError}
+     * For less than 1, or more than 1024.
+     * @throws {@link InvalidEntityError}
+     */
+    setMaxValue(value: number): void;
+    /**
+     * @remarks
+     * Kore's own: lets them have up to 20 health again, without Health
+     * Boost.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    resetMaxValue(): void;
+}
+
+/**
+ * Kore's own: a player's absorption, the golden hearts a hurt takes first,
+ * in half hearts, from 0 to 1024. An Absorption effect ending takes it all
+ * away. Script API has nothing like it for players.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class EntityAbsorptionComponent extends EntityAttributeComponent {
+    private constructor();
+    /**
+     * @remarks
+     * `kore:absorption`.
+     */
+    readonly typeId: string;
+}
+
+/**
+ * Where a player wears or holds something, as Script API's
+ * `EquipmentSlot`.
+ */
+export enum EquipmentSlot {
+    /**
+     * Where a chestplate, or an elytra, is worn.
+     */
+    Chest = 'Chest',
+    /**
+     * Where boots are worn.
+     */
+    Feet = 'Feet',
+    /**
+     * Where a helmet, a head or a carved pumpkin is worn.
+     */
+    Head = 'Head',
+    /**
+     * Where leggings are worn.
+     */
+    Legs = 'Legs',
+    /**
+     * The hotbar slot they hold.
+     */
+    Mainhand = 'Mainhand',
+    /**
+     * Their offhand.
+     */
+    Offhand = 'Offhand',
+}
+
+/**
+ * A slot of a container, or an equipment slot, as Script API's
+ * `ContainerSlot`: what's there is read as it's asked, and what's changed
+ * goes straight back.
+ */
+export class ContainerSlot {
+    private constructor();
+    /**
+     * @remarks
+     * Whether its player is still in the game.
+     */
+    readonly isValid: boolean;
+    /**
+     * @remarks
+     * What's there, as Script API's, or undefined for nothing.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly typeId?: string;
+    /**
+     * @remarks
+     * The kind of item there.
+     *
+     * @throws `Error`
+     * For an empty slot.
+     * @throws {@link InvalidEntityError}
+     */
+    readonly type: ItemType;
+    /**
+     * @remarks
+     * How many are there, 0 for an empty slot.
+     *
+     * @throws `Error`
+     * When set on an empty slot.
+     * @throws {@link ArgumentOutOfBoundsError}
+     * When set outside 1 to 255.
+     * @throws {@link InvalidEntityError}
+     */
+    amount: number;
+    /**
+     * @remarks
+     * The most a stack of what's there holds.
+     *
+     * @throws `Error`
+     * For an empty slot.
+     * @throws {@link InvalidEntityError}
+     */
+    readonly maxAmount: number;
+    /**
+     * @remarks
+     * Whether a stack of what's there holds more than one.
+     *
+     * @throws `Error`
+     * For an empty slot.
+     * @throws {@link InvalidEntityError}
+     */
+    readonly isStackable: boolean;
+    /**
+     * @remarks
+     * The name of what's there, if it was given one.
+     *
+     * @throws `Error`
+     * When set on an empty slot.
+     * @throws {@link ArgumentOutOfBoundsError}
+     * When set longer than 255 characters.
+     * @throws {@link InvalidEntityError}
+     */
+    nameTag?: string;
+    /**
+     * @remarks
+     * A copy of what's there, or undefined for nothing.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    getItem(): ItemStack | undefined;
+    /**
+     * @remarks
+     * Puts a copy of `itemStack` there, or with undefined, empties it.
+     *
+     * @throws {@link InvalidEntityError}
+     * @throws `TypeError`
+     * For anything but an ItemStack.
+     */
+    setItem(itemStack?: ItemStack): void;
+    /**
+     * @remarks
+     * Whether there's anything there.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    hasItem(): boolean;
+    /**
+     * @remarks
+     * The lore of what's there, or none for an empty slot.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    getLore(): string[];
+    /**
+     * @remarks
+     * Puts `loreList` under the name of what's there, as
+     * {@link ItemStack.setLore} does.
+     *
+     * @throws `Error`
+     * For an empty slot.
+     * @throws {@link ArgumentOutOfBoundsError}
+     * @throws {@link InvalidEntityError}
+     */
+    setLore(loreList?: string[]): void;
+    /**
+     * @remarks
+     * What the plugin keeps on what's there as `identifier`.
+     *
+     * @throws `Error`
+     * For an empty slot.
+     * @throws {@link InvalidEntityError}
+     */
+    getDynamicProperty(identifier: string): DynamicPropertyValue | undefined;
+    /**
+     * @remarks
+     * The identifiers of what the plugin keeps on what's there, or none for
+     * an empty slot.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    getDynamicPropertyIds(): string[];
+    /**
+     * @remarks
+     * Keeps `value` on what's there, as {@link ItemStack.setDynamicProperty}
+     * does.
+     *
+     * @throws `Error`
+     * For an empty slot.
+     * @throws {@link ArgumentOutOfBoundsError}
+     * @throws {@link InvalidEntityError}
+     */
+    setDynamicProperty(identifier: string, value?: DynamicPropertyValue): void;
+    /**
+     * @remarks
+     * Takes away everything the plugin keeps on what's there.
+     *
+     * @throws `Error`
+     * For an empty slot.
+     * @throws {@link InvalidEntityError}
+     */
+    clearDynamicProperties(): void;
+    /**
+     * @remarks
+     * Whether what's there could stack with `itemStack`: false for an empty
+     * slot.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    isStackableWith(itemStack: ItemStack): boolean;
+}
+
+/**
+ * A player's inventory, as Script API's `Container`: 36 slots, the
+ * hotbar's first, 0 to 8, then the rest. The client sees what changes at
+ * once. Armour and the offhand are {@link EntityEquippableComponent}'s.
+ */
+export class Container {
+    private constructor();
+    /**
+     * @remarks
+     * Whether its player is still in the game.
+     */
+    readonly isValid: boolean;
+    /**
+     * @remarks
+     * How many slots it has: 36.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly size: number;
+    /**
+     * @remarks
+     * How many of its slots are empty.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly emptySlotsCount: number;
+    /**
+     * @remarks
+     * Puts `itemStack` in, as picking it up does: onto stacks of its kind
+     * first, then into empty slots, the hotbar's first. Gives back what
+     * didn't fit, if anything, which isn't dropped.
+     *
+     * @example
+     * ```ts
+     * const left = player.getComponent(EntityComponentTypes.Inventory).container.addItem(new ItemStack('diamond', 3));
+     * if (left) player.sendMessage(`${left.amount} didn't fit`);
+     * ```
+     * @throws {@link InvalidEntityError}
+     * @throws `TypeError`
+     * For anything but an ItemStack.
+     */
+    addItem(itemStack: ItemStack): ItemStack | undefined;
+    /**
+     * @remarks
+     * Empties every slot.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    clearAll(): void;
+    /**
+     * @remarks
+     * Whether it has at least `itemStack.amount` of `itemStack`'s kind,
+     * across every slot.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    contains(itemStack: ItemStack): boolean;
+    /**
+     * @remarks
+     * The first slot with `itemStack`'s kind in it, whatever the amount, or
+     * undefined for none.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    find(itemStack: ItemStack): number | undefined;
+    /**
+     * @remarks
+     * The last slot with `itemStack`'s kind in it, or undefined for none.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    findLast(itemStack: ItemStack): number | undefined;
+    /**
+     * @remarks
+     * The first empty slot, or undefined if it's full.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    firstEmptySlot(): number | undefined;
+    /**
+     * @remarks
+     * The first slot with anything in it, or undefined if it's empty.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    firstItem(): number | undefined;
+    /**
+     * @remarks
+     * A copy of what's in `slot`, or undefined for nothing.
+     *
+     * @throws {@link ArgumentOutOfBoundsError}
+     * For a slot it hasn't.
+     * @throws {@link InvalidEntityError}
+     */
+    getItem(slot: number): ItemStack | undefined;
+    /**
+     * @remarks
+     * The slot `slot`, to read and change in place.
+     *
+     * @throws {@link ArgumentOutOfBoundsError}
+     * For a slot it hasn't.
+     * @throws {@link InvalidEntityError}
+     */
+    getSlot(slot: number): ContainerSlot;
+    /**
+     * @remarks
+     * Moves what's in `fromSlot` to `toSlot` of `toContainer`: into it if
+     * it's empty, or onto a stack of its kind, as much as fits.
+     *
+     * @throws {@link ArgumentOutOfBoundsError}
+     * For a slot it hasn't.
+     * @throws `Error`
+     * If `toSlot` holds something else.
+     * @throws {@link InvalidEntityError}
+     */
+    moveItem(fromSlot: number, toSlot: number, toContainer: Container): void;
+    /**
+     * @remarks
+     * Puts a copy of `itemStack` in `slot`, or with undefined, empties it.
+     *
+     * @throws {@link ArgumentOutOfBoundsError}
+     * For a slot it hasn't.
+     * @throws {@link InvalidEntityError}
+     * @throws `TypeError`
+     * For anything but an ItemStack.
+     */
+    setItem(slot: number, itemStack?: ItemStack): void;
+    /**
+     * @remarks
+     * Swaps what's in `slot` with what's in `otherSlot` of `otherContainer`.
+     *
+     * @throws {@link ArgumentOutOfBoundsError}
+     * For a slot it hasn't.
+     * @throws {@link InvalidEntityError}
+     */
+    swapItems(slot: number, otherSlot: number, otherContainer: Container): void;
+    /**
+     * @remarks
+     * Moves what's in `fromSlot` into `toContainer`, as {@link addItem}
+     * puts it. Gives back what didn't fit, which stays where it was.
+     *
+     * @throws {@link ArgumentOutOfBoundsError}
+     * For a slot it hasn't.
+     * @throws {@link InvalidEntityError}
+     */
+    transferItem(fromSlot: number, toContainer: Container): ItemStack | undefined;
+}
+
+/**
+ * A player's inventory, as Script API's `EntityInventoryComponent`.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class EntityInventoryComponent extends EntityComponent {
+    private constructor();
+    /**
+     * @remarks
+     * `minecraft:inventory`.
+     */
+    readonly typeId: string;
+    /**
+     * @remarks
+     * Their inventory's slots.
+     */
+    readonly container: Container;
+    /**
+     * @remarks
+     * How many slots it has: 36.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly inventorySize: number;
+    /**
+     * @remarks
+     * `inventory`.
+     */
+    readonly containerType: string;
+    /**
+     * @remarks
+     * 0: a player's inventory doesn't grow.
+     */
+    readonly additionalSlotsPerStrength: number;
+    /**
+     * @remarks
+     * False: hoppers can't take from a player.
+     */
+    readonly canBeSiphonedFrom: boolean;
+    /**
+     * @remarks
+     * False.
+     */
+    readonly private: boolean;
+    /**
+     * @remarks
+     * False.
+     */
+    readonly restrictToOwner: boolean;
+}
+
+/**
+ * What a player wears and holds, as Script API's
+ * `EntityEquippableComponent`.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class EntityEquippableComponent extends EntityComponent {
+    private constructor();
+    /**
+     * @remarks
+     * `minecraft:equippable`.
+     */
+    readonly typeId: string;
+    /**
+     * @remarks
+     * The armour points of what they wear.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly totalArmor: number;
+    /**
+     * @remarks
+     * The armour toughness of what they wear.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    readonly totalToughness: number;
+    /**
+     * @remarks
+     * A copy of what they wear, or hold, in `equipmentSlot`, or undefined
+     * for nothing.
+     *
+     * @throws {@link InvalidEntityError}
+     * @throws `TypeError`
+     * For anything but an EquipmentSlot.
+     */
+    getEquipment(equipmentSlot: EquipmentSlot): ItemStack | undefined;
+    /**
+     * @remarks
+     * The slot `equipmentSlot`, to read and change in place.
+     *
+     * @throws `TypeError`
+     * For anything but an EquipmentSlot.
+     */
+    getEquipmentSlot(equipmentSlot: EquipmentSlot): ContainerSlot;
+    /**
+     * @remarks
+     * Puts a copy of `itemStack` in `equipmentSlot`, or with undefined,
+     * empties it. Returns whether it could: armour only goes where it's
+     * worn, and the head takes heads and carved pumpkins too.
+     *
+     * @throws {@link InvalidEntityError}
+     * @throws `TypeError`
+     * For anything but an EquipmentSlot, or an ItemStack.
+     */
+    setEquipment(equipmentSlot: EquipmentSlot, itemStack?: ItemStack): boolean;
 }
 
 /**
@@ -2647,14 +3347,16 @@ export class Player {
     /**
      * @remarks
      * Their component of type `componentId`, by {@link EntityComponentTypes},
-     * or `undefined` if they haven't one. Every player has a flight
-     * component, so far.
+     * or `undefined` if they haven't one. Every player has absorption,
+     * equippable, flight, health and inventory components.
      *
      * @example
      * ```ts
      * const flight = player.getComponent(EntityComponentTypes.Flight);
      * flight.allowFlight = true;
      * flight.setFlySpeed({ horizontal: 0.1 });
+     * player.getComponent(EntityComponentTypes.Health).resetToMaxValue();
+     * player.getComponent(EntityComponentTypes.Inventory).container.addItem(new ItemStack('bread', 8));
      * ```
      */
     getComponent<T extends string>(componentId: T): EntityComponentReturnType<T>;
@@ -2668,6 +3370,64 @@ export class Player {
      * Whether they have a component of type `componentId`.
      */
     hasComponent(componentId: string): boolean;
+    /**
+     * @remarks
+     * What the plugin keeps on them as `identifier`, or undefined for
+     * nothing. Each plugin's are its own: it never sees another's.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    getDynamicProperty(identifier: string): DynamicPropertyValue | undefined;
+    /**
+     * @remarks
+     * The identifiers of what the plugin keeps on them.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    getDynamicPropertyIds(): string[];
+    /**
+     * @remarks
+     * How many bytes what the plugin keeps on them takes, as UTF-8 JSON.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    getDynamicPropertyTotalByteCount(): number;
+    /**
+     * @remarks
+     * Keeps `value` on them as `identifier`, or with undefined, takes it
+     * away. It's saved with them, in the world they're in, and lasts as
+     * long as their save does.
+     *
+     * @example
+     * ```ts
+     * player.setDynamicProperty('home', player.location);
+     * const home = player.getDynamicProperty('home') as Vector3 | undefined;
+     * ```
+     * @throws {@link ArgumentOutOfBoundsError}
+     * For an identifier, or text, longer than 32767 characters.
+     * @throws {@link InvalidEntityError}
+     * @throws `TypeError`
+     * For an empty identifier, or a value that isn't true or false, a
+     * finite number, text or a Vector3.
+     */
+    setDynamicProperty(identifier: string, value?: DynamicPropertyValue): void;
+    /**
+     * @remarks
+     * Keeps each of `values` on them, by its identifier, as
+     * {@link setDynamicProperty} does.
+     *
+     * @throws {@link ArgumentOutOfBoundsError}
+     * @throws {@link InvalidEntityError}
+     * @throws `TypeError`
+     */
+    setDynamicProperties(values: Record<string, DynamicPropertyValue | undefined>): void;
+    /**
+     * @remarks
+     * Takes away everything the plugin keeps on them.
+     *
+     * @throws {@link InvalidEntityError}
+     */
+    clearDynamicProperties(): void;
     /**
      * @remarks
      * Runs `commandString` as them, as if they'd typed it, whatever they
@@ -3860,6 +4620,54 @@ export class World {
      * Shows everyone in the game `message`.
      */
     sendMessage(message: (RawMessage | string)[] | RawMessage | string): void;
+    /**
+     * @remarks
+     * What the plugin keeps on the world as `identifier`, or undefined for
+     * nothing. Each plugin's are its own: it never sees another's.
+     */
+    getDynamicProperty(identifier: string): DynamicPropertyValue | undefined;
+    /**
+     * @remarks
+     * The identifiers of what the plugin keeps on the world.
+     */
+    getDynamicPropertyIds(): string[];
+    /**
+     * @remarks
+     * How many bytes what the plugin keeps on the world takes, as UTF-8
+     * JSON.
+     */
+    getDynamicPropertyTotalByteCount(): number;
+    /**
+     * @remarks
+     * Keeps `value` on the world as `identifier`, or with undefined, takes
+     * it away. The world saves it, and has it again when it opens.
+     *
+     * @example
+     * ```ts
+     * const visits = (world.getDynamicProperty('visits') as number | undefined) ?? 0;
+     * world.setDynamicProperty('visits', visits + 1);
+     * ```
+     * @throws {@link ArgumentOutOfBoundsError}
+     * For an identifier, or text, longer than 32767 characters.
+     * @throws `TypeError`
+     * For an empty identifier, or a value that isn't true or false, a
+     * finite number, text or a Vector3.
+     */
+    setDynamicProperty(identifier: string, value?: DynamicPropertyValue): void;
+    /**
+     * @remarks
+     * Keeps each of `values` on the world, by its identifier, as
+     * {@link setDynamicProperty} does.
+     *
+     * @throws {@link ArgumentOutOfBoundsError}
+     * @throws `TypeError`
+     */
+    setDynamicProperties(values: Record<string, DynamicPropertyValue | undefined>): void;
+    /**
+     * @remarks
+     * Takes away everything the plugin keeps on the world.
+     */
+    clearDynamicProperties(): void;
 }
 
 /**

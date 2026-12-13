@@ -5,6 +5,7 @@ import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonNull
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.booleanOrNull
 import kotlinx.serialization.json.buildJsonObject
 import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
@@ -17,6 +18,8 @@ import org.koremc.title
 import org.koremc.world.BlockPos
 import org.koremc.world.DamageCause
 import org.koremc.world.Dimension
+import org.koremc.world.DynamicProperties
+import org.koremc.MOST_MAX_HEALTH
 import org.koremc.world.Face
 import org.koremc.world.Display
 import org.koremc.world.DisplaySlot
@@ -78,9 +81,10 @@ internal class CallFailure(val kind: String, message: String) : Exception(messag
  * blocks and the world, each by name, with plain values, answering with
  * JSON, `{ "ok": value }` or `{ "error": kind, "message": why }`, which
  * @kore-bds/core turns into what the method returns or throws. Until the
- * world opens there's no [server] to call, as at startup.
+ * world opens there's no [server] to call, as at startup. Dynamic
+ * properties the plugin keeps are [plugin]'s own, which others never see.
  */
-internal class PluginOps(private val server: () -> PluginServer?) {
+internal class PluginOps(private val plugin: String, private val server: () -> PluginServer?) {
     fun call(op: String, args: List<Value>): String = try {
         JsonObject(mapOf("ok" to run(op, args))).toString()
     } catch (e: CallFailure) {
@@ -119,6 +123,30 @@ internal class PluginOps(private val server: () -> PluginServer?) {
                 else -> Participant.Fake(of.asString())
             }
         }
+        fun slotIn(at: Int, size: Int) = number(at).let { if (it == Math.floor(it) && it >= 0 && it < size) it.toInt() else throw CallFailure("ArgumentOutOfBoundsError", "A slot is a whole number from 0 to ${size - 1}, not $it") }
+        fun hearts(at: Int, least: Float, what: String) = number(at).let {
+            if (it.isFinite() && it >= least && it <= MOST_MAX_HEALTH) it.toFloat() else throw CallFailure("ArgumentOutOfBoundsError", "$what is $least to ${MOST_MAX_HEALTH.toInt()}, not $it")
+        }
+        // An item comes as its JSON, from @kore-bds/core's ItemStack, with what the plugin keeps on it.
+        fun item(at: Int): PluginItem? {
+            val raw = args.getOrNull(at)?.takeIf { it.isString }?.asString() ?: return null
+            val wire = org.koremc.settingsJson.parseToJsonElement(raw) as? JsonObject ?: throw IllegalArgumentException("$op needs an ItemStack")
+            return PluginItem(
+                typeId = wire["typeId"]?.text ?: throw IllegalArgumentException("$op needs an ItemStack"),
+                amount = wire["amount"]?.wholeNumber?.toInt() ?: 1,
+                nameTag = wire["nameTag"]?.text,
+                lore = (wire["lore"] as? JsonArray)?.mapNotNull { it.text }.orEmpty(),
+                properties = mapOf(plugin to ((wire["properties"] as? JsonObject)?.mapNotNull { (key, value) -> propertyValue(value)?.let { key to it } }?.toMap().orEmpty())),
+                data = wire["data"]?.text,
+            )
+        }
+        fun equipmentSlot(at: Int) = EquipmentSlot.named(text(at)) ?: throw IllegalArgumentException("${text(at)} isn't an EquipmentSlot")
+        // A property's value comes as its JSON, or nothing to take it away.
+        fun property(at: Int): JsonElement? {
+            val raw = args.getOrNull(at)?.takeIf { it.isString }?.asString() ?: return null
+            return propertyValue(org.koremc.settingsJson.parseToJsonElement(raw)) ?: throw IllegalArgumentException("A dynamic property is true or false, a number, text or a Vector3")
+        }
+        fun properties(of: DynamicProperties) = JsonObject(of[plugin])
         fun score(at: Int) = number(at).let { if (it.isFinite() && it >= Int.MIN_VALUE && it <= Int.MAX_VALUE) it.toInt() else throw CallFailure("ArgumentOutOfBoundsError", "A score is a whole number that fits in 32 bits, not $it") }
         fun slot(at: Int) = when (text(at)) {
             "Sidebar" -> DisplaySlot.SIDEBAR
@@ -355,6 +383,48 @@ internal class PluginOps(private val server: () -> PluginServer?) {
                 JsonNull
             }
             "player.dimension" -> JsonPrimitive(player().dimension.scriptName)
+            "player.health" -> player().let {
+                buildJsonObject {
+                    put("current", it.health)
+                    put("max", it.maxHealth)
+                    put("base", it.baseMaxHealth)
+                    put("absorption", it.absorption)
+                }
+            }
+            "player.setHealth" -> {
+                val health = number(1)
+                if (!health.isFinite()) throw CallFailure("ArgumentOutOfBoundsError", "Health is a number, not $health")
+                player().let { it.setHealth(health.coerceIn(0.0, it.maxHealth.toDouble()).toFloat()) }
+                JsonNull
+            }
+            "player.setMaxHealth" -> {
+                val max = if (args.getOrNull(1)?.isNull != false) null else hearts(1, 1f, "The most health a player can have")
+                player().setBaseMaxHealth(max)
+                JsonNull
+            }
+            "player.setAbsorption" -> player().setAbsorption(hearts(1, 0f, "Absorption")).let { JsonNull }
+            "player.inventorySize" -> JsonPrimitive(player().inventorySize)
+            "player.items" -> player().let { who -> JsonArray((0 until who.inventorySize).map { slot -> who.item(slot)?.let(::itemRef) ?: JsonNull }) }
+            "player.item" -> player().let { who -> who.item(slotIn(1, who.inventorySize))?.let(::itemRef) ?: JsonNull }
+            "player.setItem" -> player().let { who -> who.setItem(slotIn(1, who.inventorySize), item(2)) }.let { JsonNull }
+            "player.addItem" -> JsonPrimitive(player().addItem(item(1) ?: throw IllegalArgumentException("addItem needs an ItemStack")))
+            "player.equipment" -> player().equipment(equipmentSlot(1))?.let(::itemRef) ?: JsonNull
+            "player.setEquipment" -> JsonPrimitive(player().setEquipment(equipmentSlot(1), item(2)))
+            "player.armour" -> player().armour.let { (points, toughness) ->
+                buildJsonObject {
+                    put("armor", points)
+                    put("toughness", toughness)
+                }
+            }
+            "player.property" -> player().dynamicProperties[plugin][text(1)] ?: JsonNull
+            "player.properties" -> properties(player().dynamicProperties)
+            "player.setProperty" -> player().dynamicProperties.set(plugin, text(1), property(2)).let { JsonNull }
+            "player.clearProperties" -> player().dynamicProperties.clear(plugin).let { JsonNull }
+            "world.property" -> server.dynamicProperties[plugin][text(0)] ?: JsonNull
+            "world.properties" -> properties(server.dynamicProperties)
+            "world.setProperty" -> server.dynamicProperties.set(plugin, text(0), property(1)).let { JsonNull }
+            "world.clearProperties" -> server.dynamicProperties.clear(plugin).let { JsonNull }
+            "item.maxAmount" -> JsonPrimitive(server.maxAmountOf(text(0)) ?: throw CallFailure("TypeError", "There's no item called ${text(0)}"))
             else -> throw IllegalArgumentException("Kore has no $op")
         }
     }
@@ -366,7 +436,31 @@ internal fun itemRef(item: PluginItem): JsonObject = buildJsonObject {
         put("typeId", item.typeId)
         put("amount", item.amount)
         item.nameTag?.let { put("nameTag", it) }
+        if (item.lore.isNotEmpty()) put("lore", JsonArray(item.lore.map(::JsonPrimitive)))
+        put("maxAmount", item.maxAmount)
+        // Every plugin's, by its ID, of which @kore-bds/core gives each plugin only its own.
+        if (item.properties.isNotEmpty()) put("properties", JsonObject(item.properties.mapValues { (_, values) -> JsonObject(values) }))
+        item.data?.let { put("data", it) }
     }
+}
+
+/** The longest text a dynamic property, or its key, can be, as Script API's. */
+internal const val LONGEST_PROPERTY = 32767
+
+/** [value] as a dynamic property keeps it, or null if it can't: true or false, a finite number, text, or a vector of finite numbers. */
+internal fun propertyValue(value: JsonElement): JsonElement? = when {
+    value is JsonObject -> {
+        val parts = listOf("x", "y", "z").map { (value[it] as? JsonPrimitive)?.takeIf { part -> !part.isString }?.doubleOrNull?.takeIf(Double::isFinite) ?: return null }
+        buildJsonObject {
+            put("x", parts[0])
+            put("y", parts[1])
+            put("z", parts[2])
+        }
+    }
+    value !is JsonPrimitive || value is JsonNull -> null
+    value.isString -> value.takeIf { it.content.length <= LONGEST_PROPERTY }
+    value.booleanOrNull != null -> value
+    else -> value.doubleOrNull?.takeIf(Double::isFinite)?.let(::JsonPrimitive)
 }
 
 /** What hurt someone, as Script API's `EntityDamageCause` names it. */

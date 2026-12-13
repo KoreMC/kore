@@ -119,6 +119,10 @@ import org.koremc.plugin.JoinGate
 import org.koremc.plugin.NOT_ALLOWED_TO_JOIN
 import org.koremc.plugin.BlockClick
 import org.koremc.plugin.PluginItem
+import org.koremc.plugin.EquipmentSlot
+import org.koremc.plugin.pluginItemOf
+import org.koremc.plugin.stackOf
+import org.koremc.world.DynamicProperties
 import org.koremc.plugin.PluginPlayer
 import org.koremc.plugin.ServerEvents
 import org.koremc.plugin.scriptName
@@ -883,6 +887,15 @@ private const val TIME_SYNC_TICKS = 20
 private val ARMOUR_PIECES = listOf("_helmet", "_chestplate", "_leggings", "_boots")
 
 private const val ELYTRA = "minecraft:elytra"
+
+/** Where a player's save keeps the most health a plugin let them have, without Health Boost, if it isn't 20. */
+private const val BASE_MAX_HEALTH = "KoreMaxHealth"
+
+/** Where a player's save keeps what plugins keep on them. */
+private const val DYNAMIC_PROPERTIES_SAVED = "KoreDynamicProperties"
+
+/** The most health a plugin can let a player have, or give them absorption, in half hearts. */
+const val MOST_MAX_HEALTH = 1024f
 
 /** The armour slot the item called [name] is worn in, or null for something that isn't worn. */
 private fun armourSlotFor(name: String): Int? = if (name == ELYTRA) 1 else ARMOUR_PIECES.indexOfFirst(name::endsWith).takeIf { it >= 0 }
@@ -1757,7 +1770,7 @@ class Session(
         }
 
     /** [stack] as plugins see it. */
-    private fun pluginItem(stack: ItemStack?) = stack?.let { PluginItem(it.item.name, it.count, it.customName) }
+    private fun pluginItem(stack: ItemStack?) = stack?.let(::pluginItemOf)
 
     /** The block a survival player is breaking, from the client tick they started, and how many ticks it takes. */
     private var breaking: Breaking? = null
@@ -3617,7 +3630,7 @@ class Session(
     /** What [given] does to the player's hearts as it starts: Health Boost adds to how many they can have, and Absorption puts more on top. */
     private fun effectStarted(given: EffectLevel) {
         when (given.effect) {
-            Effect.HEALTH_BOOST -> vitals.maxHealth = MAX_HEALTH + BOOST_PER_LEVEL * (given.amplifier + 1)
+            Effect.HEALTH_BOOST -> vitals.maxHealth = baseMaxHealth + BOOST_PER_LEVEL * (given.amplifier + 1)
             Effect.ABSORPTION -> vitals.absorption = maxOf(vitals.absorption, BOOST_PER_LEVEL * (given.amplifier + 1))
             else -> return
         }
@@ -3626,7 +3639,7 @@ class Session(
 
     /** What the [ended] effects leave of the player's hearts: no more than they could have without Health Boost, and no Absorption. */
     private fun effectsEnded(ended: List<Int>) {
-        if (Effect.HEALTH_BOOST in ended) vitals.maxHealth = MAX_HEALTH
+        if (Effect.HEALTH_BOOST in ended) vitals.maxHealth = baseMaxHealth
         if (Effect.ABSORPTION in ended) vitals.absorption = 0f
         if (Effect.HEALTH_BOOST in ended || Effect.ABSORPTION in ended) sendHealth()
     }
@@ -6376,6 +6389,85 @@ class Session(
     /** The scoreboard IDs of sidebars' lines, counted up from far past the world's scoreboard's, as -1 is the client's for none. */
     private var lastLineId = FIRST_LINE_ID
 
+    override val dynamicProperties = DynamicProperties()
+
+    /** The most health the player can have without Health Boost: 20 unless a plugin set it. */
+    override var baseMaxHealth = MAX_HEALTH
+        private set
+
+    override val health: Float get() = vitals.health
+    override val maxHealth: Float get() = vitals.maxHealth
+    override val absorption: Float get() = vitals.absorption
+
+    override fun setHealth(health: Float) {
+        if (dead) return
+        if (health <= 0f) {
+            // As /kill, it can't kill a player in creative.
+            if (gameMode == GameMode.CREATIVE) return
+            die(DIED)
+            events.died(this, "none", null)
+            return
+        }
+        vitals.health = minOf(health, vitals.maxHealth)
+        sendHealth()
+    }
+
+    override fun setBaseMaxHealth(max: Float?) {
+        baseMaxHealth = max ?: MAX_HEALTH
+        vitals.maxHealth = baseMaxHealth + (effects[Effect.HEALTH_BOOST]?.let { BOOST_PER_LEVEL * (it.amplifier + 1) } ?: 0f)
+        sendHealth()
+    }
+
+    override fun setAbsorption(amount: Float) {
+        if (dead) return
+        vitals.absorption = amount
+        sendHealth()
+    }
+
+    override val inventorySize: Int get() = inventory.items.size
+
+    override fun item(slot: Int): PluginItem? = pluginItem(inventory.items[slot]?.stack)
+
+    override fun setItem(slot: Int, item: PluginItem?) {
+        inventory.items[slot] = item?.let { SlotStack(game.items.stackOf(it), inventory.newStackId()) }
+        send(slotOf(slot))
+    }
+
+    override fun addItem(item: PluginItem): Int {
+        val (slots, left) = inventory.add(game.items.stackOf(item))
+        if (slots.isNotEmpty()) send(*slots.map(::slotOf).toTypedArray())
+        return left
+    }
+
+    /** Where [slot] is among the player's containers, and the window the client knows it by. */
+    private fun equipped(slot: EquipmentSlot): Triple<Container, Int, Int> = when (slot) {
+        EquipmentSlot.HEAD -> Triple(inventory.armour, 0, ARMOUR_WINDOW)
+        EquipmentSlot.CHEST -> Triple(inventory.armour, 1, ARMOUR_WINDOW)
+        EquipmentSlot.LEGS -> Triple(inventory.armour, 2, ARMOUR_WINDOW)
+        EquipmentSlot.FEET -> Triple(inventory.armour, 3, ARMOUR_WINDOW)
+        EquipmentSlot.MAINHAND -> Triple(inventory.items, heldSlot, INVENTORY_WINDOW)
+        EquipmentSlot.OFFHAND -> Triple(inventory.offhand, 0, OFFHAND_WINDOW)
+    }
+
+    override fun equipment(slot: EquipmentSlot): PluginItem? = equipped(slot).let { (container, at) -> pluginItem(container[at]?.stack) }
+
+    override fun setEquipment(slot: EquipmentSlot, item: PluginItem?): Boolean {
+        val stack = item?.let(game.items::stackOf)
+        val (container, at, window) = equipped(slot)
+        // Armour goes where it's worn, and the head takes heads and carved pumpkins too.
+        if (stack != null && container === inventory.armour) {
+            val name = stack.item.name
+            val worn = armourSlotFor(name) == at || (at == 0 && (name.endsWith("_head") || name.endsWith("_skull") || name == "minecraft:carved_pumpkin"))
+            if (!worn) return false
+        }
+        container[at] = stack?.let { SlotStack(it, inventory.newStackId()) }
+        send(slotPacket(at, container[at], window))
+        return true
+    }
+
+    override val armour: Pair<Int, Int>
+        get() = inventory.armour.contents().filterNotNull().map { armourOf(it.stack.item.name) }.let { worn -> worn.sumOf { it.first } to worn.sumOf { it.second } }
+
     override fun setSidebar(sidebar: Sidebar?) {
         val shown = this.sidebar.takeIf { sidebarSent }
         this.sidebar = sidebar
@@ -6699,7 +6791,9 @@ class Session(
         anchorStand = null
         effects.clear()
         sinceRest = 0
+        baseMaxHealth = MAX_HEALTH
         vitals.maxHealth = MAX_HEALTH
+        dynamicProperties.clearAll()
         vitals.reset()
         hunger.reset()
         vitals.air = PLAYER_MAX_AIR.toInt()
@@ -7848,7 +7942,7 @@ class Session(
 
     /** The player's health and absorption, as their client shows them: in whole half hearts, rounded up, as the game shows them. */
     private fun healthAttributes() = listOf(
-        Attribute(HEALTH, 0f, vitals.maxHealth, ceil(vitals.health), default = MAX_HEALTH),
+        Attribute(HEALTH, 0f, vitals.maxHealth, ceil(vitals.health), default = baseMaxHealth),
         Attribute(ABSORPTION, 0f, Float.MAX_VALUE, ceil(vitals.absorption), default = 0f),
     )
 
@@ -8236,6 +8330,8 @@ class Session(
             .putInt("TimeSinceRest", sinceRest)
             .putList("ActiveEffects", NbtType.COMPOUND, savedEffects())
             .apply { if (tags.isNotEmpty()) putList("Tags", NbtType.STRING, tags.toList()) }
+            .apply { if (baseMaxHealth != MAX_HEALTH) putFloat(BASE_MAX_HEALTH, baseMaxHealth) }
+            .apply { if (!dynamicProperties.isEmpty) putCompound(DYNAMIC_PROPERTIES_SAVED, dynamicProperties.toNbt()) }
             .build()
     }
 
@@ -8315,6 +8411,10 @@ class Session(
             spawnPoint = BlockPos(data.getInt("SpawnX"), data.getInt("SpawnY"), data.getInt("SpawnZ"))
             spawnPointDimension = Dimension.of(data.getInt("SpawnDimension", Dimension.OVERWORLD.id)) ?: Dimension.OVERWORLD
         }
+        baseMaxHealth = data.getFloat(BASE_MAX_HEALTH, MAX_HEALTH).takeIf { it.isFinite() && it >= 1f && it <= MOST_MAX_HEALTH } ?: MAX_HEALTH
+        vitals.maxHealth = baseMaxHealth
+        dynamicProperties.clearAll()
+        DynamicProperties.fromNbt(data.getCompound(DYNAMIC_PROPERTIES_SAVED, NbtMap.EMPTY)).let { read -> read.plugins.forEach { dynamicProperties.replace(it, read[it]) } }
         restoreEffects(data.getList("ActiveEffects", NbtType.COMPOUND, emptyList()))
         sinceRest = data.getInt("TimeSinceRest", 0).coerceAtLeast(0)
         val attributes = data.getList("Attributes", NbtType.COMPOUND, emptyList()).associateBy { it.getString("Name") }
@@ -8326,7 +8426,7 @@ class Session(
         // Health saved as none is a player who left dead, back as if they'd respawned.
         if (vitals.isDead) {
             effects.clear()
-            vitals.maxHealth = MAX_HEALTH
+            vitals.maxHealth = baseMaxHealth
             vitals.reset()
             hunger.reset()
         }
@@ -8349,7 +8449,7 @@ class Session(
             val amplifier = effect.getByte("Amplifier").toInt() and 0xFF
             effects.set(EffectLevel(id, amplifier), ticks, effect.getBoolean("ShowParticles", true), effect.getBoolean("Ambient"))
         }
-        effects[Effect.HEALTH_BOOST]?.let { vitals.maxHealth = MAX_HEALTH + BOOST_PER_LEVEL * (it.amplifier + 1) }
+        effects[Effect.HEALTH_BOOST]?.let { vitals.maxHealth = baseMaxHealth + BOOST_PER_LEVEL * (it.amplifier + 1) }
     }
 
     /** Shows the client the effects the player had when they were last saved, which it starts out without. */
@@ -9940,6 +10040,10 @@ class Sessions(
 
         override val scoreboard: Scoreboard get() = home.world.scoreboard
 
+        override val dynamicProperties: DynamicProperties get() = home.world.dynamicProperties
+
+        override fun maxAmountOf(typeId: String): Int? = home.items[typeId]?.maxStackSize
+
         override val worldNames: List<String> get() = worlds.keys.toList()
 
         override fun moveToWorld(player: PluginPlayer, name: String): Boolean {
@@ -9986,6 +10090,10 @@ class Sessions(
     private fun allWorlds() = worlds.values.flatMap { it.worlds.values }
 
     override val scoreboard: Scoreboard get() = firstServer.scoreboard
+
+    override val dynamicProperties: DynamicProperties get() = firstServer.dynamicProperties
+
+    override fun maxAmountOf(typeId: String): Int? = firstServer.maxAmountOf(typeId)
 
     init {
         // Players see what changes on their world's scoreboard as it does.

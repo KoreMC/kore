@@ -8,6 +8,7 @@ Each release, newest first, with the client version it's for. What's done since 
 - Plugins can change or stop hurts, healing, effects and weather, stop trips through portals, and hear of joins, sneaking, pickups, health, breaking and dimension changes
 - Plugins reach blocks in the Nether and the End
 - A spawn point set in the Nether or the End respawns players there, not at the same spot in the overworld
+- Plugins reach players' health, max hearts, absorption, inventory and armour, and keep dynamic properties on the world, players and items
 - kore-bds installs and starts Kore, and finds and installs plugins
 - The plugin typings, @kore-bds/core and @kore-bds/admin, are in the repository
 - Every world registered at startup is playable, and players move between them by transfer or a plugin

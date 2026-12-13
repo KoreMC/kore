@@ -196,16 +196,42 @@ screen.getBossBars(); // Every bar, in the order they were first shown
 screen.removeBossBar('xp');
 ```
 
-A player's components come from `getComponent`, as in Script API. Kore's first is its own, flight, which Script API has nothing like for players:
+A player's components come from `getComponent`, as in Script API: `health`, `inventory` and `equippable`, and Kore's own `absorption` and `flight`, which Script API has nothing like for players.
 
 ```ts
-import { EntityComponentTypes } from '@kore-bds/core';
+import { EntityComponentTypes, EquipmentSlot, ItemStack } from '@kore-bds/core';
 
 const flight = player.getComponent(EntityComponentTypes.Flight);
 flight.allowFlight = true; // Until their game mode changes; resetAllowFlight() hands it back sooner.
 flight.setFlySpeed({ horizontal: 0.1 }); // The game's own is 0.05 across, and 1 up and down.
 flight.resetFlySpeed();
+
+const health = player.getComponent(EntityComponentTypes.Health);
+health.setMaxValue(40); // Kore's own: two rows of hearts, saved with them, through deaths too.
+health.resetToMaxValue(); // Health is in half hearts; setting it to 0 kills them, but not in creative.
+player.getComponent(EntityComponentTypes.Absorption).setCurrentValue(8); // Four golden hearts.
+
+const sword = new ItemStack('diamond_sword');
+sword.nameTag = '§bFrostbite';
+sword.setLore(['§7Forged in the north']);
+sword.setDynamicProperty('kills', 0);
+const left = player.getComponent(EntityComponentTypes.Inventory).container.addItem(sword); // What didn't fit, if anything
+player.getComponent(EntityComponentTypes.Equippable).setEquipment(EquipmentSlot.Head, new ItemStack('iron_helmet'));
 ```
+
+A player's inventory `container` has Script API's `getItem`, `setItem`, `addItem`, `getSlot`, `find`, `contains`, `moveItem`, `swapItems`, `transferItem` and the rest; the client sees what changes at once. Items come out as copies, and keep what Kore doesn't show plugins, like enchantments and wear, when they go back. An `ItemStack`'s amount is cut down to the most a stack of it holds, as in Script API, so a stack of 40 ender pearls is 16. Lore is plain text, at most 100 lines of 255 characters.
+
+`setMaxValue` and `resetMaxValue` on health are Kore's own: they set how many hearts a player can have without Health Boost, from 1 to 1024 half hearts. Absorption is Kore's own too, from 0 to 1024; an Absorption effect ending takes it all away.
+
+Dynamic properties keep what a plugin needs between restarts, as in Script API, on the world, a player or an item: true or false, a number, text or a `Vector3`. Each plugin's are its own; it never sees another's.
+
+```ts
+world.setDynamicProperty('visits', ((world.getDynamicProperty('visits') as number | undefined) ?? 0) + 1); // Saved with the world
+player.setDynamicProperty('home', player.location); // Saved with the player, in the world they're in
+player.getDynamicProperty('home'); // { x, y, z }, or undefined
+```
+
+An item's go wherever it's put, and save with it; clients are never sent them.
 
 Messages are text, or rawtext as `/tellraw` writes it: `{ rawtext: [{ text: 'Hi ' }, { translate: 'item.diamond.name' }] }`.
 

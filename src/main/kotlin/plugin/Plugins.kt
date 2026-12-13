@@ -172,7 +172,7 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
 
     /** The running server, once its world is open, which the plugin's calls reach. */
     private var server: PluginServer? = null
-    private val ops = PluginOps { server }
+    private val ops = PluginOps(manifest.id) { server }
 
     /** The world this copy of the plugin runs in, each world running its own; none before the worlds are set, as the server starts. */
     var world: String? = null
@@ -194,6 +194,8 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
                 "join" to ProxyExecutable { args -> joinCall(args[0].asString(), args[1].asLong(), args.getOrNull(2)) },
                 // A plugin reloaded counts the ticks from where the server is, not from none.
                 "startTick" to startTick,
+                // Whose dynamic properties on an item are this plugin's.
+                "plugin" to manifest.id,
             ),
         )
         val made = context.eval(Source.newBuilder("js", resource("core.js"), "kore-core.js").build()).execute(host)

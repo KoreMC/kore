@@ -9,6 +9,7 @@ import org.koremc.protocol.GameMode
 import org.koremc.protocol.Text
 import org.koremc.world.BlockPos
 import org.koremc.world.Dimension
+import org.koremc.world.DynamicProperties
 import org.koremc.world.WeatherChange
 import org.koremc.world.Vec3
 import kotlin.io.path.createDirectories
@@ -126,12 +127,85 @@ private class FakePlayer(override val entityId: Long, override val name: String)
         if (bar == null) bossBars.remove(id) else bossBars[id] = bar
         screen += "boss bar $id $bar"
     }
+
+    private var hearts = 20f
+    override val health get() = hearts
+    override var baseMaxHealth = 20f
+    /** What Health Boost adds, as a test has it. */
+    var boost = 0f
+    override val maxHealth get() = baseMaxHealth + boost
+    private var golden = 0f
+    override val absorption get() = golden
+    var died = false
+
+    override fun setHealth(health: Float) {
+        if (health <= 0f) died = true
+        hearts = minOf(health, maxHealth)
+    }
+
+    override fun setBaseMaxHealth(max: Float?) {
+        baseMaxHealth = max ?: 20f
+        hearts = minOf(hearts, maxHealth)
+    }
+
+    override fun setAbsorption(amount: Float) {
+        golden = amount
+    }
+
+    override val dynamicProperties = DynamicProperties()
+
+    /** Their inventory: what plugins put there, as they put it. */
+    val items = arrayOfNulls<PluginItem>(36)
+    override val inventorySize = 36
+    override fun item(slot: Int) = items[slot]
+    override fun setItem(slot: Int, item: PluginItem?) {
+        items[slot] = item?.let { it.copy(maxAmount = fakeMaxAmount(it.typeId)!!) }
+    }
+
+    override fun addItem(given: PluginItem): Int {
+        val item = given.copy(maxAmount = fakeMaxAmount(given.typeId)!!)
+        var left = item.amount
+        for (slot in items.indices) {
+            val there = items[slot]
+            val fits = when {
+                there == null -> item.maxAmount
+                there.copy(amount = item.amount) == item -> item.maxAmount - there.amount
+                else -> 0
+            }.coerceAtMost(left)
+            if (fits <= 0) continue
+            items[slot] = item.copy(amount = (there?.amount ?: 0) + fits)
+            left -= fits
+            if (left == 0) break
+        }
+        return left
+    }
+
+    val worn = HashMap<EquipmentSlot, PluginItem>()
+    override fun equipment(slot: EquipmentSlot) = worn[slot]
+    override fun setEquipment(slot: EquipmentSlot, item: PluginItem?): Boolean {
+        if (item != null && slot == EquipmentSlot.FEET && !item.typeId.endsWith("_boots")) return false
+        if (item == null) worn.remove(slot) else worn[slot] = item
+        return true
+    }
+
+    override val armour get() = worn.size * 2 to 1
+}
+
+/** The most of an item a stack holds, as the fake server has it, or null for an item there's no such. */
+private fun fakeMaxAmount(typeId: String) = when (typeId) {
+    "minecraft:diamond_sword", "minecraft:iron_boots" -> 1
+    "minecraft:ender_pearl" -> 16
+    "minecraft:moon_rock" -> null
+    else -> 64
 }
 
 /** A server as a plugin test has it: a few players, and a little world of blocks. */
 private class FakeServer(override val players: MutableList<PluginPlayer>) : PluginServer {
     val blocks = HashMap<BlockPos, String>()
     override val scoreboard = Scoreboard()
+    override val dynamicProperties = DynamicProperties()
+
+    override fun maxAmountOf(typeId: String) = fakeMaxAmount(typeId)
     val told = mutableListOf<Text>()
     val ran = mutableListOf<String>()
 
@@ -1303,7 +1377,7 @@ class PluginApiTest {
     }
 
     @Test
-    fun `a player's flight component lets them fly or not, and changes how fast, and getComponent has nothing else yet`() {
+    fun `a player's flight component lets them fly or not, and changes how fast, and getComponent has nothing it doesn't know`() {
         val plugins = load(
             "flight" to """
                 import { EntityComponentTypes, EntityFlightComponent, world } from '@kore-bds/core';
@@ -1318,7 +1392,7 @@ class PluginApiTest {
                     said.push(JSON.stringify(player.getComponent('flight').getFlySpeed()));
                     flight.resetFlySpeed();
                     said.push(JSON.stringify(flight.getFlySpeed()), caught(() => flight.setFlySpeed({ vertical: -1 })), caught(() => { flight.allowFlight = 'yes'; }));
-                    said.push(player.getComponent('minecraft:health') === undefined, player.hasComponent('kore:flight'), player.getComponents().length);
+                    said.push(player.getComponent('minecraft:breathable') === undefined, player.hasComponent('kore:flight'), player.getComponents().length);
                     world.sendMessage(said.join(' '));
                 });
                 world.beforeEvents.playerLeave.subscribe(({ player }) => {
@@ -1331,13 +1405,160 @@ class PluginApiTest {
 
         assertEquals(
             "true kore:flight false false {\"horizontal\":0.05,\"vertical\":1} true {\"horizontal\":0.1,\"vertical\":1} " +
-                "{\"horizontal\":0,\"vertical\":0} {\"horizontal\":0.05,\"vertical\":1} TypeError TypeError true true 1",
+                "{\"horizontal\":0,\"vertical\":0} {\"horizontal\":0.05,\"vertical\":1} TypeError TypeError true true 5",
             told().single(),
         )
         assertEquals(true, steve.mayFly)
         steve.allowed = null
         plugins.playerLeaving(alex)
         assertEquals(false, alex.mayFly)
+    }
+
+    @Test
+    fun `a player's health component reads and sets their health and the most they can have, and absorption gives golden hearts`() {
+        val plugins = load(
+            "hearts" to """
+                import { EntityAbsorptionComponent, EntityAttributeComponent, EntityComponentTypes, EntityHealthComponent, world } from '@kore-bds/core';
+                const caught = (attempt) => { try { attempt(); return 'none'; } catch (e) { return e.constructor.name; } };
+                world.afterEvents.playerSpawn.subscribe(({ player }) => {
+                    const health = player.getComponent(EntityComponentTypes.Health);
+                    if (player.name === 'Alex') return health.resetToMinValue();
+                    const said = [health instanceof EntityHealthComponent, health instanceof EntityAttributeComponent, health.typeId, health.currentValue, health.defaultValue, health.effectiveMax, health.effectiveMin];
+                    health.setMaxValue(40);
+                    said.push(health.effectiveMax, health.defaultValue, health.currentValue);
+                    health.resetToMaxValue();
+                    said.push(health.currentValue, health.setCurrentValue(100), health.currentValue);
+                    health.setMaxValue(10);
+                    said.push(health.currentValue);
+                    health.resetMaxValue();
+                    said.push(health.effectiveMax, health.currentValue);
+                    const absorption = player.getComponent('absorption');
+                    absorption.setCurrentValue(8);
+                    said.push(absorption instanceof EntityAbsorptionComponent, absorption.typeId, absorption.currentValue, absorption.effectiveMax);
+                    absorption.resetToDefaultValue();
+                    said.push(absorption.currentValue);
+                    said.push(caught(() => health.setMaxValue(0)), caught(() => health.setMaxValue(2000)), caught(() => health.setCurrentValue('full')));
+                    world.sendMessage(said.join(' '));
+                });
+            """.trimIndent(),
+        )
+        steve.boost = 4f
+
+        plugins.playerSpawned(steve, initial = true)
+
+        assertEquals(
+            "true true minecraft:health 20 20 24 0 44 40 20 44 true 44 14 24 14 true kore:absorption 8 1024 0 " +
+                "ArgumentOutOfBoundsError ArgumentOutOfBoundsError TypeError",
+            told().single(),
+        )
+        assertEquals(20f, steve.baseMaxHealth)
+        plugins.playerSpawned(alex, initial = true)
+        assertTrue(alex.died, "none kills them")
+    }
+
+    @Test
+    fun `a player's inventory and equipment hold full ItemStacks, with names, lore and properties, that plugins move about`() {
+        val plugins = load(
+            "inv" to """
+                import { Container, ContainerSlot, EntityComponentTypes, EntityEquippableComponent, EntityInventoryComponent, EquipmentSlot, ItemStack, world } from '@kore-bds/core';
+                const caught = (attempt) => { try { attempt(); return 'none'; } catch (e) { return e.constructor.name; } };
+                world.afterEvents.playerSpawn.subscribe(({ player }) => {
+                    if (player.name !== 'Steve') return;
+                    const inventory = player.getComponent(EntityComponentTypes.Inventory);
+                    const container = inventory.container;
+                    const said = [inventory instanceof EntityInventoryComponent, container instanceof Container, inventory.inventorySize, container.size, container.emptySlotsCount, container.firstItem() ?? 'none'];
+                    const sword = new ItemStack('diamond_sword', 5);
+                    sword.nameTag = 'Biter';
+                    sword.setLore(['Sharp', 'Old']);
+                    sword.setDynamicProperty('kills', 3);
+                    said.push(sword.amount, sword.maxAmount, sword.isStackable, sword.matches('diamond_sword'));
+                    container.setItem(0, sword);
+                    const back = container.getItem(0);
+                    said.push(back.typeId, back.nameTag, back.getLore().join('/'), back.getDynamicProperty('kills'), back !== sword);
+                    // A stack holds no more than its item's most: 16 pearls, so three go in, to fill two slots and part of another.
+                    const pearls = new ItemStack('ender_pearl', 40);
+                    container.addItem(pearls);
+                    container.addItem(pearls);
+                    pearls.amount = 8;
+                    said.push(container.addItem(pearls) === undefined, container.getItem(1).amount, container.getItem(2).amount, container.getItem(3).amount, container.emptySlotsCount);
+                    said.push(container.find(new ItemStack('ender_pearl')), container.findLast(new ItemStack('ender_pearl')), container.contains(new ItemStack('ender_pearl', 16)), container.firstEmptySlot());
+                    container.moveItem(3, 10, container);
+                    said.push(container.getItem(3) === undefined, container.getItem(10).amount);
+                    container.swapItems(0, 10, container);
+                    said.push(container.getItem(0).typeId, container.getItem(10).nameTag);
+                    const theirs = world.getAllPlayers().find((other) => other.name === 'Alex').getComponent('inventory').container;
+                    said.push(container.transferItem(0, theirs) === undefined, container.getItem(0) === undefined, theirs.getItem(0).amount);
+                    const slot = container.getSlot(10);
+                    slot.nameTag = 'Gnasher';
+                    slot.setLore(['New']);
+                    said.push(slot instanceof ContainerSlot, slot.typeId, slot.amount, container.getItem(10).nameTag, container.getItem(10).getLore().join('/'));
+                    said.push(caught(() => container.getItem(36)), caught(() => container.setItem(0, 'dirt')), caught(() => new ItemStack('moon_rock')), caught(() => { container.getSlot(5).amount = 2; }));
+                    const gear = player.getComponent(EntityComponentTypes.Equippable);
+                    said.push(gear instanceof EntityEquippableComponent, gear.setEquipment(EquipmentSlot.Feet, new ItemStack('iron_boots')), gear.setEquipment(EquipmentSlot.Feet, new ItemStack('stick')));
+                    said.push(gear.getEquipment(EquipmentSlot.Feet).typeId, gear.getEquipment(EquipmentSlot.Head) === undefined, gear.totalArmor, gear.totalToughness);
+                    gear.getEquipmentSlot(EquipmentSlot.Feet).setItem(undefined);
+                    said.push(gear.getEquipment('Feet') === undefined, caught(() => gear.getEquipment('Hat')));
+                    world.sendMessage(said.join(' '));
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+
+        assertEquals(
+            "true true 36 36 36 none 1 1 false true minecraft:diamond_sword Biter Sharp/Old 3 true true 16 16 8 32 1 3 true 4 true 8 " +
+                "minecraft:ender_pearl Biter true true 8 true minecraft:diamond_sword 1 Gnasher New " +
+                "ArgumentOutOfBoundsError TypeError TypeError Error true true false minecraft:iron_boots true 2 1 true TypeError",
+            told().single(),
+        )
+        val kept = steve.items[10]!!
+        assertEquals(listOf("minecraft:diamond_sword", "Gnasher", "New"), listOf(kept.typeId, kept.nameTag, kept.lore.single()))
+        assertEquals(mapOf("inv" to mapOf("kills" to JsonPrimitive(3.0))), kept.properties)
+        assertEquals("minecraft:ender_pearl", alex.items[0]?.typeId)
+    }
+
+    @Test
+    fun `plugins keep dynamic properties on the world, players and items, each plugin its own`() {
+        val plugins = load(
+            "keeper" to """
+                import { world } from '@kore-bds/core';
+                const caught = (attempt) => { try { attempt(); return 'none'; } catch (e) { return e.constructor.name; } };
+                world.afterEvents.playerSpawn.subscribe(({ player }) => {
+                    world.setDynamicProperty('opened', true);
+                    world.setDynamicProperties({ visits: 2, motto: 'hi', spawn: { x: 1, y: 2, z: 3 } });
+                    player.setDynamicProperty('home', { x: 4.5, y: 64, z: -2 });
+                    player.setDynamicProperty('coins', 10);
+                    player.setDynamicProperty('coins', undefined);
+                    const said = [world.getDynamicProperty('opened'), world.getDynamicProperty('visits'), JSON.stringify(world.getDynamicProperty('spawn')), world.getDynamicPropertyIds().join(','),
+                        world.getDynamicPropertyTotalByteCount(), JSON.stringify(player.getDynamicProperty('home')), player.getDynamicProperty('coins') === undefined, player.getDynamicPropertyIds().join(',')];
+                    said.push(caught(() => world.setDynamicProperty('', 1)), caught(() => world.setDynamicProperty('x', null)), caught(() => world.setDynamicProperty('x', NaN)),
+                        caught(() => world.setDynamicProperty('x', 'a'.repeat(32768))));
+                    world.sendMessage(said.join(' '));
+                });
+                world.afterEvents.itemUse.subscribe(({ itemStack }) => world.sendMessage(`keeper sees ${'$'}{itemStack.getDynamicPropertyIds().join(',')} ${'$'}{itemStack.getDynamicProperty('owner')}`));
+            """.trimIndent(),
+            "snoop" to """
+                import { world } from '@kore-bds/core';
+                world.afterEvents.playerSpawn.subscribe(({ player }) => world.sendMessage(`snoop sees ${'$'}{world.getDynamicPropertyIds().length} ${'$'}{player.getDynamicPropertyIds().length}`));
+                world.afterEvents.itemUse.subscribe(({ itemStack }) => world.sendMessage(`snoop sees ${'$'}{itemStack.getDynamicPropertyIds().join(',')}`));
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+
+        assertEquals(
+            listOf(
+                "true 2 {\"x\":1,\"y\":2,\"z\":3} opened,visits,motto,spawn 67 {\"x\":4.5,\"y\":64,\"z\":-2} true home TypeError TypeError TypeError ArgumentOutOfBoundsError",
+                "snoop sees 0 0",
+            ),
+            told(),
+        )
+        assertEquals(listOf("opened", "visits", "motto", "spawn"), server.dynamicProperties["keeper"].keys.toList())
+        assertEquals(setOf("keeper"), steve.dynamicProperties.plugins)
+
+        val owned = mapOf("keeper" to mapOf("owner" to JsonPrimitive("Steve")), "other" to mapOf("secret" to JsonPrimitive(1.0)))
+        plugins.usedItem(steve, PluginItem("minecraft:apple", 1, properties = owned))
+        assertEquals(listOf("keeper sees owner Steve", "snoop sees "), told().takeLast(2))
     }
 
     @Test

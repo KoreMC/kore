@@ -1,6 +1,9 @@
 package org.koremc.storage
 
 import org.koremc.world.Dimension
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import io.netty.buffer.ByteBufOutputStream
 import io.netty.buffer.ByteBufUtil
 import io.netty.buffer.Unpooled
@@ -199,6 +202,28 @@ class WorldStorageTest {
         session {
             assertEquals(listOf(2), world.tracking.records.keys.toList(), "a destroyed record's key went")
             assertEquals(3, world.tracking.allocate(), "handles carry on from the last one saved")
+        }
+    }
+
+    @Test
+    fun `what plugins keep on the world saves, each plugin's apart, and opens again as it was`() {
+        session {
+            world.dynamicProperties.set("homes", "spawn", buildJsonObject { put("x", 1.5); put("y", 64.0); put("z", -3.0) })
+            world.dynamicProperties.set("homes", "opened", JsonPrimitive(true))
+            world.dynamicProperties.set("economy", "bank", JsonPrimitive(250.0))
+            world.dynamicProperties.set("economy", "motto", JsonPrimitive("Spend"))
+        }
+        session {
+            assertEquals(setOf("homes", "economy"), world.dynamicProperties.plugins)
+            assertEquals(
+                mapOf("spawn" to buildJsonObject { put("x", 1.5); put("y", 64.0); put("z", -3.0) }, "opened" to JsonPrimitive(true)),
+                world.dynamicProperties["homes"],
+            )
+            assertEquals(mapOf("bank" to JsonPrimitive(250.0), "motto" to JsonPrimitive("Spend")), world.dynamicProperties["economy"])
+            world.dynamicProperties.clear("economy")
+        }
+        session {
+            assertEquals(setOf("homes"), world.dynamicProperties.plugins)
         }
     }
 

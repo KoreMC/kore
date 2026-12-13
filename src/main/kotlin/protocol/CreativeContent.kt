@@ -6,6 +6,7 @@ import io.netty.buffer.Unpooled
 import org.cloudburstmc.nbt.NbtMap
 import org.cloudburstmc.nbt.NbtUtils
 import org.koremc.registry.CreativeInventory
+import org.koremc.registry.DYNAMIC_PROPERTIES
 import org.koremc.registry.ItemStack
 
 private const val CREATIVE_CONTENT = 145
@@ -82,11 +83,13 @@ fun ByteBuf.writeItemInstance(stack: ItemStack?, stackId: Int = 0): ByteBuf {
  */
 private fun ByteBuf.writeItemExtras(stack: ItemStack): ByteBuf {
     val extras = Unpooled.buffer()
-    if (stack.nbt.isEmpty()) {
+    // What plugins keep on an item is theirs: the client never sees it.
+    val nbt = if (DYNAMIC_PROPERTIES in stack.nbt) stack.nbt.toBuilder().apply { remove(DYNAMIC_PROPERTIES) }.build() else stack.nbt
+    if (nbt.isEmpty()) {
         extras.writeShortLE(0)
     } else {
         extras.writeShortLE(-1).writeByte(1) // NBT follows, in version 1 of the format
-        extras.writeNbtLE(stack.nbt)
+        extras.writeNbtLE(nbt)
     }
     extras.writeIntLE(0) // Blocks it may be placed on
     extras.writeIntLE(0) // Blocks it may break

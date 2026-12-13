@@ -700,6 +700,9 @@ class FlatWorld(
         get() = home?.scoreboard ?: field
         set(value) { if (home != null) home.scoreboard = value else field = value }
 
+    /** What plugins keep on the world, as it was saved. */
+    val dynamicProperties: DynamicProperties = home?.dynamicProperties ?: DynamicProperties()
+
     /** The arms of the pistons that have moved, or are moving, by where the pistons are. */
     internal val pistonArms = HashMap<BlockPos, PistonArm>()
 

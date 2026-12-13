@@ -3,6 +3,7 @@ package org.koremc.registry
 import org.cloudburstmc.nbt.NbtMap
 import org.cloudburstmc.nbt.NbtMapBuilder
 import org.cloudburstmc.nbt.NbtType
+import org.koremc.world.DynamicProperties
 import kotlin.random.Random
 
 // Where an item's NBT keeps what's been done to it, as the game names them.
@@ -13,6 +14,10 @@ private const val DAMAGE = "Damage"
 private const val REPAIR_COST = "RepairCost"
 private const val DISPLAY = "display"
 private const val NAME = "Name"
+private const val LORE = "Lore"
+
+/** Where an item keeps what plugins keep on it, which clients are never sent. */
+const val DYNAMIC_PROPERTIES = "KoreDynamicProperties"
 private const val DYED_COLOUR = "customColor"
 
 /** An enchantment at a level, as an item keeps it: by the enchantment's number. */
@@ -93,6 +98,25 @@ fun ItemStack.withCustomName(name: String?): ItemStack = withNbt {
     val built = display.build()
     if (built.isEmpty()) remove(DISPLAY) else putCompound(DISPLAY, built)
 }
+
+/** The lines of text under the item's name, as plugins and the game write them. */
+val ItemStack.lore: List<String> get() = nbt.getCompound(DISPLAY, NbtMap.EMPTY).getList(LORE, NbtType.STRING, emptyList())
+
+/** This item with [lines] under its name, or none for an empty list. */
+fun ItemStack.withLore(lines: List<String>): ItemStack = withNbt {
+    val display = nbt.getCompound(DISPLAY, NbtMap.EMPTY).toBuilder()
+    if (lines.isEmpty()) display.remove(LORE) else display.putList(LORE, NbtType.STRING, lines)
+    val built = display.build()
+    if (built.isEmpty()) remove(DISPLAY) else putCompound(DISPLAY, built)
+}
+
+/** What plugins keep on the item, each its own. */
+val ItemStack.dynamicProperties: DynamicProperties
+    get() = nbt.getCompound(DYNAMIC_PROPERTIES, NbtMap.EMPTY).let { if (it.isEmpty()) DynamicProperties() else DynamicProperties.fromNbt(it) }
+
+/** This item keeping [properties], or none. */
+fun ItemStack.withDynamicProperties(properties: DynamicProperties): ItemStack =
+    withNbt { if (properties.isEmpty) remove(DYNAMIC_PROPERTIES) else putCompound(DYNAMIC_PROPERTIES, properties.toNbt()) }
 
 /** The colour leather, or wolf armour, is dyed, opaque, or null for its own. */
 val ItemStack.dyedColour: Int? get() = nbt.takeIf { it.containsKey(DYED_COLOUR) }?.getInt(DYED_COLOUR)

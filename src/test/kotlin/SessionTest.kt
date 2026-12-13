@@ -127,6 +127,20 @@ import org.koremc.registry.damage
 import org.koremc.registry.dyedColour
 import org.koremc.registry.withDamage
 import org.koremc.registry.withEnchantments
+import org.koremc.registry.DYNAMIC_PROPERTIES
+import org.koremc.registry.SHARPNESS
+import org.koremc.registry.customName
+import org.koremc.registry.dynamicProperties
+import org.koremc.registry.enchantments
+import org.koremc.registry.lore
+import org.koremc.registry.withDynamicProperties
+import org.koremc.plugin.EquipmentSlot
+import org.koremc.plugin.pluginItemOf
+import org.koremc.plugin.stackOf
+import org.koremc.world.DynamicProperties
+import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.put
 import org.koremc.world.BlockPos
 import org.koremc.world.ChunkPos
 import org.koremc.world.DamageCause
@@ -603,6 +617,107 @@ class SessionTest {
         assertTrue(session.moveToWorld(otherWorld("lobby", HashMap())))
         val saved = arenaSaves.getValue(uuid)
         assertEquals(listOf(4, 70, 4, Dimension.NETHER.id), listOf("SpawnX", "SpawnY", "SpawnZ", "SpawnDimension").map(saved::getInt))
+    }
+
+    @Test
+    fun `plugins set a player's health, the most they can have under Health Boost, and their absorption, which the client's told`() {
+        spawn()
+        sent.clear()
+        session.setBaseMaxHealth(40f)
+        assertEquals(40f to 40f, session.baseMaxHealth to session.maxHealth)
+        assertEquals(20f, session.health, "more room doesn't fill it")
+        session.setHealth(35f)
+        session.setAbsorption(6f)
+        val shown = receivedPackets().map { it.toList() }
+        assertTrue(UpdateAttributes(7, listOf(Attribute("minecraft:health", 0f, 40f, 35f, 40f), Attribute("minecraft:absorption", 0f, Float.MAX_VALUE, 6f, 0f))).encode().toList() in shown)
+
+        // Health Boost adds to it, and ending takes the player back to it, not to 20.
+        session.giveEffect(EffectLevel(Effect.HEALTH_BOOST, 0), 100, ambient = false)
+        assertEquals(44f, session.maxHealth)
+        session.setBaseMaxHealth(10f)
+        assertEquals(14f to 14f, session.maxHealth to session.health, "health is cut down to the new most")
+        session.setBaseMaxHealth(null)
+        assertEquals(24f, session.maxHealth)
+
+        session.setHealth(0f)
+        assertTrue(session.dead, "none kills them")
+    }
+
+    @Test
+    fun `an item goes to plugins and back with everything it was, each plugin's properties its own, which clients never see`() {
+        spawn()
+        val enchanted = ItemStack(sword).withEnchantments(listOf(EnchantmentLevel(SHARPNESS, 3))).withCustomName("Old")
+        val first = enchanted.withDynamicProperties(
+            DynamicProperties().apply {
+                set("forge", "kills", JsonPrimitive(5.0))
+                set("other", "secret", JsonPrimitive("hidden"))
+            },
+        )
+        val seen = pluginItemOf(first)
+        assertEquals(listOf("minecraft:iron_sword", "Old"), listOf(seen.typeId, seen.nameTag))
+        assertEquals(mapOf("forge" to mapOf("kills" to JsonPrimitive(5.0)), "other" to mapOf("secret" to JsonPrimitive("hidden"))), seen.properties)
+
+        // The forge plugin renames it, gives it lore and changes its own property: the rest stays as it was.
+        val back = game.items.stackOf(seen.copy(nameTag = "Biter", lore = listOf("Sharp"), properties = mapOf("forge" to mapOf("kills" to JsonPrimitive(6.0)))))
+        assertEquals(listOf(EnchantmentLevel(SHARPNESS, 3)), back.enchantments)
+        assertEquals("Biter", back.customName)
+        assertEquals(listOf("Sharp"), back.lore)
+        assertEquals(mapOf("kills" to JsonPrimitive(6.0)), back.dynamicProperties["forge"])
+        assertEquals(mapOf("secret" to JsonPrimitive("hidden")), back.dynamicProperties["other"])
+
+        session.setItem(4, pluginItemOf(back))
+        assertEquals(back, session.inventory.items[4]?.stack)
+        val slot = receivedPackets().single { it.contentEquals(InventorySlot(4, back, session.inventory.items[4]!!.id).encode()) }
+        assertFalse(String(slot, Charsets.ISO_8859_1).contains(DYNAMIC_PROPERTIES), "the client isn't sent what plugins keep")
+        assertFailsWith<IllegalArgumentException> { game.items.stackOf(PluginItem("minecraft:moon_rock", 1)) }
+    }
+
+    @Test
+    fun `plugins put armour on only where it's worn, read its points, and add items as picking them up does`() {
+        spawn()
+        val boots = pluginItemOf(ItemStack(helmet))
+        assertFalse(session.setEquipment(EquipmentSlot.FEET, boots), "a helmet isn't worn on the feet")
+        assertTrue(session.setEquipment(EquipmentSlot.HEAD, boots))
+        assertEquals("minecraft:leather_helmet", session.equipment(EquipmentSlot.HEAD)?.typeId)
+        assertEquals(1 to 0, session.armour)
+        assertTrue(session.setEquipment(EquipmentSlot.MAINHAND, pluginItemOf(ItemStack(apple, 3))))
+        assertEquals(3, session.inventory.items[session.heldSlot]?.stack?.count)
+
+        assertEquals(0, session.addItem(PluginItem("minecraft:apple", 62)))
+        assertEquals(64, session.inventory.items[session.heldSlot]?.stack?.count, "onto the stack of its kind first")
+    }
+
+    @Test
+    fun `what plugins keep on a player and the most health they can have are saved, and load again`() {
+        spawn()
+        val arenaSaves = HashMap<UUID, NbtMap>()
+        val arena = otherWorld("arena", arenaSaves)
+        val uuid = session.player!!.uuid
+        fun arrive() = repeat(2) {
+            clientSends(playerAction(CHANGE_DIMENSION_ACK, BlockPos(0, 0, 0)))
+            session.tickPortal()
+        }
+        assertTrue(session.moveToWorld(arena))
+        arrive()
+        val home = buildJsonObject {
+            put("x", 1.0)
+            put("y", 2.0)
+            put("z", 3.0)
+        }
+        session.dynamicProperties.set("homes", "home", home)
+        session.setBaseMaxHealth(30f)
+
+        // Leaving the arena saves them there, and the lobby has them new, without either.
+        assertTrue(session.moveToWorld(otherWorld("lobby", HashMap())))
+        arrive()
+        assertEquals(30f, arenaSaves.getValue(uuid).getFloat("KoreMaxHealth"))
+        assertTrue(session.dynamicProperties.isEmpty)
+        assertEquals(20f, session.baseMaxHealth)
+
+        assertTrue(session.moveToWorld(arena))
+        assertEquals(mapOf("home" to home), session.dynamicProperties["homes"])
+        assertEquals(30f, session.baseMaxHealth)
+        assertEquals(30f, session.maxHealth)
     }
 
     @Test
