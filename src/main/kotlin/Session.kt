@@ -1649,6 +1649,13 @@ class Session(
     var spawnPoint: BlockPos? = null
         private set
 
+    /** The dimension [spawnPoint] is in: the one the player was in as it was set. */
+    var spawnPointDimension = Dimension.OVERWORLD
+        private set
+
+    /** Where the player's told their spawn is, for a `/spawnpoint` spot: in its own dimension. */
+    private fun spawnPointShown(pos: BlockPos) = SetSpawnPosition(SetSpawnPosition.PLAYER, pos, pos, spawnPointDimension.id)
+
     /**
      * Blocks the player sees otherwise while a piston moves them through
      * the player, and the block tick by which it's done, when they see them
@@ -6115,7 +6122,7 @@ class Session(
         send(*playerState(), commands.map.availableTo(permission), SetTime(world.time), *weatherNow())
         if (world.scoreboard.all.isNotEmpty()) objectiveNamesChanged()
         tagNamesChanged()
-        spawnPoint?.let { send(SetSpawnPosition(SetSpawnPosition.PLAYER, it)) }
+        spawnPoint?.let { send(spawnPointShown(it)) }
         spawnBed?.let { bed -> send(SetSpawnPosition(SetSpawnPosition.PLAYER, bedStand ?: bed, bed)) }
         spawnAnchor?.let { anchor -> send(SetSpawnPosition(SetSpawnPosition.PLAYER, anchorStand ?: anchor, anchor, Dimension.NETHER.id)) }
         viewers().showSleepers(world)
@@ -6654,7 +6661,7 @@ class Session(
             SetPlayerGameType(gameMode), *playerState(), SetDifficulty(world.difficulty), GameRulesChanged(world.rules.all),
             SetTime(world.time), *weatherNow(), SetSpawnPosition(SetSpawnPosition.WORLD, spawn),
         )
-        spawnPoint?.let { send(SetSpawnPosition(SetSpawnPosition.PLAYER, it)) }
+        spawnPoint?.let { send(spawnPointShown(it)) }
         spawnBed?.let { bed -> send(SetSpawnPosition(SetSpawnPosition.PLAYER, bedStand ?: bed, bed)) }
         spawnAnchor?.let { anchor -> send(SetSpawnPosition(SetSpawnPosition.PLAYER, anchorStand ?: anchor, anchor, Dimension.NETHER.id)) }
         showAllItems()
@@ -6685,6 +6692,7 @@ class Session(
         experience = PlayerExperience()
         tags.clear()
         spawnPoint = null
+        spawnPointDimension = Dimension.OVERWORLD
         spawnBed = null
         bedStand = null
         spawnAnchor = null
@@ -7925,7 +7933,8 @@ class Session(
         val ended = effects.clear()
         if (ended.isNotEmpty()) send(*ended.map { MobEffect(entityId, MobEffect.REMOVE, it) }.toTypedArray(), visibleEffects())
         effectsEnded(ended)
-        send(DeathInfo(message, parameters), Respawn(spawnEyes(), Respawn.SEARCHING_FOR_SPAWN, entityId))
+        val shownSpawn = spawnPointElsewhere()?.second?.let { Vec3(it.x, it.y + PLAYER_EYE_HEIGHT, it.z) } ?: spawnEyes()
+        send(DeathInfo(message, parameters), Respawn(shownSpawn, Respawn.SEARCHING_FOR_SPAWN, entityId))
         schedule(DEAD_BODY_TICKS) { if (dead) bodyGone = true }
         log.debug("{} died: {}", name, message)
     }
@@ -7962,7 +7971,7 @@ class Session(
 
     /** Where the player respawns, at their eyes: the middle of their spawn point, or of the world's spawn. */
     private fun spawnEyes(): Vec3 {
-        // Players respawn in the overworld, wherever they died.
+        // The overworld's spawn for the player, wherever they died: a /spawnpoint spot in another dimension isn't, as [respawnSpot] has it.
         val world = game.overworld.world
         // A bed's spawn stands them up beside it; one found gone is forgotten, and one boxed in kept, the world's spawn taking its place.
         spawnBed?.let { head ->
@@ -7977,9 +7986,28 @@ class Session(
             }
             return world.spawn.let { Vec3(it.x + 0.5f, it.y + PLAYER_EYE_HEIGHT, it.z + 0.5f) }
         }
-        val spawn = spawnPoint ?: world.spawn
+        val spawn = spawnPoint?.takeIf { spawnPointDimension == Dimension.OVERWORLD } ?: world.spawn
         return Vec3(spawn.x + 0.5f, spawn.y + PLAYER_EYE_HEIGHT, spawn.z + 0.5f)
     }
+
+    /**
+     * Where the player's `/spawnpoint` spot has them respawn, by their feet,
+     * if it's in a dimension other than the overworld that the world has.
+     */
+    private fun spawnPointElsewhere(): Pair<Dimension, Vec3>? {
+        val spot = spawnPoint ?: return null
+        if (spawnPointDimension == Dimension.OVERWORLD || game.overworld.inside(spawnPointDimension) == null) return null
+        return spawnPointDimension to Vec3(spot.x + 0.5f, spot.y.toFloat(), spot.z + 0.5f)
+    }
+
+    /**
+     * Where the player respawns, and in which dimension, by their feet: at
+     * their respawn anchor in the Nether, if it works, which takes a charge,
+     * at their `/spawnpoint` spot in the dimension it was set in, or else in
+     * the overworld, at their bed or the world's spawn.
+     */
+    private fun respawnSpot(): Pair<Dimension, Vec3> =
+        anchorFeet()?.let { Dimension.NETHER to it } ?: spawnPointElsewhere() ?: spawnEyes().let { Dimension.OVERWORLD to Vec3(it.x, it.y - PLAYER_EYE_HEIGHT, it.z) }
 
     /**
      * Where the player respawns at their respawn anchor, by their feet, if
@@ -8023,14 +8051,18 @@ class Session(
         bedMessage("tile.respawn_anchor.respawnSet")
     }
 
-    /** Sets where the player respawns, as `/spawnpoint` does, or, for null, back to the world's spawn. */
+    /**
+     * Sets where the player respawns, as `/spawnpoint` does, in the
+     * dimension they're in, or, for null, back to the world's spawn.
+     */
     fun setSpawnPoint(pos: BlockPos?) {
         spawnPoint = pos
+        spawnPointDimension = if (pos != null) world.dimension else Dimension.OVERWORLD
         spawnBed = null
         bedStand = null
         spawnAnchor = null
         anchorStand = null
-        tell(SetSpawnPosition(SetSpawnPosition.PLAYER, pos ?: world.spawn))
+        tell(pos?.let(::spawnPointShown) ?: SetSpawnPosition(SetSpawnPosition.PLAYER, game.overworld.world.spawn))
     }
 
     /** Sends the client [packets], if it's in the game, as commands show players titles and sounds, and where spawns are. */
@@ -8050,8 +8082,8 @@ class Session(
         vitals.reset()
         hunger.reset()
         breathing = true
-        // A respawn anchor's spawn is in the Nether, wherever they died; without one that works, the overworld's.
-        val (home, feet) = anchorFeet()?.let { Dimension.NETHER to it } ?: spawnEyes().let { Dimension.OVERWORLD to Vec3(it.x, it.y - PLAYER_EYE_HEIGHT, it.z) }
+        // A respawn anchor's spawn is in the Nether, wherever they died, and a /spawnpoint spot's in its own dimension; without either, the overworld's.
+        val (home, feet) = respawnSpot()
         val eyes = Vec3(feet.x, feet.y + PLAYER_EYE_HEIGHT, feet.z)
         send(Respawn(eyes, Respawn.READY_TO_SPAWN, entityId), *playerState())
         if (world.dimension != home) {
@@ -8183,7 +8215,7 @@ class Session(
             .putList("EnderChestInventory", NbtType.COMPOUND, listed(enderChest))
             .putInt("PlayerLevel", experience.level)
             .putFloat("PlayerLevelProgress", experience.progress)
-            .apply { spawnPoint?.let { putInt("SpawnX", it.x).putInt("SpawnY", it.y).putInt("SpawnZ", it.z) } }
+            .apply { spawnPoint?.let { putInt("SpawnX", it.x).putInt("SpawnY", it.y).putInt("SpawnZ", it.z).putInt("SpawnDimension", spawnPointDimension.id) } }
             .apply {
                 spawnBed?.let { bed ->
                     val stand = bedStand ?: bed
@@ -8281,6 +8313,7 @@ class Session(
             }
         } else if (listOf("SpawnX", "SpawnY", "SpawnZ").all(data::containsKey)) {
             spawnPoint = BlockPos(data.getInt("SpawnX"), data.getInt("SpawnY"), data.getInt("SpawnZ"))
+            spawnPointDimension = Dimension.of(data.getInt("SpawnDimension", Dimension.OVERWORLD.id)) ?: Dimension.OVERWORLD
         }
         restoreEffects(data.getList("ActiveEffects", NbtType.COMPOUND, emptyList()))
         sinceRest = data.getInt("TimeSinceRest", 0).coerceAtLeast(0)
@@ -8352,8 +8385,9 @@ class Session(
         wake()
         // A player who leaves dead comes back as if they'd respawned.
         if (dead) {
-            game = game.overworld
-            position = spawnEyes()
+            val (home, feet) = spawnPointElsewhere() ?: (Dimension.OVERWORLD to spawnEyes().let { Vec3(it.x, it.y - PLAYER_EYE_HEIGHT, it.z) })
+            game = game.overworld.inside(home) ?: game.overworld
+            position = Vec3(feet.x, feet.y + PLAYER_EYE_HEIGHT, feet.z)
             vitals.reset()
             hunger.reset()
         }

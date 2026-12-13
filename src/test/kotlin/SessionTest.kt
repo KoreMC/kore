@@ -74,6 +74,7 @@ import org.koremc.protocol.RecordStarted
 import org.koremc.protocol.RemoveActor
 import org.koremc.protocol.ResourcePackStack
 import org.koremc.protocol.Respawn
+import org.koremc.protocol.SetSpawnPosition
 import org.koremc.protocol.SetActorData
 import org.koremc.protocol.SetTime
 import org.koremc.protocol.ShowEquipment
@@ -544,6 +545,64 @@ class SessionTest {
         assertTrue(session.world === end)
         val platform = Vec3(0.5f, 1f, 0.5f)
         assertEquals(listOf("going OVERWORLD to THE_END at $platform by Portal", "going OVERWORLD to THE_END at $platform by Portal", "went to THE_END"), heard)
+    }
+
+    @Test
+    fun `a spawn point set in the End has the player respawn in the End, whether they die there or in the overworld`() {
+        spawn()
+        session.changeDimension(Dimension.THE_END, Vec3(0.5f, 1f, 0.5f))
+        session.tickPortal()
+        sent.clear()
+
+        session.setSpawnPoint(BlockPos(3, 1, 3))
+        assertEquals(Dimension.THE_END, session.spawnPointDimension)
+        assertTrue(receivedPackets().any { it.contentEquals(SetSpawnPosition(SetSpawnPosition.PLAYER, BlockPos(3, 1, 3), BlockPos(3, 1, 3), Dimension.THE_END.id).encode()) })
+
+        // Dying in the End, they respawn there.
+        val ready = ByteBufUtil.getBytes(Unpooled.buffer().writeVarUInt(45).writeZero(12).writeByte(Respawn.CLIENT_READY_TO_SPAWN).writeVarULong(7))
+        assertTrue(session.kill())
+        clientSends(ready)
+        assertSame(end, session.world)
+        assertEquals(Vec3(3.5f, 1f + PLAYER_EYE_HEIGHT, 3.5f), session.position)
+
+        // Dying in the overworld, they're taken to the End once they've respawned.
+        session.changeDimension(Dimension.OVERWORLD, Vec3(0.5f, -63f, 0.5f))
+        session.tickPortal()
+        assertSame(world, session.world)
+        assertTrue(session.kill())
+        clientSends(ready)
+        repeat(30) { session.tickPortal() }
+        assertSame(end, session.world)
+        assertNear(Vec3(3.5f, 1f, 3.5f), session.feet)
+
+        // Cleared, they respawn at the world's spawn, in the overworld.
+        session.setSpawnPoint(null)
+        assertEquals(Dimension.OVERWORLD, session.spawnPointDimension)
+    }
+
+    @Test
+    fun `a spawn point is saved with its dimension, and loads in it`() {
+        spawn()
+        val arenaSaves = HashMap<UUID, NbtMap>()
+        val arena = otherWorld("arena", arenaSaves)
+        val uuid = session.player!!.uuid
+        arenaSaves[uuid] = NbtMap.builder()
+            .putString("KoreWorld", "arena").putList("Pos", NbtType.FLOAT, listOf(3.5f, -61.38f, 3.5f)).putInt("DimensionId", 0)
+            .putInt("SpawnX", 4).putInt("SpawnY", 70).putInt("SpawnZ", 4).putInt("SpawnDimension", Dimension.NETHER.id)
+            .build()
+
+        assertTrue(session.moveToWorld(arena))
+        assertEquals(BlockPos(4, 70, 4), session.spawnPoint)
+        assertEquals(Dimension.NETHER, session.spawnPointDimension)
+        repeat(2) {
+            clientSends(playerAction(CHANGE_DIMENSION_ACK, BlockPos(0, 0, 0)))
+            session.tickPortal()
+        }
+
+        // Leaving the arena saves it there as it was.
+        assertTrue(session.moveToWorld(otherWorld("lobby", HashMap())))
+        val saved = arenaSaves.getValue(uuid)
+        assertEquals(listOf(4, 70, 4, Dimension.NETHER.id), listOf("SpawnX", "SpawnY", "SpawnZ", "SpawnDimension").map(saved::getInt))
     }
 
     @Test
