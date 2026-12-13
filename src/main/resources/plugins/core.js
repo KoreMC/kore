@@ -362,6 +362,105 @@
         }
     }
 
+    /** A biome, as Script API's `BiomeType`: its identifier, and its tags, like `forest` or `cold`. */
+    class BiomeType {
+        #tags;
+
+        constructor(key, id, tags) {
+            made(key);
+            this.id = id;
+            this.#tags = Object.freeze([...tags]);
+            Object.freeze(this);
+        }
+
+        getTags() {
+            return [...this.#tags];
+        }
+
+        /** Whether it has every one of [tags]. */
+        hasTags(tags) {
+            if (!Array.isArray(tags)) throw new TypeError("hasTags takes a list of tags");
+            return tags.every((tag) => this.#tags.includes(tag));
+        }
+    }
+
+    /** An effect, as Script API's `EffectType`. */
+    class EffectType {
+        #id;
+
+        constructor(key, id) {
+            made(key);
+            this.#id = id;
+            Object.freeze(this);
+        }
+
+        /** Its identifier, like `minecraft:speed`. */
+        getName() {
+            return this.#id;
+        }
+    }
+
+    /** An enchantment, as Script API's `EnchantmentType`: its identifier, and the highest level it goes to. */
+    class EnchantmentType {
+        constructor(key, id, maxLevel) {
+            made(key);
+            this.id = id;
+            this.maxLevel = maxLevel;
+            Object.freeze(this);
+        }
+    }
+
+    /** A dimension, as Script API's `DimensionType`. */
+    class DimensionType {
+        constructor(key, typeId) {
+            made(key);
+            this.typeId = typeId;
+            Object.freeze(this);
+        }
+    }
+
+    // What the server has of each kind, asked once: it doesn't change as it runs.
+    let types;
+    function serverTypes() {
+        types ??= call("types");
+        return types;
+    }
+
+    /** [identifier], with `minecraft:` if it has no namespace. */
+    function namespaced(identifier, what) {
+        if (typeof identifier !== "string") throw new TypeError(`${what} is named by text`);
+        return identifier.includes(":") ? identifier : `minecraft:${identifier}`;
+    }
+
+    /**
+     * A registry of a kind of thing the server has, as Script API's `BlockTypes` and the rest are: [list] gives
+     * every identifier of it, and [make] the class for one.
+     */
+    function registry(what, list, make) {
+        const cache = new Map();
+        const one = (id) => {
+            if (!cache.has(id)) cache.set(id, make(id));
+            return cache.get(id);
+        };
+        return {
+            get(identifier) {
+                const id = namespaced(identifier, what);
+                return list().includes(id) ? one(id) : undefined;
+            },
+            getAll() {
+                return list().map(one);
+            },
+        };
+    }
+
+    const BiomeTypes = Object.freeze(registry("A biome", () => Object.keys(serverTypes().biomes), (id) => new BiomeType(making, id, serverTypes().biomes[id])));
+    const BlockTypes = Object.freeze(registry("A block", () => serverTypes().blocks, (id) => new BlockType(making, id)));
+    const ItemTypes = Object.freeze(registry("An item", () => serverTypes().items, (id) => new ItemType(making, id)));
+    const EntityTypes = Object.freeze(registry("An entity", () => serverTypes().entities, (id) => new EntityType(making, id)));
+    const EffectTypes = Object.freeze(registry("An effect", () => serverTypes().effects, (id) => new EffectType(making, id)));
+    const EnchantmentTypes = Object.freeze(registry("An enchantment", () => Object.keys(serverTypes().enchantments), (id) => new EnchantmentType(making, id, serverTypes().enchantments[id])));
+    const DimensionTypes = Object.freeze(registry("A dimension", () => serverTypes().dimensions, (id) => new DimensionType(making, id)));
+
     // Whose dynamic properties on an item are this plugin's.
     const PLUGIN = host.plugin;
 
@@ -2258,6 +2357,7 @@
         Container, ContainerSlot, EntityAbsorptionComponent, EntityAttributeComponent, EntityEquippableComponent, EntityHealthComponent, EntityInventoryComponent,
         BossBar, EntityComponent, EntityFlightComponent, Scoreboard, ScoreboardIdentity, ScoreboardObjective, ScreenDisplay, Sidebar,
         Block, BlockPermutation, BlockType, Dimension, Effect, EntityType, ItemStack, ItemType, Player, World, WorldEventSignal,
+        BiomeType, BiomeTypes, BlockTypes, DimensionType, DimensionTypes, EffectType, EffectTypes, EnchantmentType, EnchantmentTypes, EntityTypes, ItemTypes,
         CommandError, CommandRegistry,
         StartupBeforeEventSignal, StartupEvent, System, SystemBeforeEvents, WorldRegistry,
         ArgumentOutOfBoundsError, InvalidBossBarError, InvalidEntityError, InvalidSidebarError, LocationOutOfWorldBoundariesError,

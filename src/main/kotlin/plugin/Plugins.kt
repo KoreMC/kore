@@ -52,6 +52,9 @@ const val CORE_MODULE = "@kore-bds/core"
 /** The module plugins import what administers the server from: who may join, so far. */
 const val ADMIN_MODULE = "@kore-bds/admin"
 
+/** The module plugins import the game's identifiers from: its biomes, blocks, items and the rest. */
+const val VANILLA_DATA_MODULE = "@kore-bds/vanilla-data"
+
 /** The file in each plugin's folder that says what it is. */
 const val PLUGIN_MANIFEST = "plugin.json"
 
@@ -163,6 +166,9 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
     private val modules = HashMap<Path, Value>()
     private val core: Value
     private val admin: Value
+
+    /** The game's identifiers, made only for a plugin that imports them, as they're many. */
+    private val vanillaData: Value by lazy { context.eval(Source.newBuilder("js", resource("vanilla-data.js"), "kore-vanilla-data.js").build()) }
     private val joiner: Value
     private val fireStartup: Value
     private val commandRunner: Value
@@ -395,7 +401,7 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
 
     /**
      * The exports of the module [specifier] names, from a module in [from]:
-     * [CORE_MODULE], or a file of the plugin's own, by a path relative to the
+     * [CORE_MODULE], [ADMIN_MODULE], [VANILLA_DATA_MODULE], or a file of the plugin's own, by a path relative to the
      * module, with or without its extension, or a folder's index. A module
      * runs once, the first time it's asked for. Nothing outside the plugin's
      * folder can be.
@@ -403,8 +409,9 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
     private fun require(from: Path, specifier: String): Value {
         if (specifier == CORE_MODULE) return core
         if (specifier == ADMIN_MODULE) return admin
+        if (specifier == VANILLA_DATA_MODULE) return vanillaData
         if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
-            thrower.execute("Cannot find module \"$specifier\": a plugin can import $CORE_MODULE and $ADMIN_MODULE, and its own files, by their paths from where they're imported")
+            thrower.execute("Cannot find module \"$specifier\": a plugin can import $CORE_MODULE, $ADMIN_MODULE and $VANILLA_DATA_MODULE, and its own files, by their paths from where they're imported")
         }
         val file = resolve(from.resolve(specifier).normalize())
             ?: thrower.execute("Cannot find module \"$specifier\" from ${folder.relativize(from).toString().ifEmpty { "the plugin's folder" }}").let { error("unreachable") }

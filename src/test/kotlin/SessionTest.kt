@@ -721,6 +721,18 @@ class SessionTest {
     }
 
     @Test
+    fun `plugins' registries list what the world has, each by its identifier with minecraft, a biome with its tags`() {
+        val desert = BiomeDefinitionList(listOf(BiomeDefinition("desert", null, 2f, 0f, 0f, 0.125f, 0.05f, 0, rain = false, listOf("desert", "warm"))))
+        val types = pluginTypesOf(GameData(world, listOf(itemRegistry, desert), blockDefinitions, creative, mining, game.drops, game.items))
+        assertEquals(mapOf("minecraft:desert" to listOf("desert", "warm")), types.biomes)
+        assertTrue(stone.name in types.blocks)
+        assertTrue(apple.name in types.items)
+        assertTrue("minecraft:cow" in types.entities && "minecraft:player" in types.entities)
+        assertTrue("minecraft:speed" in types.effects)
+        assertEquals(listOf("minecraft:overworld", "minecraft:nether", "minecraft:the_end"), types.dimensions)
+    }
+
+    @Test
     fun `a charged respawn anchor used in the Nether sets the player's spawn there, which the client hears is the Nether's`() {
         spawn()
         session.changeDimension(Dimension.NETHER, Vec3(0.5f, -63f, 0.5f))

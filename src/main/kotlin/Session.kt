@@ -120,6 +120,7 @@ import org.koremc.plugin.NOT_ALLOWED_TO_JOIN
 import org.koremc.plugin.BlockClick
 import org.koremc.plugin.PluginItem
 import org.koremc.plugin.EquipmentSlot
+import org.koremc.plugin.PluginTypes
 import org.koremc.plugin.pluginItemOf
 import org.koremc.plugin.stackOf
 import org.koremc.world.DynamicProperties
@@ -305,6 +306,7 @@ import org.koremc.world.ramMob
 import org.koremc.world.DamageCause
 import org.koremc.world.Dispenser
 import org.koremc.world.EFFECT_KINDS
+import org.koremc.protocol.BiomeDefinitionList
 import org.koremc.world.EGG_ENTITY
 import org.koremc.world.EMPTY_MAP
 import org.koremc.world.ENCHANTED_HIT_PARTICLES
@@ -887,6 +889,21 @@ private const val TIME_SYNC_TICKS = 20
 private val ARMOUR_PIECES = listOf("_helmet", "_chestplate", "_leggings", "_boots")
 
 private const val ELYTRA = "minecraft:elytra"
+
+/**
+ * What [home] has of each kind, for plugins' `BiomeTypes`, `BlockTypes` and
+ * the rest, each by its identifier, with `minecraft:`.
+ */
+internal fun pluginTypesOf(home: GameData) = PluginTypes(
+    biomes = home.definitions.filterIsInstance<BiomeDefinitionList>().firstOrNull()?.biomes.orEmpty().associate { (if (':' in it.name) it.name else "minecraft:${it.name}") to it.tags },
+    blocks = home.world.blocks.states.map { it.name }.distinct().sorted(),
+    items = home.items.names.sorted(),
+    // What /summon makes, and players.
+    entities = (MobKind.entries.map { it.commandName } + "minecraft:player").distinct().sorted(),
+    effects = EFFECT_KINDS.map { "minecraft:${it.name}" },
+    enchantments = home.enchantments.all.associate { "minecraft:${it.name}" to it.maxLevel },
+    dimensions = Dimension.entries.map { "minecraft:${it.title}" },
+)
 
 /** Where a player's save keeps the most health a plugin let them have, without Health Boost, if it isn't 20. */
 private const val BASE_MAX_HEALTH = "KoreMaxHealth"
@@ -10044,6 +10061,8 @@ class Sessions(
 
         override fun maxAmountOf(typeId: String): Int? = home.items[typeId]?.maxStackSize
 
+        override val types: PluginTypes by lazy { pluginTypesOf(home) }
+
         override val worldNames: List<String> get() = worlds.keys.toList()
 
         override fun moveToWorld(player: PluginPlayer, name: String): Boolean {
@@ -10094,6 +10113,8 @@ class Sessions(
     override val dynamicProperties: DynamicProperties get() = firstServer.dynamicProperties
 
     override fun maxAmountOf(typeId: String): Int? = firstServer.maxAmountOf(typeId)
+
+    override val types: PluginTypes get() = firstServer.types
 
     init {
         // Players see what changes on their world's scoreboard as it does.

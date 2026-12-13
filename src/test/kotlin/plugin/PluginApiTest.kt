@@ -206,6 +206,16 @@ private class FakeServer(override val players: MutableList<PluginPlayer>) : Plug
     override val dynamicProperties = DynamicProperties()
 
     override fun maxAmountOf(typeId: String) = fakeMaxAmount(typeId)
+
+    override val types = PluginTypes(
+        biomes = mapOf("minecraft:plains" to listOf("overworld", "plains"), "minecraft:desert" to listOf("overworld", "desert", "warm")),
+        blocks = listOf("minecraft:dirt", "minecraft:stone"),
+        items = listOf("minecraft:apple", "minecraft:diamond_sword"),
+        entities = listOf("minecraft:cow", "minecraft:player"),
+        effects = listOf("minecraft:speed"),
+        enchantments = mapOf("minecraft:sharpness" to 5),
+        dimensions = listOf("minecraft:overworld", "minecraft:nether", "minecraft:the_end"),
+    )
     val told = mutableListOf<Text>()
     val ran = mutableListOf<String>()
 
@@ -1559,6 +1569,34 @@ class PluginApiTest {
         val owned = mapOf("keeper" to mapOf("owner" to JsonPrimitive("Steve")), "other" to mapOf("secret" to JsonPrimitive(1.0)))
         plugins.usedItem(steve, PluginItem("minecraft:apple", 1, properties = owned))
         assertEquals(listOf("keeper sees owner Steve", "snoop sees "), told().takeLast(2))
+    }
+
+    @Test
+    fun `plugins import the game's identifiers from vanilla-data, and look up what the server has by Script API's registries`() {
+        val plugins = load(
+            "types" to """
+                import { BiomeType, BiomeTypes, BlockTypes, DimensionTypes, EffectTypes, EnchantmentTypes, EntityTypes, ItemType, ItemTypes, world } from '@kore-bds/core';
+                import { MinecraftBiomeTypes, MinecraftEntityTypes, MinecraftItemTypes } from '@kore-bds/vanilla-data';
+                world.afterEvents.playerSpawn.subscribe(() => {
+                    const plains = BiomeTypes.get(MinecraftBiomeTypes.Plains);
+                    const said = [MinecraftBiomeTypes.Plains, MinecraftItemTypes.MusicDisc11, MinecraftEntityTypes.Cow, Object.isFrozen(MinecraftItemTypes)];
+                    said.push(plains instanceof BiomeType, plains.id, plains.getTags().join('/'), plains.hasTags(['plains', 'overworld']), plains.hasTags(['warm']), BiomeTypes.get('plains') === plains);
+                    said.push(BiomeTypes.getAll().map((biome) => biome.id).join('/'), BlockTypes.get('stone')?.id, BlockTypes.get('moon_rock') === undefined, BlockTypes.getAll().length);
+                    said.push(ItemTypes.get(MinecraftItemTypes.DiamondSword) instanceof ItemType, ItemTypes.get(MinecraftItemTypes.Stick) === undefined, EntityTypes.get('cow')?.id);
+                    said.push(EffectTypes.get('speed')?.getName(), EnchantmentTypes.get('sharpness')?.maxLevel, DimensionTypes.getAll().map((dimension) => dimension.typeId).join('/'));
+                    world.sendMessage(said.join(' '));
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+
+        assertEquals(
+            "minecraft:plains minecraft:music_disc_11 minecraft:cow true true minecraft:plains overworld/plains true false true " +
+                "minecraft:plains/minecraft:desert minecraft:stone true 2 true true minecraft:cow minecraft:speed 5 " +
+                "minecraft:overworld/minecraft:nether/minecraft:the_end",
+            told().single(),
+        )
     }
 
     @Test

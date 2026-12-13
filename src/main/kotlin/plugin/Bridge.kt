@@ -424,6 +424,17 @@ internal class PluginOps(private val plugin: String, private val server: () -> P
             "world.properties" -> properties(server.dynamicProperties)
             "world.setProperty" -> server.dynamicProperties.set(plugin, text(0), property(1)).let { JsonNull }
             "world.clearProperties" -> server.dynamicProperties.clear(plugin).let { JsonNull }
+            "types" -> server.types.let { types ->
+                buildJsonObject {
+                    put("biomes", JsonObject(types.biomes.mapValues { (_, tags) -> JsonArray(tags.map(::JsonPrimitive)) }))
+                    put("blocks", JsonArray(types.blocks.map(::JsonPrimitive)))
+                    put("items", JsonArray(types.items.map(::JsonPrimitive)))
+                    put("entities", JsonArray(types.entities.map(::JsonPrimitive)))
+                    put("effects", JsonArray(types.effects.map(::JsonPrimitive)))
+                    put("enchantments", JsonObject(types.enchantments.mapValues { (_, level) -> JsonPrimitive(level) }))
+                    put("dimensions", JsonArray(types.dimensions.map(::JsonPrimitive)))
+                }
+            }
             "item.maxAmount" -> JsonPrimitive(server.maxAmountOf(text(0)) ?: throw CallFailure("TypeError", "There's no item called ${text(0)}"))
             else -> throw IllegalArgumentException("Kore has no $op")
         }

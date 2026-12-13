@@ -233,6 +233,16 @@ player.getDynamicProperty('home'); // { x, y, z }, or undefined
 
 An item's go wherever it's put, and save with it; clients are never sent them.
 
+What the server has of each kind comes from Script API's registries: `BiomeTypes`, `BlockTypes`, `ItemTypes`, `EntityTypes`, `EffectTypes`, `EnchantmentTypes` and `DimensionTypes`, each with `get(identifier)`, with or without `minecraft:`, and `getAll()`. A biome has its tags, and an enchantment its highest level. Kore's entities are the mobs `/summon` makes, and players. The game's identifiers, for your editor to complete, are [`@kore-bds/vanilla-data`](https://www.npmjs.com/package/@kore-bds/vanilla-data)'s:
+
+```ts
+import { BiomeTypes, ItemTypes } from '@kore-bds/core';
+import { MinecraftBiomeTypes } from '@kore-bds/vanilla-data';
+
+ItemTypes.get(typed) ?? player.sendMessage(`There's no item called ${typed}`);
+BiomeTypes.get(MinecraftBiomeTypes.Desert)?.hasTags(['desert', 'overworld']); // true
+```
+
 Messages are text, or rawtext as `/tellraw` writes it: `{ rawtext: [{ text: 'Hi ' }, { translate: 'item.diamond.name' }] }`.
 
 ## Timers

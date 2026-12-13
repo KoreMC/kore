@@ -252,7 +252,25 @@ interface PluginServer {
 
     /** The most of the item called [typeId] a stack holds, or null if there's no such item. */
     fun maxAmountOf(typeId: String): Int? = 64
+
+    /** What the server has of each kind, for Script API's `BiomeTypes`, `BlockTypes` and the rest. */
+    val types: PluginTypes get() = PluginTypes()
 }
+
+/**
+ * What a server has of each kind, by identifier, like `minecraft:stone`:
+ * its biomes, with their tags, blocks, items, the entities it can summon,
+ * effects, enchantments, with the highest level of each, and dimensions.
+ */
+data class PluginTypes(
+    val biomes: Map<String, List<String>> = emptyMap(),
+    val blocks: List<String> = emptyList(),
+    val items: List<String> = emptyList(),
+    val entities: List<String> = emptyList(),
+    val effects: List<String> = emptyList(),
+    val enchantments: Map<String, Int> = emptyMap(),
+    val dimensions: List<String> = emptyList(),
+)
 
 /**
  * An item as plugins see it: its [typeId], how many, the name it was

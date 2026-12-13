@@ -1,0 +1,28 @@
+{
+	"name": "@kore-bds/vanilla-data",
+	"description": "The identifiers of Minecraft's biomes, blocks, items, entities, effects and more, for Kore plugins, as Mojang's @minecraft/vanilla-data",
+	"version": "26.70.0",
+	"types": "./index.d.ts",
+	"repository": {
+		"type": "git",
+		"url": "git+https://github.com/KoreMC/kore.git",
+		"directory": "packages/@kore-bds/vanilla-data"
+	},
+	"homepage": "https://github.com/KoreMC/kore/tree/main/packages/@kore-bds/vanilla-data#readme",
+	"files": [
+		"index.d.ts",
+		"README.md"
+	],
+	"keywords": [
+		"kore",
+		"minecraft",
+		"bedrock",
+		"plugins",
+		"script-api",
+		"vanilla-data"
+	],
+	"publishConfig": {
+		"access": "public"
+	},
+	"license": "MIT"
+}

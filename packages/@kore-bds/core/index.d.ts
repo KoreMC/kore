@@ -996,6 +996,214 @@ export class EntityType {
 }
 
 /**
+ * A biome, as Script API's `BiomeType`.
+ */
+export class BiomeType {
+    private constructor();
+    /**
+     * @remarks
+     * Its identifier, like `minecraft:plains`.
+     */
+    readonly id: string;
+    /**
+     * @remarks
+     * Its tags, like `forest`, `cold` or `overworld`.
+     */
+    getTags(): string[];
+    /**
+     * @remarks
+     * Whether it has every one of `tags`.
+     *
+     * @throws `TypeError`
+     * For anything but a list.
+     */
+    hasTags(tags: string[]): boolean;
+}
+
+/**
+ * An effect, as Script API's `EffectType`.
+ */
+export class EffectType {
+    private constructor();
+    /**
+     * @remarks
+     * Its identifier, like `minecraft:speed`.
+     */
+    getName(): string;
+}
+
+/**
+ * An enchantment, as Script API's `EnchantmentType`.
+ */
+export class EnchantmentType {
+    private constructor();
+    /**
+     * @remarks
+     * Its identifier, like `minecraft:sharpness`.
+     */
+    readonly id: string;
+    /**
+     * @remarks
+     * The highest level it goes to in the game, like 5 for Sharpness.
+     */
+    readonly maxLevel: number;
+}
+
+/**
+ * A dimension, as Script API's `DimensionType`.
+ */
+export class DimensionType {
+    private constructor();
+    /**
+     * @remarks
+     * Its identifier, like `minecraft:overworld`.
+     */
+    readonly typeId: string;
+}
+
+/**
+ * The biomes the server has, as Script API's `BiomeTypes`. Like the rest
+ * of these registries, it reaches the server, so it throws at startup,
+ * before the world opens. The game's identifiers, to complete in your
+ * editor, are `@kore-bds/vanilla-data`'s.
+ */
+export class BiomeTypes {
+    private constructor();
+    /**
+     * @remarks
+     * The biome `typeName` names, with or without `minecraft:`, or undefined
+     * if the server has none such.
+     *
+     * @example
+     * ```ts
+     * BiomeTypes.get('plains')?.hasTags(['plains']); // true
+     * ```
+     */
+    static get(typeName: string): BiomeType | undefined;
+    /**
+     * @remarks
+     * Every biome the server has.
+     */
+    static getAll(): BiomeType[];
+}
+
+/**
+ * The blocks the server has, as Script API's `BlockTypes`.
+ */
+export class BlockTypes {
+    private constructor();
+    /**
+     * @remarks
+     * The block `typeName` names, with or without `minecraft:`, or undefined
+     * if the server has none such.
+     */
+    static get(typeName: string): BlockType | undefined;
+    /**
+     * @remarks
+     * Every block the server has.
+     */
+    static getAll(): BlockType[];
+}
+
+/**
+ * The items the server has, as Script API's `ItemTypes`.
+ */
+export class ItemTypes {
+    private constructor();
+    /**
+     * @remarks
+     * The item `itemId` names, with or without `minecraft:`, or undefined if
+     * the server has none such.
+     *
+     * @example
+     * ```ts
+     * // Whether a name a player typed is an item.
+     * if (!ItemTypes.get(typed)) player.sendMessage(`There's no item called ${typed}`);
+     * ```
+     */
+    static get(itemId: string): ItemType | undefined;
+    /**
+     * @remarks
+     * Every item the server has.
+     */
+    static getAll(): ItemType[];
+}
+
+/**
+ * The entities the server has, as Script API's `EntityTypes`: Kore's are
+ * the mobs `/summon` makes, and players.
+ */
+export class EntityTypes {
+    private constructor();
+    /**
+     * @remarks
+     * The entity `identifier` names, with or without `minecraft:`, or
+     * undefined if the server has none such.
+     */
+    static get(identifier: string): EntityType | undefined;
+    /**
+     * @remarks
+     * Every entity the server has.
+     */
+    static getAll(): EntityType[];
+}
+
+/**
+ * The effects the server has, as Script API's `EffectTypes`.
+ */
+export class EffectTypes {
+    private constructor();
+    /**
+     * @remarks
+     * The effect `identifier` names, with or without `minecraft:`, or
+     * undefined if the server has none such.
+     */
+    static get(identifier: string): EffectType | undefined;
+    /**
+     * @remarks
+     * Every effect the server has.
+     */
+    static getAll(): EffectType[];
+}
+
+/**
+ * The enchantments the server has, as Script API's `EnchantmentTypes`.
+ */
+export class EnchantmentTypes {
+    private constructor();
+    /**
+     * @remarks
+     * The enchantment `enchantmentId` names, with or without `minecraft:`,
+     * or undefined if the server has none such.
+     */
+    static get(enchantmentId: string): EnchantmentType | undefined;
+    /**
+     * @remarks
+     * Every enchantment the server has.
+     */
+    static getAll(): EnchantmentType[];
+}
+
+/**
+ * The dimensions there are, as Script API's `DimensionTypes`: the
+ * overworld, the Nether and the End.
+ */
+export class DimensionTypes {
+    private constructor();
+    /**
+     * @remarks
+     * The dimension `dimensionTypeId` names, with or without `minecraft:`,
+     * or undefined for none such.
+     */
+    static get(dimensionTypeId: string): DimensionType | undefined;
+    /**
+     * @remarks
+     * Every dimension there is.
+     */
+    static getAll(): DimensionType[];
+}
+
+/**
  * An effect given to a player, as Script API's `Effect`.
  */
 export class Effect {
