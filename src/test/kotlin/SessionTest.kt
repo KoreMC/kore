@@ -242,6 +242,7 @@ private const val HELMET_ITEM = 338
 private const val ZOMBIE_HEAD_ITEM = 339
 private const val APPLE_ITEM = 257
 private const val FIREWORK_ITEM = 529
+private const val ELYTRA_ITEM = 607
 private const val HORIZONTAL_COLLISION = 49
 
 /** Swapping hands, with Off-hand Parity: the input flag, and the player action. */
@@ -374,6 +375,7 @@ class SessionTest {
     private val zombieHeadItem = ItemDefinition("minecraft:zombie_head", ZOMBIE_HEAD_ITEM, componentBased = false, ItemVersion.NONE)
     private val apple = ItemDefinition("minecraft:apple", APPLE_ITEM, componentBased = false, ItemVersion.NONE, food = Food(4, 0.3f))
     private val rocket = ItemDefinition("minecraft:firework_rocket", FIREWORK_ITEM, componentBased = false, ItemVersion.NONE)
+    private val elytra = ItemDefinition("minecraft:elytra", ELYTRA_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1, maxDurability = 432)
     private val stew = ItemDefinition("minecraft:mushroom_stew", STEW_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1, food = Food(6, 0.6f, leaves = "minecraft:bowl"))
     private val bowl = ItemDefinition("minecraft:bowl", BOWL_ITEM, componentBased = false, ItemVersion.NONE)
     private val potion = ItemDefinition(
@@ -408,7 +410,7 @@ class SessionTest {
     private val mining = mapOf(stone.name to Mining(1.5, ToolKind.PICKAXE, harvestTier = 0))
     private val game = GameData(
         world, listOf(itemRegistry, biomes), blockDefinitions, creative, mining, Drops(creative.items.map { it.stack.item }, creative, palette),
-        ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + rocket + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg + nameTag + oakBoat + oakChestBoat + paintingItem + minecartItem, creative, palette),
+        ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + rocket + elytra + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg + nameTag + oakBoat + oakChestBoat + paintingItem + minecartItem, creative, palette),
         others = mapOf(Dimension.NETHER to nether, Dimension.THE_END to end),
     )
     private val session: Session by lazy {
@@ -2531,6 +2533,29 @@ class SessionTest {
         clientSends(useInAir(slot = 0, held = FIREWORK_ITEM, legacyRequestId = 0, hand = 1))
         assertEquals(1, session.inventory.offhand[0]?.stack?.count, "the off-hand's rocket used up")
         assertEquals(1, session.heldStack?.count)
+    }
+
+    @Test
+    fun `an elytra wears a use every second of gliding, but not in creative, and stops at its last`() {
+        spawn()
+        session.inventory.armour[1] = SlotStack(ItemStack(elytra), 900)
+        clientSends(playerAuthInput(Vec3(0.5f, -50f, 0.5f), inputs = listOf(START_GLIDING)))
+
+        repeat(19) { session.tickHealth() }
+        assertEquals(0, session.inventory.armour[1]?.stack?.damage)
+        session.tickHealth()
+        assertEquals(1, session.inventory.armour[1]?.stack?.damage)
+        repeat(40) { session.tickHealth() }
+        assertEquals(3, session.inventory.armour[1]?.stack?.damage)
+
+        session.inventory.armour[1] = SlotStack(ItemStack(elytra).withDamage(431), 901)
+        repeat(40) { session.tickHealth() }
+        assertEquals(431, session.inventory.armour[1]?.stack?.damage, "an elytra with one use left doesn't break")
+
+        session.inventory.armour[1] = SlotStack(ItemStack(elytra), 902)
+        session.changeGameMode(GameMode.CREATIVE)
+        repeat(40) { session.tickHealth() }
+        assertEquals(0, session.inventory.armour[1]?.stack?.damage)
     }
 
     @Test

@@ -255,6 +255,7 @@ import org.koremc.registry.VANISHING
 import org.koremc.registry.WIND_BURST
 import org.koremc.registry.customName
 import org.koremc.registry.damage
+import org.koremc.registry.durability
 import org.koremc.registry.enchantments
 import org.koremc.registry.levelOf
 import org.koremc.registry.mendedBy
@@ -926,6 +927,10 @@ private val ARMOUR_PIECES = listOf("_helmet", "_chestplate", "_leggings", "_boot
 
 private const val ELYTRA = "minecraft:elytra"
 
+/** The armour slot an elytra is worn in, the chest's, and the gliding ticks it wears a use in. */
+private const val ELYTRA_SLOT = 1
+private const val ELYTRA_WEAR_TICKS = 20
+
 /**
  * What [home] has of each kind, for plugins' `BiomeTypes`, `BlockTypes` and
  * the rest, each by its identifier, with `minecraft:`.
@@ -951,7 +956,7 @@ private const val DYNAMIC_PROPERTIES_SAVED = "KoreDynamicProperties"
 const val MOST_MAX_HEALTH = 1024f
 
 /** The armour slot the item called [name] is worn in, or null for something that isn't worn. */
-private fun armourSlotFor(name: String): Int? = if (name == ELYTRA) 1 else ARMOUR_PIECES.indexOfFirst(name::endsWith).takeIf { it >= 0 }
+private fun armourSlotFor(name: String): Int? = if (name == ELYTRA) ELYTRA_SLOT else ARMOUR_PIECES.indexOfFirst(name::endsWith).takeIf { it >= 0 }
 
 /** A player eating: the item, from the hotbar [slot] they hold, or their [offhand], and the client's tick they started on. */
 private class Eating(val slot: Int, val item: String, val since: Long, val offhand: Boolean = false)
@@ -1569,6 +1574,9 @@ class Session(
 
     /** How far the player's eyes went in the last move taken, which a glide's fall and a crash go by. */
     private var lastMove = Vec3(0f, 0f, 0f)
+
+    /** Ticks the player has been gliding, which their elytra wears by. */
+    private var glideTicks = 0
 
     /** Where the player's eyes are, as the client last reported. */
     var position = Vec3(world.spawn.x + 0.5f, world.spawn.y + PLAYER_EYE_HEIGHT, world.spawn.z + 0.5f)
@@ -8006,6 +8014,32 @@ class Session(
         if (entityId == this.entityId || entityId in shownPlayers) send(ActorEvent(entityId, ActorEvent.HURT, cause.id))
     }
 
+    /**
+     * The player gliding another tick: their elytra wears a use every
+     * second of it, on the twentieth tick, as the game has it, unless
+     * they're in creative.
+     */
+    private fun tickGlide() {
+        if (!gliding) {
+            glideTicks = 0
+            return
+        }
+        if (glideTicks % ELYTRA_WEAR_TICKS == ELYTRA_WEAR_TICKS - 1 && !creative) wearElytra()
+        glideTicks++
+    }
+
+    /**
+     * Wears the elytra the player has on by a use, which Unbreaking may
+     * spare. An elytra doesn't break: with one use left, it stops flying,
+     * and wears no further.
+     */
+    private fun wearElytra() {
+        val chest = inventory.armour[ELYTRA_SLOT]?.takeIf { it.stack.item.name == ELYTRA } ?: return
+        if (chest.stack.durability <= 1) return
+        val worn = chest.stack.worn(1) ?: return
+        if (worn != chest.stack) send(replaceSlot(inventory.armour, ELYTRA_SLOT, ARMOUR_WINDOW, worn))
+    }
+
     /** Wears each piece of armour the player has on by [uses], as a blow does. One that wears out breaks, which everyone around hears. */
     private fun wearArmour(uses: Int) {
         val changed = mutableListOf<ServerPacket>()
@@ -8085,6 +8119,7 @@ class Session(
             breathe(underwater = false)
         }
         if (dead) return
+        tickGlide()
         tickHunger()
         stopUsingWhatsGone()
         raiseShield()
