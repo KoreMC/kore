@@ -40,6 +40,16 @@ jobs:
         working-directory: packages/kore-bds
         run: npm test
 
+      # As npm gives it to people, from what's packed: a file left out of the package is caught here, not by them.
+      - name: Run kore-bds as npm installs it
+        working-directory: packages/kore-bds
+        run: |
+          tarball="$(npm pack --silent --pack-destination "$RUNNER_TEMP")"
+          mkdir "$RUNNER_TEMP/installed" && cd "$RUNNER_TEMP/installed"
+          npm init -y > /dev/null
+          npm install --silent "$RUNNER_TEMP/$tarball"
+          npx --no-install kore-bds --help
+
       - name: Publish what npm doesn't have
         run: |
           for dir in packages/@kore-bds/core packages/@kore-bds/admin packages/@kore-bds/ui packages/@kore-bds/vanilla-data packages/kore-bds; do

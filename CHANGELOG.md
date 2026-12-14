@@ -4,6 +4,8 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- `npx kore-bds` runs again: its command was left out of the package since 1.0.1
+
 ## 0.3.0
 
 The third release, for Minecraft Bedrock **1.26.70** (protocol 2259). Kore is still early: play it with friends, not on a public server yet.
