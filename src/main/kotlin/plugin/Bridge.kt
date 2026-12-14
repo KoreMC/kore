@@ -84,7 +84,12 @@ internal class CallFailure(val kind: String, message: String) : Exception(messag
  * world opens there's no [server] to call, as at startup. Dynamic
  * properties the plugin keeps are [plugin]'s own, which others never see.
  */
-internal class PluginOps(private val plugin: String, private val server: () -> PluginServer?) {
+internal class PluginOps(
+    private val plugin: String,
+    private val server: () -> PluginServer?,
+    /** Where what becomes of a form the plugin showed goes, by the token the plugin gave it. */
+    private val formAnswered: (Int, FormAnswer) -> Unit = { _, _ -> },
+) {
     fun call(op: String, args: List<Value>): String = try {
         JsonObject(mapOf("ok" to run(op, args))).toString()
     } catch (e: CallFailure) {
@@ -262,6 +267,14 @@ internal class PluginOps(private val plugin: String, private val server: () -> P
             "player.jukeboxPopup" -> player().showHudText(Text.JUKEBOX_POPUP, text(1)).let { JsonNull }
             "player.tip" -> player().showHudText(Text.TIP, text(1)).let { JsonNull }
             "player.toast" -> player().showToast(text(1), text(2)).let { JsonNull }
+            "form.show" -> {
+                val json = text(1)
+                if (json.length > LONGEST_FORM) throw CallFailure("Error", "A form's JSON can't be longer than $LONGEST_FORM characters")
+                val token = number(2).toInt()
+                player().showForm(json) { formAnswered(token, it) }
+                JsonNull
+            }
+            "form.closeAll" -> player().closeForms().let { JsonNull }
             "player.bossBar" -> player().bossBars[text(1)]?.let { bar ->
                 buildJsonObject {
                     put("title", bar.title)
@@ -457,6 +470,9 @@ internal fun itemRef(item: PluginItem): JsonObject = buildJsonObject {
 
 /** The longest text a dynamic property, or its key, can be, as Script API's. */
 internal const val LONGEST_PROPERTY = 32767
+
+/** The longest a form's JSON can be, which is far more than a form shows. */
+private const val LONGEST_FORM = 1 shl 20
 
 /** [value] as a dynamic property keeps it, or null if it can't: true or false, a finite number, text, or a vector of finite numbers. */
 internal fun propertyValue(value: JsonElement): JsonElement? = when {

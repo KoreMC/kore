@@ -36,6 +36,7 @@ import org.koremc.auth.ecKeyPair
 import org.koremc.inventory.HOTBAR_SIZE
 import org.koremc.inventory.SlotStack
 import org.koremc.plugin.BlockClick
+import org.koremc.plugin.FormAnswer
 import org.koremc.plugin.PluginItem
 import org.koremc.plugin.PluginPlayer
 import org.koremc.plugin.ServerEvents
@@ -93,6 +94,7 @@ import org.koremc.protocol.connectionRequest
 import org.koremc.protocol.encode
 import org.koremc.protocol.flagsItem
 import org.koremc.protocol.loginPacket
+import org.koremc.protocol.readString
 import org.koremc.protocol.readVarUInt
 import org.koremc.protocol.subChunkPayload
 import org.koremc.protocol.tokenAuthentication
@@ -1095,6 +1097,32 @@ class SessionTest {
         sent.clear()
         clientSends(interact(action = 6, target = 7)) // Asked again before the answer arrived
         assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun `a form goes to the player, each answer goes to whoever showed it, and leaving gives up on the rest`() {
+        spawn()
+        val answers = mutableListOf<Pair<Int, FormAnswer>>()
+        for (form in 1..4) session.showForm("""{"type":"form","title":"$form"}""") { answers += form to it }
+        val requests = receivedPackets().map { Unpooled.wrappedBuffer(it) }.filter { it.readVarUInt() == 100 }
+        assertEquals((1..4).map { it to """{"type":"form","title":"$it"}""" }, requests.map { it.readVarUInt() to it.readString() })
+
+        clientSends(modalFormResponse(2, "0"))
+        clientSends(modalFormResponse(1, null, cancel = 1))
+        clientSends(modalFormResponse(3, "null"))
+        clientSends(modalFormResponse(2, "1")) // Answered already
+        clientSends(modalFormResponse(9, "0")) // Never shown
+        session.closeForms()
+        assertEquals(310, Unpooled.wrappedBuffer(receivedPacket()).readVarUInt())
+        session.leave()
+
+        assertEquals(
+            listOf(
+                2 to FormAnswer.Answered("0"), 1 to FormAnswer.Cancelled(busy = true), 3 to FormAnswer.Answered("null"),
+                4 to FormAnswer.Rejected(FormAnswer.PLAYER_QUIT),
+            ),
+            answers,
+        )
     }
 
     @Test
@@ -3381,6 +3409,13 @@ class SessionTest {
 
     private fun playerAction(action: Int, position: BlockPos) = ByteBufUtil.getBytes(
         Unpooled.buffer().writeVarUInt(36).writeVarULong(7).writeVarInt(action).writeBlockPos(position).writeBlockPos(BlockPos(0, 0, 0)).writeVarInt(1),
+    )
+
+    /** A player's answer to form [id]: [json], or, with none, why: [cancel]. */
+    private fun modalFormResponse(id: Int, json: String?, cancel: Int? = null) = ByteBufUtil.getBytes(
+        Unpooled.buffer().writeVarUInt(101).writeVarUInt(id)
+            .writeBoolean(json != null).also { if (json != null) it.writeString(json) }
+            .writeBoolean(cancel != null).also { if (cancel != null) it.writeByte(cancel) },
     )
 
     /** A block's data, [data], as a client sends back a sign it's written on. */

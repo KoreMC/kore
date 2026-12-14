@@ -105,6 +105,15 @@ interface PluginPlayer {
     /** Slides a toast in at the top of their screen, with [title] over [message]. */
     fun showToast(title: String, message: String)
 
+    /**
+     * Shows them the form [json], as ModalFormRequest carries it. [answered]
+     * runs once: with what they answered, or why they didn't.
+     */
+    fun showForm(json: String, answered: (FormAnswer) -> Unit) = answered(FormAnswer.Rejected(FormAnswer.PLAYER_QUIT))
+
+    /** Closes every form they have up, each of which is answered as closed. */
+    fun closeForms() {}
+
     /** The boss bars plugins show them, by the IDs the plugins gave them, in the order they were first shown. */
     val bossBars: Map<String, BossBar>
 
@@ -170,6 +179,26 @@ interface PluginPlayer {
 }
 
 /** Where a player wears or holds something, as Script API's `EquipmentSlot` names it. */
+/** What became of a form a player was shown. */
+sealed interface FormAnswer {
+    /** They answered, with [json]: a button's index, `true` or `false`, or the values of the form's fields. */
+    data class Answered(val json: String) : FormAnswer
+
+    /** They closed it, or, if [busy], it couldn't be shown, as something else was up on their screen. */
+    data class Cancelled(val busy: Boolean) : FormAnswer
+
+    /** There'll be no answer, for [reason], one of these companion's: Script API's `FormRejectReason`. */
+    data class Rejected(val reason: String) : FormAnswer
+
+    companion object {
+        /** They left the world, or the server. */
+        const val PLAYER_QUIT = "PlayerQuit"
+
+        /** The server stopped. */
+        const val SERVER_SHUTDOWN = "ServerShutdown"
+    }
+}
+
 enum class EquipmentSlot(val scriptName: String) {
     HEAD("Head"),
     CHEST("Chest"),

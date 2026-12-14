@@ -4,13 +4,13 @@
 //
 //     node packages/@kore-bds/check-docs.mjs [file.d.ts ...]
 //
-// With no files, it checks core's and admin's typings. Each one missing a description is listed, and it fails.
+// With no files, it checks core's, admin's and ui's typings. Each one missing a description is listed, and it fails.
 import { readFileSync } from 'node:fs';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 
 const here = dirname(fileURLToPath(import.meta.url));
-const files = process.argv.length > 2 ? process.argv.slice(2) : ['core/index.d.ts', 'admin/index.d.ts'].map((file) => join(here, file));
+const files = process.argv.length > 2 ? process.argv.slice(2) : ['core/index.d.ts', 'admin/index.d.ts', 'ui/index.d.ts'].map((file) => join(here, file));
 
 /** [line] without strings, template literals and line comments, so their brackets don't count. */
 function code(line) {

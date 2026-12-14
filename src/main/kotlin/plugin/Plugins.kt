@@ -55,6 +55,9 @@ const val ADMIN_MODULE = "@kore-bds/admin"
 /** The module plugins import the game's identifiers from: its biomes, blocks, items and the rest. */
 const val VANILLA_DATA_MODULE = "@kore-bds/vanilla-data"
 
+/** The module plugins import forms from, as Script API's `@minecraft/server-ui`. */
+const val UI_MODULE = "@kore-bds/ui"
+
 /** The file in each plugin's folder that says what it is. */
 const val PLUGIN_MANIFEST = "plugin.json"
 
@@ -166,6 +169,11 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
     private val modules = HashMap<Path, Value>()
     private val core: Value
     private val admin: Value
+    private val ui: Value
+    private val answerForm: Value
+
+    /** Whether it's been reloaded or stopped, so what was waiting on it goes nowhere. */
+    @Volatile private var closed = false
 
     /** The game's identifiers, made only for a plugin that imports them, as they're many. */
     private val vanillaData: Value by lazy { context.eval(Source.newBuilder("js", resource("vanilla-data.js"), "kore-vanilla-data.js").build()) }
@@ -178,7 +186,7 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
 
     /** The running server, once its world is open, which the plugin's calls reach. */
     private var server: PluginServer? = null
-    private val ops = PluginOps(manifest.id) { server }
+    private val ops = PluginOps(manifest.id, { server }, ::formAnswered)
 
     /** The world this copy of the plugin runs in, each world running its own; none before the worlds are set, as the server starts. */
     var world: String? = null
@@ -207,6 +215,8 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
         val made = context.eval(Source.newBuilder("js", resource("core.js"), "kore-core.js").build()).execute(host)
         core = made.getMember("core")
         admin = made.getMember("admin")
+        ui = made.getMember("ui")
+        answerForm = made.getMember("answerForm")
         joiner = made.getMember("join")
         fireStartup = made.getMember("fireStartup")
         commandRunner = made.getMember("runCommand")
@@ -401,7 +411,7 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
 
     /**
      * The exports of the module [specifier] names, from a module in [from]:
-     * [CORE_MODULE], [ADMIN_MODULE], [VANILLA_DATA_MODULE], or a file of the plugin's own, by a path relative to the
+     * [CORE_MODULE], [ADMIN_MODULE], [UI_MODULE], [VANILLA_DATA_MODULE], or a file of the plugin's own, by a path relative to the
      * module, with or without its extension, or a folder's index. A module
      * runs once, the first time it's asked for. Nothing outside the plugin's
      * folder can be.
@@ -410,8 +420,9 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
         if (specifier == CORE_MODULE) return core
         if (specifier == ADMIN_MODULE) return admin
         if (specifier == VANILLA_DATA_MODULE) return vanillaData
+        if (specifier == UI_MODULE) return ui
         if (!specifier.startsWith("./") && !specifier.startsWith("../")) {
-            thrower.execute("Cannot find module \"$specifier\": a plugin can import $CORE_MODULE, $ADMIN_MODULE and $VANILLA_DATA_MODULE, and its own files, by their paths from where they're imported")
+            thrower.execute("Cannot find module \"$specifier\": a plugin can import $CORE_MODULE, $ADMIN_MODULE, $UI_MODULE and $VANILLA_DATA_MODULE, and its own files, by their paths from where they're imported")
         }
         val file = resolve(from.resolve(specifier).normalize())
             ?: thrower.execute("Cannot find module \"$specifier\" from ${folder.relativize(from).toString().ifEmpty { "the plugin's folder" }}").let { error("unreachable") }
@@ -450,9 +461,27 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
     }
 
     override fun close() {
+        closed = true
         // Players at the door wait on it no more: a plugin reloaded or stopped can't strand them.
         gates.values.toList().forEach { it.answered(manifest.id) }
         context.close(true)
+    }
+
+    /** What became of the form the plugin showed as [token], which settles the promise its `show` gave. */
+    private fun formAnswered(token: Int, answer: FormAnswer) {
+        if (closed) return
+        val settled = when (answer) {
+            is FormAnswer.Answered -> JsonObject(mapOf("answer" to JsonPrimitive(answer.json)))
+            is FormAnswer.Cancelled -> JsonObject(mapOf("cancelled" to JsonPrimitive(if (answer.busy) "UserBusy" else "UserClosed")))
+            is FormAnswer.Rejected -> JsonObject(mapOf("rejected" to JsonPrimitive(answer.reason)))
+        }
+        try {
+            answerForm.execute(token, settled.toString())
+        } catch (e: PolyglotException) {
+            log("error", "A form's answer failed: ${shown(e)}")
+        } catch (e: IllegalStateException) {
+            // Closed as the answer came: no one's waiting on it.
+        }
     }
 }
 

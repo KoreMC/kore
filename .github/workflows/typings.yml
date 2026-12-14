@@ -42,7 +42,7 @@ jobs:
 
       - name: Publish what npm doesn't have
         run: |
-          for dir in packages/@kore-bds/core packages/@kore-bds/admin packages/@kore-bds/vanilla-data packages/kore-bds; do
+          for dir in packages/@kore-bds/core packages/@kore-bds/admin packages/@kore-bds/ui packages/@kore-bds/vanilla-data packages/kore-bds; do
             cd "$dir"
             name=$(node -p "require('./package.json').name")
             version=$(node -p "require('./package.json').version")

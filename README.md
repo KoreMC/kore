@@ -118,7 +118,7 @@ The console also has the dedicated server's other owner commands:
 
 ### 🧩 Plugins
 
-Plugins are written in TypeScript or JavaScript, against an API shaped after Script API's `@minecraft/server`, typed by [`@kore-bds/core`](https://www.npmjs.com/package/@kore-bds/core), what administers the server by [`@kore-bds/admin`](https://www.npmjs.com/package/@kore-bds/admin), and the game's identifiers by [`@kore-bds/vanilla-data`](https://www.npmjs.com/package/@kore-bds/vanilla-data), all in this repository's [`packages`](packages) folder.
+Plugins are written in TypeScript or JavaScript, against an API shaped after Script API's `@minecraft/server`, typed by [`@kore-bds/core`](https://www.npmjs.com/package/@kore-bds/core), what administers the server by [`@kore-bds/admin`](https://www.npmjs.com/package/@kore-bds/admin), forms by [`@kore-bds/ui`](https://www.npmjs.com/package/@kore-bds/ui), and the game's identifiers by [`@kore-bds/vanilla-data`](https://www.npmjs.com/package/@kore-bds/vanilla-data), all in this repository's [`packages`](packages) folder.
 
 `npx kore-bds plugin search` lists the plugins on npm, and `npx kore-bds plugin install <name>` installs one. Those in [KoreMC/plugins](https://github.com/KoreMC/plugins) are read by a maintainer before they're published as `@kore-plugins/<name>`; anyone can publish others, with the `kore-plugin` keyword.
 
@@ -134,7 +134,7 @@ Each plugin is a folder in `plugins/` with a `plugin.json`:
 }
 ```
 
-Kore runs `main` as it is, stripping TypeScript's types as it loads it, so there's no build step. A plugin imports `@kore-bds/core`, `@kore-bds/admin` and `@kore-bds/vanilla-data`, and its own files by relative paths, with or without their extensions, JSON included. Each plugin runs in a sandbox of its own: it can't reach Java, the server's files, the network or other plugins. A plugin that fails to load is left out, saying why, and the rest still run.
+Kore runs `main` as it is, stripping TypeScript's types as it loads it, so there's no build step. A plugin imports `@kore-bds/core`, `@kore-bds/admin`, `@kore-bds/ui` and `@kore-bds/vanilla-data`, and its own files by relative paths, with or without their extensions, JSON included. Each plugin runs in a sandbox of its own: it can't reach Java, the server's files, the network or other plugins. A plugin that fails to load is left out, saying why, and the rest still run.
 
 Plugins register worlds as the server starts, before it opens any of them, then reach the world once it's open: events, before and after something happens, timers, players and blocks, as in Script API:
 

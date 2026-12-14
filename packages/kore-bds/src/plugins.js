@@ -43,7 +43,7 @@ export async function installPlugin(server, spec) {
 	const { name, version, manifest, reviewed } = found;
 	for (const field of ['dependencies', 'optionalDependencies', 'peerDependencies']) {
 		if (manifest[field] && Object.keys(manifest[field]).length) {
-			throw new Error(`${name} has ${field}, which Kore can't give a plugin: a plugin has @kore-bds/core, @kore-bds/admin, @kore-bds/vanilla-data and its own files`);
+			throw new Error(`${name} has ${field}, which Kore can't give a plugin: a plugin has @kore-bds/core, @kore-bds/admin, @kore-bds/ui, @kore-bds/vanilla-data and its own files`);
 		}
 	}
 	const files = extractTgz(await downloadTarball(manifest));

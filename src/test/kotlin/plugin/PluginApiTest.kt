@@ -115,6 +115,12 @@ private class FakePlayer(override val entityId: Long, override val name: String)
     override fun showHudText(type: Int, text: String) { screen += "text $type $text" }
     override fun showToast(title: String, message: String) { screen += "toast $title / $message" }
 
+    /** The forms it was shown, by their JSON, each with what to call with what becomes of it. */
+    val forms = mutableListOf<Pair<String, (FormAnswer) -> Unit>>()
+    var formsClosed = 0
+    override fun showForm(json: String, answered: (FormAnswer) -> Unit) { forms += json to answered }
+    override fun closeForms() { formsClosed++ }
+
     private var shownSidebar: Sidebar? = null
     override val sidebar get() = shownSidebar
     override fun setSidebar(sidebar: Sidebar?) {
@@ -1569,6 +1575,117 @@ class PluginApiTest {
         val owned = mapOf("keeper" to mapOf("owner" to JsonPrimitive("Steve")), "other" to mapOf("secret" to JsonPrimitive(1.0)))
         plugins.usedItem(steve, PluginItem("minecraft:apple", 1, properties = owned))
         assertEquals(listOf("keeper sees owner Steve", "snoop sees "), told().takeLast(2))
+    }
+
+    @Test
+    fun `forms show players buttons, a yes or no, or fields, and their promises give what the player answered`() {
+        val plugins = load(
+            "forms" to """
+                import { world } from '@kore-bds/core';
+                import { ActionFormData, MessageFormData, ModalFormData } from '@kore-bds/ui';
+                world.afterEvents.playerSpawn.subscribe(async ({ player }) => {
+                    const action = await new ActionFormData().title('Warps').body({ translate: 'kore.where' }).header('Worlds')
+                        .button('Spawn').divider().button('Arena', 'textures/items/diamond_sword').button('Web', 'https://example.com/a.png').show(player);
+                    world.sendMessage(`action ${'$'}{action.canceled} ${'$'}{action.selection}`);
+                    const message = await new MessageFormData().title('Sure?').body('Really').button1('Yes').button2('No').show(player);
+                    world.sendMessage(`message ${'$'}{message.selection}`);
+                    const modal = await new ModalFormData().title('Settings').label('Pick')
+                        .textField('Name', 'Steve', { defaultValue: 'Alex' }).toggle('PvP', { defaultValue: true })
+                        .slider('Volume', 0, 10, { valueStep: 2, defaultValue: 4 }).dropdown('Colour', ['Red', 'Blue'], { defaultValueIndex: 1 })
+                        .submitButton('Save').show(player);
+                    world.sendMessage(`modal ${'$'}{JSON.stringify(modal.formValues.map((value) => value ?? null))}`);
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+        val (action, answerAction) = steve.forms.single()
+        assertEquals(
+            """{"type":"form","title":"Warps","content":{"rawtext":[{"translate":"kore.where"}]},"elements":[{"type":"header","text":"Worlds"},""" +
+                """{"type":"button","text":"Spawn"},{"type":"divider","text":""},{"type":"button","text":"Arena","image":{"type":"path","data":"textures/items/diamond_sword"}},""" +
+                """{"type":"button","text":"Web","image":{"type":"url","data":"https://example.com/a.png"}}]}""",
+            action,
+        )
+        answerAction(FormAnswer.Answered("1"))
+        assertEquals(
+            """{"type":"modal","title":"Sure?","content":"Really","button1":"Yes","button2":"No"}""",
+            steve.forms[1].first,
+        )
+        steve.forms[1].second(FormAnswer.Answered("false"))
+        assertEquals(
+            """{"type":"custom_form","title":"Settings","content":[{"type":"label","text":"Pick"},{"type":"input","text":"Name","placeholder":"Steve","default":"Alex"},""" +
+                """{"type":"toggle","text":"PvP","default":true},{"type":"slider","text":"Volume","min":0,"max":10,"step":2,"default":4},""" +
+                """{"type":"dropdown","text":"Colour","options":["Red","Blue"],"default":1}],"submit":"Save"}""",
+            steve.forms[2].first,
+        )
+        steve.forms[2].second(FormAnswer.Answered("""[null,"Herobrine",false,6,0]"""))
+
+        assertEquals(listOf("action false 1", "message 1", """modal [null,"Herobrine",false,6,0]"""), told())
+    }
+
+    @Test
+    fun `a form closed or not shown resolves as canceled, and one that won't be answered rejects with why`() {
+        val plugins = load(
+            "forms" to """
+                import { world } from '@kore-bds/core';
+                import { ActionFormData, FormRejectError, ModalFormData, uiManager } from '@kore-bds/ui';
+                const say = (response) => world.sendMessage(`${'$'}{response.canceled} ${'$'}{response.cancelationReason} ${'$'}{response.selection ?? response.formValues}`);
+                const failed = (error) => world.sendMessage(`${'$'}{error instanceof FormRejectError} ${'$'}{error.reason}`);
+                world.afterEvents.playerSpawn.subscribe(({ player }) => {
+                    for (let shown = 0; shown < 4; shown++) new ActionFormData().button('Go').show(player).then(say, failed);
+                    new ModalFormData().toggle('On').show(player).then(say, failed);
+                    new ActionFormData().button('Go').show(player).then(say, failed);
+                    uiManager.closeAllForms(player);
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+        steve.forms[0].second(FormAnswer.Cancelled(busy = true))
+        steve.forms[1].second(FormAnswer.Cancelled(busy = false))
+        steve.forms[2].second(FormAnswer.Answered("null"))
+        steve.forms[3].second(FormAnswer.Answered("7"))
+        steve.forms[4].second(FormAnswer.Answered("[3]"))
+        steve.forms[5].second(FormAnswer.Rejected(FormAnswer.PLAYER_QUIT))
+        // What's settled already stays as it was.
+        steve.forms[0].second(FormAnswer.Answered("0"))
+
+        assertEquals(1, steve.formsClosed)
+        assertEquals(
+            listOf(
+                "true UserBusy undefined", "true UserClosed undefined", "true UserClosed undefined",
+                "true MalformedResponse", "true MalformedResponse", "true PlayerQuit",
+            ),
+            told(),
+        )
+    }
+
+    @Test
+    fun `a form that can't be made throws as it's built, and a form's answer reaches no plugin that's been reloaded`() {
+        val plugins = load(
+            "forms" to """
+                import { world } from '@kore-bds/core';
+                import { ActionFormData, ModalFormData } from '@kore-bds/ui';
+                const tries = [
+                    () => new ModalFormData().slider('Volume', 10, 0),
+                    () => new ModalFormData().slider('Volume', 0, 10, { valueStep: 0 }),
+                    () => new ModalFormData().dropdown('Colour', 'Red'),
+                    () => new ModalFormData().toggle('On', { defaultValue: 'yes' }),
+                    () => new ActionFormData().button(7),
+                    () => new ActionFormData().show({ id: '1' }),
+                ];
+                world.afterEvents.playerSpawn.subscribe(({ player }) => {
+                    world.sendMessage(tries.map((attempt) => { try { attempt(); return 'made'; } catch (e) { return e.name; } }).join(' '));
+                    new ActionFormData().button('Go').show(player).then(() => world.sendMessage('answered'));
+                });
+            """.trimIndent(),
+        )
+
+        plugins.playerSpawned(steve, initial = true)
+        plugins.reload(null)
+        steve.forms.single().second(FormAnswer.Answered("0"))
+
+        assertEquals(listOf("RangeError RangeError TypeError TypeError TypeError TypeError"), told())
     }
 
     @Test

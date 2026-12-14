@@ -1,6 +1,6 @@
 {
 	"name": "kore-bds",
-	"version": "1.0.1",
+	"version": "1.0.2",
 	"description": "Installs and starts Kore, the Minecraft Bedrock server, and installs its plugins",
 	"type": "module",
 	"bin": {

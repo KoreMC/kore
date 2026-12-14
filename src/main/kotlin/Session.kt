@@ -121,6 +121,7 @@ import org.koremc.plugin.BlockClick
 import org.koremc.plugin.PluginItem
 import org.koremc.plugin.EquipmentSlot
 import org.koremc.plugin.PluginTypes
+import org.koremc.plugin.FormAnswer
 import org.koremc.plugin.pluginItemOf
 import org.koremc.plugin.stackOf
 import org.koremc.world.DynamicProperties
@@ -134,6 +135,9 @@ import org.koremc.protocol.OFF_HAND
 import org.koremc.protocol.JigsawStructureData
 import org.koremc.protocol.LIGHTNING_BOLT
 import org.koremc.protocol.LecternUpdate
+import org.koremc.protocol.ModalFormResponse
+import org.koremc.protocol.ModalFormRequestPacket
+import org.koremc.protocol.ClientboundCloseFormPacket
 import org.koremc.protocol.LevelChunk
 import org.koremc.protocol.LevelEvent
 import org.koremc.protocol.SpawnParticleEffect
@@ -1867,6 +1871,7 @@ class Session(
                 is PlayerSkin -> onSkinChange(packet)
                 is LevelSoundEvent -> onSound(packet)
                 is LecternUpdate -> onLecternUpdate(packet)
+                is ModalFormResponse -> onFormResponse(packet)
                 is EditedBlockData -> onEditedBlockData(packet)
                 is ItemFrameDropItem -> knockOutOfFrame(packet.position)
                 is BookEdit -> onBookEdit(packet)
@@ -6745,6 +6750,11 @@ class Session(
         // The plugins of the world left hear them go, and those of the world they go to, them arrive.
         events.playerLeaving(this)
         if (window != null) closeWindow(reply = true, byServer = true)
+        // The plugins of the world left won't hear what they answer, so their forms go.
+        if (forms.isNotEmpty()) {
+            send(ClientboundCloseFormPacket())
+            dropForms(FormAnswer.PLAYER_QUIT)
+        }
         wake()
         leaveVehicle(land = false)
         game.players.save(identity.uuid, savedData())
@@ -8176,6 +8186,38 @@ class Session(
         tell(pos?.let(::spawnPointShown) ?: SetSpawnPosition(SetSpawnPosition.PLAYER, game.overworld.world.spawn))
     }
 
+    /** The forms plugins showed the player that they've yet to answer, by the IDs they were sent with. */
+    private val forms = HashMap<Int, (FormAnswer) -> Unit>()
+    private var lastFormId = 0
+
+    override fun showForm(json: String, answered: (FormAnswer) -> Unit) {
+        if (!isInGame) return answered(FormAnswer.Rejected(FormAnswer.PLAYER_QUIT))
+        val id = ++lastFormId
+        forms[id] = answered
+        send(ModalFormRequestPacket(id, json))
+    }
+
+    override fun closeForms() = tell(ClientboundCloseFormPacket())
+
+    /** A form answered, closed, or not shown as the player was busy. An answer to a form not waiting on one is let be. */
+    private fun onFormResponse(packet: ModalFormResponse) {
+        val answered = forms.remove(packet.formId) ?: return
+        answered(
+            when {
+                packet.cancelReason != null -> FormAnswer.Cancelled(busy = packet.cancelReason == ModalFormResponse.USER_BUSY)
+                packet.response == null -> FormAnswer.Cancelled(busy = false)
+                else -> FormAnswer.Answered(packet.response)
+            },
+        )
+    }
+
+    /** Gives up on the forms the player has yet to answer, for [reason]: they won't be answered in this world. */
+    private fun dropForms(reason: String) {
+        val waiting = forms.values.toList()
+        forms.clear()
+        waiting.forEach { it(FormAnswer.Rejected(reason)) }
+    }
+
     /** Sends the client [packets], if it's in the game, as commands show players titles and sounds, and where spawns are. */
     fun tell(vararg packets: ServerPacket) {
         if (isInGame) send(*packets)
@@ -8497,6 +8539,7 @@ class Session(
         joinGate = null
         if (state != State.IN_GAME) return
         events.playerLeaving(this)
+        dropForms(if (announce) FormAnswer.PLAYER_QUIT else FormAnswer.SERVER_SHUTDOWN)
         closeWindow(reply = false)
         leaveVehicle(land = false)
         wake()

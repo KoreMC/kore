@@ -2349,6 +2349,368 @@
         server,
     });
 
+    // @kore-bds/ui: forms, as Script API's @minecraft/server-ui: a window of buttons, a yes or no, or fields to fill in.
+    const FormCancelationReason = Object.freeze({ UserBusy: "UserBusy", UserClosed: "UserClosed" });
+    const FormRejectReason = Object.freeze({ MalformedResponse: "MalformedResponse", PlayerQuit: "PlayerQuit", ServerShutdown: "ServerShutdown" });
+
+    const FormRejectError = error("FormRejectError");
+
+    const REJECTIONS = {
+        MalformedResponse: "The player's answer to the form couldn't be read",
+        PlayerQuit: "The player left before answering the form",
+        ServerShutdown: "The server stopped before the player answered the form",
+    };
+
+    /** The error for a form that won't be answered, for [reason]. */
+    function rejection(reason) {
+        const failure = new FormRejectError(REJECTIONS[reason] ?? REJECTIONS.MalformedResponse);
+        Object.defineProperty(failure, "reason", { value: REJECTIONS[reason] ? reason : FormRejectReason.MalformedResponse, enumerable: true });
+        return failure;
+    }
+
+    /** [value] as a form shows it: text as it is, and rawtext as the client reads it, as a message's is. */
+    function formText(value, what) {
+        if (typeof value === "string") return value;
+        if (value === null || typeof value !== "object") throw new TypeError(`${what} is text or rawtext`);
+        const parts = (Array.isArray(value) ? value : [value]).map((part) => (typeof part === "string" ? { text: part } : part));
+        return parts.length === 1 && parts[0] && Array.isArray(parts[0].rawtext) ? parts[0] : { rawtext: parts };
+    }
+
+    function options(value, what) {
+        if (value === undefined) return {};
+        if (value === null || typeof value !== "object") throw new TypeError(`${what}'s options are an object`);
+        return value;
+    }
+
+    function finite(value, what) {
+        if (typeof value !== "number" || !Number.isFinite(value)) throw new TypeError(`${what} is a number`);
+        return value;
+    }
+
+    class FormResponse {
+        constructor(key, cancelationReason) {
+            made(key);
+            this.canceled = cancelationReason !== undefined;
+            this.cancelationReason = cancelationReason;
+        }
+    }
+
+    class ActionFormResponse extends FormResponse {
+        constructor(key, cancelationReason, selection) {
+            super(key, cancelationReason);
+            this.selection = selection;
+            Object.freeze(this);
+        }
+    }
+
+    class MessageFormResponse extends FormResponse {
+        constructor(key, cancelationReason, selection) {
+            super(key, cancelationReason);
+            this.selection = selection;
+            Object.freeze(this);
+        }
+    }
+
+    class ModalFormResponse extends FormResponse {
+        constructor(key, cancelationReason, formValues) {
+            super(key, cancelationReason);
+            this.formValues = formValues === undefined ? undefined : Object.freeze(formValues);
+            Object.freeze(this);
+        }
+    }
+
+    // The forms waiting on players' answers, by the token each was shown with: its promise, and how to read the answer.
+    const waiting = new Map();
+    let lastToken = 0;
+
+    /**
+     * Shows [player] the form [json], and gives a promise of what they do: [read] makes the response from their answer,
+     * or throws if it can't be read, and [closed] makes it from why there was none.
+     */
+    function showForm(player, json, read, closed) {
+        if (!(player instanceof Player)) throw new TypeError("A form is shown to a Player");
+        const token = ++lastToken;
+        return new Promise((resolve, reject) => {
+            waiting.set(token, { resolve, reject, read, closed });
+            try {
+                call("form.show", player.id, JSON.stringify(json), token);
+            } catch (failure) {
+                waiting.delete(token);
+                reject(failure);
+            }
+        });
+    }
+
+    /** What became of the form shown as [token], [settled]: an answer, or why there isn't one. */
+    function answerForm(token, settled) {
+        const form = waiting.get(token);
+        if (!form) return;
+        waiting.delete(token);
+        const { answer, cancelled, rejected } = JSON.parse(settled);
+        if (rejected !== undefined) return form.reject(rejection(rejected));
+        if (cancelled !== undefined) return form.resolve(form.closed(cancelled));
+        let value;
+        try {
+            value = JSON.parse(answer);
+        } catch {
+            return form.reject(rejection(FormRejectReason.MalformedResponse));
+        }
+        // An answer of null is the form closed.
+        if (value === null) return form.resolve(form.closed(FormCancelationReason.UserClosed));
+        let response;
+        try {
+            response = form.read(value);
+        } catch {
+            return form.reject(rejection(FormRejectReason.MalformedResponse));
+        }
+        form.resolve(response);
+    }
+
+    /** A window of buttons, as Script API's ActionFormData, with headers, labels and dividers among them. */
+    class ActionFormData {
+        #title = "";
+        #body = "";
+        #elements = [];
+
+        title(titleText) {
+            this.#title = formText(titleText, "A form's title");
+            return this;
+        }
+
+        body(bodyText) {
+            this.#body = formText(bodyText, "A form's body");
+            return this;
+        }
+
+        button(text, iconPath) {
+            const button = { type: "button", text: formText(text, "A button's text") };
+            if (iconPath !== undefined) {
+                if (typeof iconPath !== "string") throw new TypeError("A button's icon is a path, like textures/items/apple");
+                // Kore's own: an icon on the web, by its address.
+                button.image = { type: /^https?:\/\//i.test(iconPath) ? "url" : "path", data: iconPath };
+            }
+            this.#elements.push(button);
+            return this;
+        }
+
+        header(text) {
+            this.#elements.push({ type: "header", text: formText(text, "A header") });
+            return this;
+        }
+
+        label(text) {
+            this.#elements.push({ type: "label", text: formText(text, "A label") });
+            return this;
+        }
+
+        divider() {
+            this.#elements.push({ type: "divider", text: "" });
+            return this;
+        }
+
+        show(player) {
+            const buttons = this.#elements.filter((element) => element.type === "button").length;
+            const json = { type: "form", title: this.#title, content: this.#body, elements: this.#elements.map((element) => ({ ...element })) };
+            return showForm(
+                player,
+                json,
+                (value) => {
+                    // The client answers with the button's place among the buttons alone.
+                    if (!Number.isInteger(value) || value < 0 || value >= buttons) throw new Error("not a button");
+                    return new ActionFormResponse(making, undefined, value);
+                },
+                (reason) => new ActionFormResponse(making, reason, undefined),
+            );
+        }
+    }
+
+    /** A message with two buttons, as Script API's MessageFormData: button1 is selection 0, and button2 is 1. */
+    class MessageFormData {
+        #title = "";
+        #body = "";
+        #button1 = "";
+        #button2 = "";
+
+        title(titleText) {
+            this.#title = formText(titleText, "A form's title");
+            return this;
+        }
+
+        body(bodyText) {
+            this.#body = formText(bodyText, "A form's body");
+            return this;
+        }
+
+        button1(text) {
+            this.#button1 = formText(text, "A button's text");
+            return this;
+        }
+
+        button2(text) {
+            this.#button2 = formText(text, "A button's text");
+            return this;
+        }
+
+        show(player) {
+            const json = { type: "modal", title: this.#title, content: this.#body, button1: this.#button1, button2: this.#button2 };
+            return showForm(
+                player,
+                json,
+                (value) => {
+                    if (typeof value !== "boolean") throw new Error("not a button");
+                    return new MessageFormResponse(making, undefined, value ? 0 : 1);
+                },
+                (reason) => new MessageFormResponse(making, reason, undefined),
+            );
+        }
+    }
+
+    /** A form of fields to fill in, as Script API's ModalFormData: text fields, toggles, sliders and dropdowns. */
+    class ModalFormData {
+        #title = "";
+        #submit;
+        #elements = [];
+
+        title(titleText) {
+            this.#title = formText(titleText, "A form's title");
+            return this;
+        }
+
+        submitButton(submitButtonText) {
+            this.#submit = formText(submitButtonText, "The submit button's text");
+            return this;
+        }
+
+        header(text) {
+            this.#elements.push({ type: "header", text: formText(text, "A header") });
+            return this;
+        }
+
+        label(text) {
+            this.#elements.push({ type: "label", text: formText(text, "A label") });
+            return this;
+        }
+
+        divider() {
+            this.#elements.push({ type: "divider", text: "" });
+            return this;
+        }
+
+        textField(label, placeholderText, textFieldOptions) {
+            const { defaultValue = "", tooltip } = options(textFieldOptions, "A text field");
+            const field = {
+                type: "input",
+                text: formText(label, "A text field's label"),
+                placeholder: formText(placeholderText, "A text field's placeholder"),
+                default: formText(defaultValue, "A text field's default"),
+            };
+            if (tooltip !== undefined) field.tooltip = formText(tooltip, "A tooltip");
+            this.#elements.push(field);
+            return this;
+        }
+
+        toggle(label, toggleOptions) {
+            const { defaultValue = false, tooltip } = options(toggleOptions, "A toggle");
+            if (typeof defaultValue !== "boolean") throw new TypeError("A toggle's default is true or false");
+            const field = { type: "toggle", text: formText(label, "A toggle's label"), default: defaultValue };
+            if (tooltip !== undefined) field.tooltip = formText(tooltip, "A tooltip");
+            this.#elements.push(field);
+            return this;
+        }
+
+        slider(label, minimumValue, maximumValue, sliderOptions) {
+            const min = finite(minimumValue, "A slider's minimum");
+            const max = finite(maximumValue, "A slider's maximum");
+            if (max < min) throw new RangeError(`A slider's maximum, ${max}, is less than its minimum, ${min}`);
+            const { valueStep = 1, defaultValue = min, tooltip } = options(sliderOptions, "A slider");
+            const step = finite(valueStep, "A slider's step");
+            if (step <= 0) throw new RangeError("A slider's step is more than 0");
+            const field = {
+                type: "slider",
+                text: formText(label, "A slider's label"),
+                min,
+                max,
+                step,
+                default: Math.min(Math.max(finite(defaultValue, "A slider's default"), min), max),
+            };
+            if (tooltip !== undefined) field.tooltip = formText(tooltip, "A tooltip");
+            this.#elements.push(field);
+            return this;
+        }
+
+        dropdown(label, items, dropdownOptions) {
+            if (!Array.isArray(items)) throw new TypeError("A dropdown's items are a list");
+            const { defaultValueIndex = 0, tooltip } = options(dropdownOptions, "A dropdown");
+            if (!Number.isInteger(defaultValueIndex) || defaultValueIndex < 0) throw new RangeError("A dropdown's default is an index, 0 or more");
+            const field = {
+                type: "dropdown",
+                text: formText(label, "A dropdown's label"),
+                options: items.map((item) => formText(item, "A dropdown's item")),
+                default: Math.min(defaultValueIndex, Math.max(items.length - 1, 0)),
+            };
+            if (tooltip !== undefined) field.tooltip = formText(tooltip, "A tooltip");
+            this.#elements.push(field);
+            return this;
+        }
+
+        show(player) {
+            const elements = this.#elements.map((element) => ({ ...element }));
+            const json = { type: "custom_form", title: this.#title, content: elements };
+            if (this.#submit !== undefined) json.submit = this.#submit;
+            return showForm(
+                player,
+                json,
+                (value) => {
+                    // A value for each element, in order: what headers, labels and dividers get is left undefined.
+                    if (!Array.isArray(value)) throw new Error("not a list of values");
+                    const values = elements.map((element, at) => {
+                        const entry = value[at];
+                        switch (element.type) {
+                            case "input":
+                                if (typeof entry !== "string") throw new Error("not text");
+                                return entry;
+                            case "toggle":
+                                if (typeof entry !== "boolean") throw new Error("not a toggle");
+                                return entry;
+                            case "slider":
+                                if (typeof entry !== "number" || entry < element.min || entry > element.max) throw new Error("not on the slider");
+                                return entry;
+                            case "dropdown":
+                                if (!Number.isInteger(entry) || entry < 0 || entry >= element.options.length) throw new Error("not an item");
+                                return entry;
+                            default:
+                                return undefined;
+                        }
+                    });
+                    return new ModalFormResponse(making, undefined, values);
+                },
+                (reason) => new ModalFormResponse(making, reason, undefined),
+            );
+        }
+    }
+
+    /** What closes players' forms, as Script API's UIManager. */
+    class UIManager {
+        constructor(key) {
+            made(key);
+            Object.freeze(this);
+        }
+
+        /** Closes every form [player] has up, each of which is answered as closed. */
+        closeAllForms(player) {
+            if (!(player instanceof Player)) throw new TypeError("closeAllForms closes a Player's forms");
+            call("form.closeAll", player.id);
+        }
+    }
+
+    const uiManager = new UIManager(making);
+
+    const ui = Object.freeze({
+        ActionFormData, ActionFormResponse, FormCancelationReason, FormRejectError, FormRejectReason, FormResponse,
+        MessageFormData, MessageFormResponse, ModalFormData, ModalFormResponse, UIManager,
+        uiManager,
+    });
+
     const core = Object.freeze({
         Difficulty, Experiment, FlatPreset, GameMode, Generator,
         CommandErrorReason, CommandParamType, CommandPermissionLevel, CommandSource, CommandStatus, EntityComponentTypes,
@@ -2364,5 +2726,5 @@
         WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError,
         system, world,
     });
-    return { core, admin, join, console, fireStartup, runCommand, dispatch, amend, tick: ticked };
+    return { core, admin, ui, answerForm, join, console, fireStartup, runCommand, dispatch, amend, tick: ticked };
 })
