@@ -11,7 +11,7 @@ export const REVIEWED_SCOPE = '@kore-plugins/';
 /** The keyword every Kore plugin on npm has, which search finds them by. */
 export const KEYWORD = 'kore-plugin';
 
-/** [spec], like `welcome`, `welcome@1.2.0` or `@someone/thing@latest`, as a package's name and the version or tag asked for. */
+/** [spec], like `example`, `example@1.2.0` or `@someone/thing@latest`, as a package's name and the version or tag asked for. */
 export function parseSpec(spec) {
 	const at = spec.lastIndexOf('@');
 	const [name, wanted] = at > 0 ? [spec.slice(0, at), spec.slice(at + 1)] : [spec, ''];

@@ -31,8 +31,8 @@ ${bold('Options')}
   -h, --help           Shows this
   -v, --version        Shows kore-bds's version
 
-A plugin's name is a reviewed plugin's, like ${bold('welcome')} for @kore-plugins/welcome, or an npm package's, like
-${bold('@someone/thing')}. Add @<version> to pick one: ${bold('welcome@1.2.0')}.`;
+A plugin's name is a reviewed plugin's, like ${bold('example')} for @kore-plugins/example, or an npm package's, like
+${bold('@someone/thing')}. Add @<version> to pick one: ${bold('example@1.2.0')}.`;
 
 /** [argv] as a command's words and the server's folder. */
 function parse(argv) {

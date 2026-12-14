@@ -5,7 +5,7 @@ Installs and starts [Kore](https://github.com/KoreMC/kore), the Minecraft Bedroc
 ```sh
 npx kore-bds install           # Kore's latest release, in the folder you're in
 npx kore-bds start             # runs it
-npx kore-bds plugin install welcome
+npx kore-bds plugin install example
 ```
 
 Or install it once, to type `kore-bds` anywhere:
@@ -36,10 +36,10 @@ Kore needs Java 25 or later. `install` says if it isn't there, and `start` won't
 
 A plugin's name is either:
 
-- a **reviewed** plugin's, like `welcome`, which means [`@kore-plugins/welcome`](https://github.com/KoreMC/plugins): read by a maintainer before it's published from [KoreMC/plugins](https://github.com/KoreMC/plugins), or
+- a **reviewed** plugin's, like `example`, which means [`@kore-plugins/example`](https://github.com/KoreMC/plugins): read by a maintainer before it's published from [KoreMC/plugins](https://github.com/KoreMC/plugins), or
 - any npm package's, like `@someone/thing`, with the `kore-plugin` keyword. Anyone can publish those, and `kore-bds` says they aren't reviewed.
 
-Add `@<version>` to pick a version: `welcome@1.2.0`. Each download is checked against the checksum npm has for it, and a plugin is only put in place once it's checked to be one Kore can run, so a failed install leaves the server as it was. Then restart the server, or run `/reload <id>` in it.
+Add `@<version>` to pick a version: `example@1.2.0`. Each download is checked against the checksum npm has for it, and a plugin is only put in place once it's checked to be one Kore can run, so a failed install leaves the server as it was. Then restart the server, or run `/reload <id>` in it.
 
 `kore-bds` keeps what it installed in `plugins/.kore-bds.json`. It never touches a plugin it didn't install.
 
