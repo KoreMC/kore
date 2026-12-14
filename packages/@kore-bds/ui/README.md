@@ -21,7 +21,7 @@ const response = await new ActionFormData()
 if (response.selection === 1) sendToArena(player);
 ```
 
-`selection` is the button pressed, from 0, counting only buttons: `header`, `label` and `divider` add text and lines between them. A button's icon is a texture's path, or, as Kore's own, a picture's address from `https://`.
+`selection` is the button pressed, from 0, counting only buttons: `header`, `label` and `divider` add text and lines between them. A button's icon is a texture's path, or, as Kore's own, a picture's address from `https://`. The client only fetches a picture from the web once something about the player changes with the form up, so Kore sends their experience again, as it is, a moment after showing it.
 
 ## A yes or no
 

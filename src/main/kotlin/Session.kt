@@ -769,6 +769,12 @@ private val packetLog = LoggerFactory.getLogger(PACKET_LOG)
 
 /** Batches this size or larger are compressed. Small ones cost more to compress than they save. */
 /** The bed's messages, of which one shows also as a respawn finds the bed gone. */
+/** What a form's JSON has in it for a button's image from the web. */
+private const val WEB_IMAGE = "\"type\":\"url\""
+
+/** The ticks after a form with an image from the web is shown at which the player's attributes go again, so the client fetches it. */
+private val FORM_IMAGE_NUDGES = listOf(2, 10, 20)
+
 private const val BED_NOT_VALID = "tile.bed.notValid"
 private const val ANCHOR_NOT_VALID = "tile.respawn_anchor.notValid"
 
@@ -6379,6 +6385,7 @@ class Session(
      */
     internal fun tickScreen() {
         if (!isInGame) return
+        tickFormImages()
         sidebar?.let { if (!sidebarSent) showSidebar(it, again = false) }
         for ((id, bar) in shownBars) if (id !in barEntities) showBar(id, bar)
         if (barEntities.isEmpty()) return
@@ -8190,11 +8197,36 @@ class Session(
     private val forms = HashMap<Int, (FormAnswer) -> Unit>()
     private var lastFormId = 0
 
+    /**
+     * Ticks since a form with an image from the web went to the player, while they've yet to answer it, or null.
+     * The client only fetches such an image once their attributes change with the form up, so
+     * their experience is sent again, as it is, at each of [FORM_IMAGE_NUDGES].
+     */
+    private var formImageTicks: Int? = null
+
+    /** The form [formImageTicks] counts from. */
+    private var formImageId = 0
+
     override fun showForm(json: String, answered: (FormAnswer) -> Unit) {
         if (!isInGame) return answered(FormAnswer.Rejected(FormAnswer.PLAYER_QUIT))
         val id = ++lastFormId
         forms[id] = answered
         send(ModalFormRequestPacket(id, json))
+        if (WEB_IMAGE in json) {
+            formImageTicks = 0
+            formImageId = id
+        }
+    }
+
+    /** Nudges the client into fetching a form's images from the web, a few ticks after it's shown. */
+    private fun tickFormImages() {
+        val ticks = formImageTicks ?: return
+        if (formImageId !in forms || ticks > FORM_IMAGE_NUDGES.last()) {
+            formImageTicks = null
+            return
+        }
+        if (ticks in FORM_IMAGE_NUDGES) sendExperience()
+        formImageTicks = ticks + 1
     }
 
     override fun closeForms() = tell(ClientboundCloseFormPacket())

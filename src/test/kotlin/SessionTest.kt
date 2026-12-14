@@ -1126,6 +1126,27 @@ class SessionTest {
     }
 
     @Test
+    fun `a form with an image from the web has the player's experience sent again as it's up, so the client fetches the image`() {
+        spawn()
+        var shown = 0
+        fun nudgedAt(json: String, answerAfter: Int? = null): List<Int> {
+            session.showForm(json) {}
+            val id = ++shown
+            sent.clear()
+            return (0 until 25).filter { tick ->
+                if (tick == answerAfter) clientSends(modalFormResponse(id, "0"))
+                session.tickScreen()
+                receivedPackets().any { Unpooled.wrappedBuffer(it).readVarUInt() == 29 }
+            }
+        }
+
+        val web = """{"type":"form","elements":[{"type":"button","text":"A","image":{"type":"url","data":"https://example.com/a.png"}}]}"""
+        assertEquals(listOf(2, 10, 20), nudgedAt(web))
+        assertEquals(listOf(2), nudgedAt(web, answerAfter = 5))
+        assertEquals(emptyList(), nudgedAt("""{"type":"form","elements":[{"type":"button","text":"A","image":{"type":"path","data":"textures/a"}}]}"""))
+    }
+
+    @Test
     fun `closing the inventory is agreed to, and it can open again`() {
         spawn()
         clientSends(interact(action = 6, target = 7))
