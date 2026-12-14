@@ -94,6 +94,7 @@ import org.koremc.protocol.ContainerSetData
 import org.koremc.protocol.ContainerType
 import org.koremc.protocol.DeathInfo
 import org.koremc.protocol.Difficulty
+import org.koremc.protocol.CorrectPlayerMovePrediction
 import org.koremc.protocol.Disconnect
 import org.koremc.protocol.EditedBlockData
 import org.koremc.protocol.EnchantOption
@@ -737,6 +738,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
 import kotlin.random.Random
@@ -848,6 +850,9 @@ private const val THROWN_PICKUP_DELAY = 40
 
 /** How fast a thrown item leaves the player's hand, in blocks a tick, and the lift it gets. */
 private const val DROP_SPEED = 0.3
+
+/** What a player kicked for moving farther than they can is told. */
+private const val MOVED_TOO_FAR = "Kicked for moving farther than the game allows"
 private const val DROP_LIFT = 0.1f
 
 /** How high above where an item lies the client puts it, an eighth of a block. */
@@ -1540,9 +1545,19 @@ class Session(
     /** The chunks the client has, as far as Kore knows. */
     private val sentChunks = HashSet<ChunkPos>()
 
+    /** How far the player's moves go, which the movement check holds them to. */
+    private val moveCheck = MovementCheck(config.movementChecks.kickAfter)
+
+    /** Whether [position] is being set from what the client said, not by the server moving the player itself. */
+    private var takingMove = false
+
     /** Where the player's eyes are, as the client last reported. */
     var position = Vec3(world.spawn.x + 0.5f, world.spawn.y + PLAYER_EYE_HEIGHT, world.spawn.z + 0.5f)
-        private set
+        private set(value) {
+            field = value
+            // The server moving the player: their client goes on saying where it had them till it hears, which isn't counted against it.
+            if (!takingMove) moveCheck.moved()
+        }
 
     /** Whether the player is sprinting, as their input last said. */
     var sprinting = false
@@ -2105,10 +2120,19 @@ class Session(
             teleportedTo = null
         }
         if (riding != null) return rideInput(packet)
+        if (!moveAllowed(packet)) {
+            yaw = packet.yaw
+            pitch = packet.pitch
+            headYaw = packet.headYaw
+            onInputs(packet)
+            return
+        }
         val fellFrom = feet.y
         val from = position
         lastFeet = feet
+        takingMove = true
         position = reported
+        takingMove = false
         delta = packet.delta
         if (pistonWatch > 0) {
             pistonWatch--
@@ -2131,6 +2155,56 @@ class Session(
         viewCentre = chunk
         val sent = updateView(radius)
         log.debug("{}'s view moved to chunk {}, {}, so {} chunks came into it", player?.displayName, chunk.x, chunk.z, sent)
+    }
+
+    /**
+     * Whether the player may have gone where [packet] says, in one input.
+     * A move farther than any way of moving goes is refused: the player
+     * stays where the server has them, and their client is put back there,
+     * once a round trip. Each refused move counts against them, unless the
+     * server had just moved or pushed them, and too many close together get
+     * them kicked, as kore.json's `movementChecks` says.
+     */
+    private fun moveAllowed(packet: PlayerAuthInput): Boolean {
+        if (!config.movementChecks.enabled) return true
+        val to = packet.position
+        val verdict = moveCheck.judge(position, to, moveReach())
+        if (verdict == MovementCheck.Verdict.TAKEN) return true
+        if (verdict == MovementCheck.Verdict.REFUSED) return false
+        send(CorrectPlayerMovePrediction(position, delta, packet.pitch, packet.yaw, onGround, packet.tick))
+        if (verdict == MovementCheck.Verdict.CORRECTED) {
+            log.debug("{} moved from {} to {} just after the server moved them, and was put back", name, position, to)
+            return false
+        }
+        val dx = to.x - position.x
+        val dz = to.z - position.z
+        log.warn(
+            "{} moved {} blocks across and {} up in one input, farther than they can, and was put back, {} times in five seconds",
+            name, "%.1f".format(sqrt(dx * dx + dz * dz)), "%.1f".format(to.y - position.y), moveCheck.count,
+        )
+        if (verdict == MovementCheck.Verdict.KICKED) {
+            log.info("{} was kicked for moving farther than they can, again and again", name)
+            disconnect(Disconnect.Reason.KICKED_FOR_EXPLOIT, MOVED_TOO_FAR)
+        }
+        return false
+    }
+
+    /**
+     * The farthest the player can go in an input now, before a speed they
+     * had or the server gave them: far, gliding, spinning on a Riptide
+     * trident or holding one, else as far as they fly, if they may, or walk,
+     * jump and levitate, at the speed their effects and flying speed give.
+     */
+    private fun moveReach(): Reach {
+        val trident = heldStack?.takeIf { it.item.name == TRIDENT }
+        if (gliding || spinning || (trident?.levelOf(RIPTIDE) ?: 0) > 0) return Reach.LAUNCHED
+        return Reach.of(
+            flying = flying || mayFly,
+            flyScale = max(flySpeed / PLAYER_FLY_SPEED, verticalFlySpeed / PLAYER_VERTICAL_FLY_SPEED),
+            speed = effects.level(Effect.SPEED),
+            jumpBoost = effects.level(Effect.JUMP_BOOST),
+            levitation = effects.level(Effect.LEVITATION),
+        )
     }
 
     /**
@@ -8786,6 +8860,8 @@ class Session(
 
     /** Sends [packets] together in one batch. */
     private fun send(vararg packets: ServerPacket) {
+        // A speed the server gives the player, which their moves may add for a while.
+        for (packet in packets) if (packet is SetActorMotion && packet.entityId == entityId) moveCheck.pushed(packet.motion)
         val batch = batches.encode(packets.map { it.encode(gameVersion) })
         packetLog.debug("-> {}: {} ({} bytes)", who, names(packets), batch.size)
         send(batch)

@@ -189,6 +189,7 @@ import org.koremc.plugin.TitleTimes
 import org.koremc.protocol.Ability
 import org.koremc.protocol.AddMob
 import org.koremc.protocol.BossEventPacket
+import org.koremc.protocol.CorrectPlayerMovePrediction
 import org.koremc.protocol.Disconnect
 import org.koremc.protocol.MoveActorAbsolute
 import org.koremc.protocol.PermissionLevel
@@ -275,7 +276,8 @@ class SessionTest {
     private val authenticator = LoginAuthenticator(MultiplayerTokenVerifier(keys = { authority.keys }), onlineMode = true)
 
     /** Survival, unless a test switches to creative before the session starts. */
-    private var config = ServerConfig(protocol = PROTOCOL, viewDistance = 8, gameMode = GameMode.SURVIVAL)
+    // Tests here move players far in one input to get them where they're wanted: the movement check is tested on its own.
+    private var config = ServerConfig(protocol = PROTOCOL, viewDistance = 8, gameMode = GameMode.SURVIVAL, movementChecks = MovementChecks(enabled = false))
 
     /** What plugins would hear of the player, with no plugins unless a test says. */
     private var events: ServerEvents = ServerEvents.NONE
@@ -1024,6 +1026,54 @@ class SessionTest {
 
         assertEquals(start, session.position)
         assertTrue(sent.isEmpty())
+    }
+
+    @Test
+    fun `a move farther than the player can go is refused, and the client put back`() {
+        config = config.copy(movementChecks = MovementChecks())
+        spawn()
+        val start = session.position
+
+        clientSends(playerAuthInput(Vec3(start.x + 20f, start.y, start.z), tick = 120))
+
+        assertEquals(start, session.position)
+        val correction = CorrectPlayerMovePrediction(start, Vec3(0f, 0f, 0f), 0f, 0f, false, 120)
+        assertTrue(receivedPackets().any { it.contentEquals(correction.encode()) })
+
+        // Until the client has the correction, it goes on from where it was, quietly refused.
+        clientSends(playerAuthInput(Vec3(start.x + 20.2f, start.y, start.z), tick = 121))
+        assertEquals(start, session.position)
+        assertTrue(sent.isEmpty())
+
+        clientSends(playerAuthInput(Vec3(start.x + 0.2f, start.y, start.z), tick = 122))
+        assertEquals(Vec3(start.x + 0.2f, start.y, start.z), session.position)
+    }
+
+    @Test
+    fun `moving farther than the player can again and again gets them kicked`() {
+        config = config.copy(movementChecks = MovementChecks())
+        spawn()
+        val start = session.position
+        // Two seconds standing still, past what spawning lets go.
+        repeat(40) { clientSends(playerAuthInput(start)) }
+
+        repeat(5) {
+            clientSends(playerAuthInput(Vec3(start.x, start.y + 30f, start.z)))
+            repeat(9) { clientSends(playerAuthInput(start)) }
+        }
+
+        assertTrue(receivedPackets().any { it.contentEquals(Disconnect(Disconnect.Reason.KICKED_FOR_EXPLOIT, "Kicked for moving farther than the game allows").encode()) })
+    }
+
+    @Test
+    fun `with movement checks off, any move is taken`() {
+        config = config.copy(movementChecks = MovementChecks(enabled = false))
+        spawn()
+        val far = Vec3(session.position.x + 20f, session.position.y, session.position.z)
+
+        clientSends(playerAuthInput(far))
+
+        assertEquals(far, session.position)
     }
 
     @Test

@@ -71,6 +71,7 @@ private data class KoreSettings(
     val commandLimits: CommandLimits,
     val logs: LogSettings,
     val koreCommands: KoreCommands,
+    val movementChecks: MovementChecks,
 )
 
 /** Settings an older kore.json or kore.jsonc had at its top level, which are in `network` now. */
@@ -92,7 +93,7 @@ private val MOVED_TO_WORLDS = listOf("flatWorldPreset", "features")
  */
 fun ServerConfig.withKoreSettings(file: Path, older: Path? = null): ServerConfig {
     val defaults = settingsJson.encodeToJsonElement(
-        KoreSettings.serializer(), KoreSettings(NetworkSettings(advertisedAddresses, operatorDomain), shutdownMessage, commandLimits, logs, koreCommands),
+        KoreSettings.serializer(), KoreSettings(NetworkSettings(advertisedAddresses, operatorDomain), shutdownMessage, commandLimits, logs, koreCommands, movementChecks),
     ).jsonObject
     val source = when {
         file.exists() -> file
@@ -140,7 +141,7 @@ fun ServerConfig.withKoreSettings(file: Path, older: Path? = null): ServerConfig
     }
     return copy(
         advertisedAddresses = settings.network.advertisedAddresses, operatorDomain = settings.network.operatorDomain, shutdownMessage = settings.shutdownMessage,
-        commandLimits = settings.commandLimits, logs = settings.logs, koreCommands = settings.koreCommands, flatWorldPreset = preset ?: flatWorldPreset, features = features ?: this.features,
+        commandLimits = settings.commandLimits, logs = settings.logs, koreCommands = settings.koreCommands, movementChecks = settings.movementChecks, flatWorldPreset = preset ?: flatWorldPreset, features = features ?: this.features,
     )
 }
 

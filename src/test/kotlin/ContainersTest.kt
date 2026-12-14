@@ -98,7 +98,8 @@ private const val PLAYER_ENCHANT_OPTIONS = 146
 class ContainersTest {
     private val authority = TestAuthority()
     private val authenticator = LoginAuthenticator(MultiplayerTokenVerifier(keys = { authority.keys }), onlineMode = true)
-    private var config = ServerConfig(protocol = PROTOCOL, viewDistance = 8, gameMode = GameMode.CREATIVE)
+    // Tests here move players far in one input to get them where they're wanted: the movement check is tested on its own.
+    private var config = ServerConfig(protocol = PROTOCOL, viewDistance = 8, gameMode = GameMode.CREATIVE, movementChecks = MovementChecks(enabled = false))
 
     private fun state(name: String, vararg properties: Pair<String, Any>) = BlockState(name, NbtMap.fromMap(mapOf(*properties)), version = 18168865)
 

@@ -15,6 +15,7 @@ private const val PLAYER_LIST = 63
 internal const val PLAYER_SKIN = 93
 private const val PLAYER_START_ITEM_COOLDOWN = 176
 private const val DEATH_INFO = 189
+private const val CORRECT_PLAYER_MOVE_PREDICTION = 161
 
 /**
  * A player who died respawning, in steps: the server saying it's looking
@@ -323,4 +324,36 @@ internal fun decodeAnimate(buffer: ByteBuf): Animate {
     val swingSource = if (buffer.readBoolean()) buffer.readString() else null
     val hand = buffer.readVarUInt()
     return Animate(action, entityId, data, swingSource, hand)
+}
+
+/**
+ * Puts the client's own player back at [position], their eyes, moving at
+ * [delta]: the server refusing the move the client predicted for the input
+ * of [tick], which the client replays its inputs since from.
+ */
+data class CorrectPlayerMovePrediction(
+    val position: Vec3,
+    val delta: Vec3,
+    val pitch: Float,
+    val yaw: Float,
+    val onGround: Boolean,
+    val tick: Long,
+) : ServerPacket {
+    override val id get() = CORRECT_PLAYER_MOVE_PREDICTION
+
+    override fun encodeBody(out: ByteBuf) {
+        out.writeByte(PLAYER_PREDICTION)
+        out.writeVec3(position)
+        out.writeVec3(delta)
+        out.writeFloatLE(pitch)
+        out.writeFloatLE(yaw)
+        out.writeBoolean(false) // A vehicle's angular velocity, which a player's correction hasn't
+        out.writeBoolean(onGround)
+        out.writeVarULong(tick)
+    }
+
+    private companion object {
+        /** The correction is of the player, not a vehicle they steer. */
+        const val PLAYER_PREDICTION = 0
+    }
 }

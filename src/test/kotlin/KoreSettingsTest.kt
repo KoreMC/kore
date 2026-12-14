@@ -47,6 +47,10 @@ class KoreSettingsTest {
                 "\t\"koreCommands\": {\n" +
                 "\t\t\"about\": true,\n" +
                 "\t\t\"reload\": true\n" +
+                "\t},\n" +
+                "\t\"movementChecks\": {\n" +
+                "\t\t\"enabled\": true,\n" +
+                "\t\t\"kickAfter\": 5\n" +
                 "\t}\n" +
                 "}\n",
             file.readText(),

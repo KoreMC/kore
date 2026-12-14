@@ -4,6 +4,7 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Movement checks: a player who moves farther than they can is put back, and kicked if it keeps happening
 - `npx kore-bds` runs again: its command was left out of the package since 1.0.1
 
 ## 0.3.0

@@ -161,7 +161,8 @@ private const val VERTICAL_COLLISION = 50
 class PlayersTest {
     private val authority = TestAuthority()
     private val authenticator = LoginAuthenticator(MultiplayerTokenVerifier(keys = { authority.keys }), onlineMode = true)
-    private var config = ServerConfig(protocol = PROTOCOL, viewDistance = 8, gameMode = GameMode.SURVIVAL)
+    // Tests here move players far in one input to get them where they're wanted: the movement check is tested on its own.
+    private var config = ServerConfig(protocol = PROTOCOL, viewDistance = 8, gameMode = GameMode.SURVIVAL, movementChecks = MovementChecks(enabled = false))
 
     /** What plugins would hear of the players, with no plugins unless a test says. */
     private var events: ServerEvents = ServerEvents.NONE

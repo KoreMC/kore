@@ -304,6 +304,7 @@ data class Disconnect(
         NOT_ALLOWED(45),
         NOT_AUTHENTICATED(46),
         KICKED(55),
+        KICKED_FOR_EXPLOIT(56),
         SHUTDOWN(68),
     }
 

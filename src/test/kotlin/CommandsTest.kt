@@ -133,7 +133,8 @@ private const val HANDLED_TELEPORT = 37
 class CommandsTest {
     private val authority = TestAuthority()
     private val authenticator = LoginAuthenticator(MultiplayerTokenVerifier(keys = { authority.keys }), onlineMode = true)
-    private var config = ServerConfig(protocol = PROTOCOL, viewDistance = 8, gameMode = GameMode.SURVIVAL)
+    // Tests here move players far in one input to get them where they're wanted: the movement check is tested on its own.
+    private var config = ServerConfig(protocol = PROTOCOL, viewDistance = 8, gameMode = GameMode.SURVIVAL, movementChecks = MovementChecks(enabled = false))
 
     private val stone = BlockState("minecraft:stone", NbtMap.EMPTY, version = 18168865)
     private val palette = BlockPalette(listOf(BlockState(AIR, NbtMap.EMPTY, version = 18168865), stone))
