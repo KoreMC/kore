@@ -4,6 +4,27 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+## 0.3.0
+
+The third release, for Minecraft Bedrock **1.26.70** (protocol 2259). Kore is still early: play it with friends, not on a public server yet.
+
+### What's new
+
+- Several worlds on one server: each world registered at startup is playable, keeps its own player data and runs its own
+  plugins, and players move between them
+- Villagers and trading: jobs, beds, work, breeding, curing zombie villagers, and wandering traders
+- Plugins do much more: many more events, which they can change or stop, players' health, inventory and armour, dynamic
+  properties, the Nether and the End, transfers, forms from `@kore-bds/ui`, and virtual containers
+- `kore-bds` installs and starts Kore and finds and installs plugins, and `update.bat` and `update.sh` update Kore
+- The allowlist, `/execute`, `/tag`, and more of the dedicated server's commands
+
+### Not yet
+
+- Movement checks: the server takes the client's word for where a player is
+- Terrain: worlds are flat, and the Nether and the End are a platform each in the void
+
+### Everything in this release
+
 - Plugins hear of more events: game mode changes, block clicks, item use, hotbar slots, hurts and deaths, buttons, levers and weather
 - Plugins can change or stop hurts, healing, effects and weather, stop trips through portals, and hear of joins, sneaking, pickups, health, breaking and dimension changes
 - Plugins reach blocks in the Nether and the End
