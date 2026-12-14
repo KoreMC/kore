@@ -97,6 +97,27 @@ private const val POTION_GRAVITY = 0.05
 /** How long a projectile that can be turned back can't be again, once thrown or turned back, in ticks: half a second. */
 private const val DEFLECT_IMMUNITY = 10
 
+/** How big a ghast's fireball is, and a blaze's, llama spit and the dragon's, a shulker's bullet and a wither's skull, as their entity files have them. */
+private const val FIREBALL_SIZE = 1f
+private const val SMALL_FIREBALL_SIZE = 0.31f
+private const val SHULKER_BULLET_SIZE = 0.625f
+private const val WITHER_SKULL_SIZE = 0.15f
+
+/** How hard a ghast's fireball hits whoever it hits, a blaze's, llama spit, a shulker's bullet and a breeze's wind charge, as their `impact_damage` has it. */
+private const val FIREBALL_DAMAGE = 6f
+private const val SMALL_FIREBALL_DAMAGE = 5f
+private const val LLAMA_SPIT_DAMAGE = 1f
+private const val SHULKER_BULLET_DAMAGE = 4f
+private const val BREEZE_CHARGE_DAMAGE = 1f
+
+/** How much faster llama spit falls each tick, and a shulker's bullet with nobody to follow. */
+private const val LLAMA_SPIT_GRAVITY = 0.06
+private const val SHULKER_BULLET_GRAVITY = 0.05
+
+/** How fast a shulker's bullet flies after whoever it follows, in blocks a tick, and how much of the way toward them it turns each tick. */
+private const val SHULKER_BULLET_SPEED = 0.4f
+private const val SHULKER_BULLET_TURN = 0.25f
+
 /** The game's egg, and its climate variant, which its look goes by, as the game's own egg entity has them. */
 const val EGG_ENTITY = "minecraft:egg"
 const val CLIMATE_VARIANT = "minecraft:climate_variant"
@@ -129,6 +150,12 @@ enum class ProjectileKind(
     val deflects: Boolean = false,
     val speed: Float = THROW_SPEED,
     val tilt: Float = 0f,
+    val uncertainty: Float = 0f,
+    val uncertaintyPerDifficulty: Float = 0f,
+    val deflectImmunity: Int = DEFLECT_IMMUNITY,
+    val homing: Boolean = false,
+    val breaksWhenHit: Boolean = false,
+    val mobShot: Boolean = false,
 ) {
     SNOWBALL("minecraft:snowball", "minecraft:snowball", "Snowball", drop = EYE_DROP),
     // A frostbite's, which flies as a snowball does, and does nobody harm either, but breaks into bits of ice.
@@ -149,6 +176,39 @@ enum class ProjectileKind(
     FIREWORK(null, "minecraft:fireworks_rocket", "Firework Rocket", gravity = 0.0, drag = 0.0),
     SPLASH_POTION("minecraft:splash_potion", "minecraft:splash_potion", "Potion", POTION_GRAVITY, drop = EYE_DROP, speed = POTION_SPEED, tilt = POTION_TILT),
     LINGERING_POTION("minecraft:lingering_potion", "minecraft:lingering_potion", "Lingering Potion", POTION_GRAVITY, drop = EYE_DROP, speed = POTION_SPEED, tilt = POTION_TILT),
+    // A bottle o' enchanting, thrown as a potion is, which breaks into experience.
+    XP_BOTTLE("minecraft:experience_bottle", "minecraft:xp_bottle", "Bottle o' Enchanting", POTION_GRAVITY, drop = EYE_DROP, speed = POTION_SPEED, tilt = POTION_TILT, mobShot = true),
+    // What mobs shoot, as their entity files have it: a ghast's fireball, which a hit turns back, and explodes; a blaze's,
+    // which sets alight what it hits; a llama's spit; a shulker's bullet, which follows whoever it's shot at, and a hit
+    // breaks; a wither's skulls, the blue one slower, and turned back by a hit; and a breeze's wind charge.
+    FIREBALL(
+        null, "minecraft:fireball", "Fireball", gravity = 0.0, drag = 0.0, width = FIREBALL_SIZE, height = FIREBALL_SIZE, impact = FIREBALL_DAMAGE,
+        deflects = true, speed = 1.6f, deflectImmunity = 0, mobShot = true,
+    ),
+    SMALL_FIREBALL(
+        null, "minecraft:small_fireball", "Small Fireball", gravity = 0.0, drag = 0.0, width = SMALL_FIREBALL_SIZE, height = SMALL_FIREBALL_SIZE,
+        impact = SMALL_FIREBALL_DAMAGE, deflects = true, speed = 1.3f, uncertainty = 10f, deflectImmunity = 0, mobShot = true,
+    ),
+    LLAMA_SPIT(
+        null, "minecraft:llama_spit", "Llama Spit", LLAMA_SPIT_GRAVITY, drag = 0.0, width = SMALL_FIREBALL_SIZE, height = SMALL_FIREBALL_SIZE,
+        impact = LLAMA_SPIT_DAMAGE, deflects = true, speed = 1.5f, uncertainty = 10f, uncertaintyPerDifficulty = 4f, deflectImmunity = 0, mobShot = true,
+    ),
+    SHULKER_BULLET(
+        null, "minecraft:shulker_bullet", "Shulker Bullet", SHULKER_BULLET_GRAVITY, drag = 0.0, width = SHULKER_BULLET_SIZE, height = SHULKER_BULLET_SIZE,
+        impact = SHULKER_BULLET_DAMAGE, speed = SHULKER_BULLET_SPEED, homing = true, breaksWhenHit = true, mobShot = true,
+    ),
+    WITHER_SKULL(
+        null, "minecraft:wither_skull", "Wither Skull", gravity = 0.0, drag = 0.0, width = WITHER_SKULL_SIZE, height = WITHER_SKULL_SIZE,
+        speed = 1.2f, uncertainty = 7.5f, uncertaintyPerDifficulty = 1f, mobShot = true,
+    ),
+    WITHER_SKULL_DANGEROUS(
+        null, "minecraft:wither_skull_dangerous", "Wither Skull", gravity = 0.0, drag = 0.0, width = WITHER_SKULL_SIZE, height = WITHER_SKULL_SIZE,
+        deflects = true, speed = 0.6f, uncertainty = 7.5f, uncertaintyPerDifficulty = 1f, deflectImmunity = 0, mobShot = true,
+    ),
+    BREEZE_WIND_CHARGE(
+        null, "minecraft:breeze_wind_charge_projectile", "Wind Charge", gravity = 0.0, drag = 0.0, width = WIND_CHARGE_SIZE, height = WIND_CHARGE_SIZE,
+        impact = BREEZE_CHARGE_DAMAGE, deflects = true, speed = 0.7f, uncertainty = 5f, uncertaintyPerDifficulty = 4f, mobShot = true,
+    ),
     ;
 
     /** Whether it's an egg, of any colour. */
@@ -156,6 +216,15 @@ enum class ProjectileKind(
 
     /** Whether it's a thrown potion, which carries the potion it is as its [Projectile.item]. */
     val thrownPotion get() = this == SPLASH_POTION || this == LINGERING_POTION
+
+    /** Whether it's a wind charge, a player's or a breeze's, which bursts. */
+    val windCharge get() = this == WIND_CHARGE || this == BREEZE_WIND_CHARGE
+
+    /** Whether it's a wither's skull, of either colour. */
+    val witherSkull get() = this == WITHER_SKULL || this == WITHER_SKULL_DANGEROUS
+
+    /** Whether nothing pulls it down, so it flies on until it hits something, or goes after a minute. */
+    val floats get() = gravity == 0.0 && this != FIREWORK
 
     companion object {
         /** What [item] is thrown as, or null for an item that isn't thrown. */
@@ -191,7 +260,7 @@ data class ArrowShot(
  * nothing back. A thrown potion or firework rocket is its [item] too, and
  * a rocket bursts once it's flown for its [fuse], in ticks. One launched
  * by hand [climbs], faster and faster, rather than flying straight on, as
- * one shot from a crossbow does.
+ * one shot from a crossbow does. A shulker's bullet follows its [target].
  */
 class Projectile(
     val id: Long,
@@ -204,6 +273,7 @@ class Projectile(
     val fromCreative: Boolean = false,
     val fuse: Int = 0,
     val climbs: Boolean = false,
+    val target: Long? = null,
 ) : Tagged {
     /** Its tags, which `/tag` and plugins give it, and selectors pick it out by, in the order they were given, as the game saves them. */
     override val tags = LinkedHashSet<String>()
@@ -231,7 +301,7 @@ class Projectile(
         private set
 
     /** Whether a hit would turn it back now, as it does a wind charge, but in the first half second after it's thrown, or turned back. */
-    val deflectable get() = kind.deflects && age - thrownAt >= DEFLECT_IMMUNITY
+    val deflectable get() = kind.deflects && age - thrownAt >= kind.deflectImmunity
 
     /** Which way it points, as the way it last flew: its yaw and pitch, in degrees. */
     var yaw = yawOf(velocity)
@@ -477,8 +547,11 @@ internal fun FlatWorld.tickProjectiles(
         }
         val v = projectile.velocity
         val kind = projectile.kind
+        val followed = projectile.target?.takeIf { kind.homing }?.let(targets::get)
         val velocity = if (projectile.climbs) {
             Vec3(v.x * ROCKET_SPREAD, v.y + ROCKET_CLIMB, v.z * ROCKET_SPREAD)
+        } else if (followed != null) {
+            follow(projectile, followed)
         } else {
             Vec3((v.x * (1 - kind.drag)).toFloat(), (v.y * (1 - kind.drag) - kind.gravity).toFloat(), (v.z * (1 - kind.drag)).toFloat())
         }
@@ -488,13 +561,13 @@ internal fun FlatWorld.tickProjectiles(
             flyRocket(projectile, velocity, hits)
             continue
         }
-        if (kind == ProjectileKind.WIND_CHARGE && projectile.age >= WIND_CHARGE_LIFETIME) {
+        if ((kind.floats || kind.homing) && projectile.age >= WIND_CHARGE_LIFETIME) {
             removeProjectile(projectile.id)
             continue
         }
-        if (kind == ProjectileKind.WIND_CHARGE && to.y > MAX_Y + WIND_CHARGE_CEILING) {
+        if (kind.floats && to.y > MAX_Y + WIND_CHARGE_CEILING) {
             projectile.flown(to, velocity)
-            hits += ProjectileHit.Air(projectile, to)
+            if (kind.windCharge) hits += ProjectileHit.Air(projectile, to)
             removeProjectile(projectile.id)
             continue
         }
@@ -505,7 +578,8 @@ internal fun FlatWorld.tickProjectiles(
             .filter { (id, box) -> id != projectile.bouncedOff || box.grown(HIT_REACH).enteredAlong(from, from) == null }
             // Nobody shoots the boat or cart they're riding.
             .filter { (id, _) -> id != carriers[projectile.thrower] }
-            .mapNotNull { (id, box) -> box.grown(HIT_REACH).enteredAlong(from, to)?.let { id to it } }
+            // One bigger than most, as a ghast's fireball, reaches the further for it.
+            .mapNotNull { (id, box) -> box.grown(HIT_REACH + maxOf(0f, kind.width - PROJECTILE_SIZE) / 2).enteredAlong(from, to)?.let { id to it } }
             .minByOrNull { it.second }
         val hit = when {
             struck != null && (blocked == null || struck.second <= blocked.first) -> ProjectileHit.Entity(projectile, along(from, to, struck.second), struck.first)
@@ -537,6 +611,26 @@ private fun FlatWorld.flyRocket(rocket: Projectile, velocity: Vec3, hits: Mutabl
     val moved = move(Box.around(rocket.position), velocity.x.toDouble(), velocity.y.toDouble(), velocity.z.toDouble())
     fun held(stopped: Boolean, wanted: Float) = if (stopped) 0f else wanted
     rocket.flown(moved.box.bottom(), Vec3(held(moved.stoppedX, velocity.x), held(moved.stoppedY, velocity.y), held(moved.stoppedZ, velocity.z)))
+}
+
+/**
+ * How a shulker's [bullet] flies a tick after whoever it follows, in their
+ * [box]: toward their middle, turning a share of the way there each tick,
+ * as fast as it goes, which nothing pulls down while it follows.
+ */
+private fun follow(bullet: Projectile, box: Box): Vec3 {
+    val p = bullet.position
+    val dx = (box.min[0] + box.max[0]) / 2 - p.x
+    val dy = (box.min[1] + box.max[1]) / 2 - (p.y + bullet.kind.height / 2)
+    val dz = (box.min[2] + box.max[2]) / 2 - p.z
+    val length = sqrt(dx * dx + dy * dy + dz * dz).takeIf { it > 1e-6 } ?: return bullet.velocity
+    val speed = bullet.kind.speed
+    val v = bullet.velocity
+    val x = v.x + (dx / length * speed - v.x) * SHULKER_BULLET_TURN
+    val y = v.y + (dy / length * speed - v.y) * SHULKER_BULLET_TURN
+    val z = v.z + (dz / length * speed - v.z) * SHULKER_BULLET_TURN
+    val now = sqrt(x * x + y * y + z * z).takeIf { it > 1e-6 } ?: return bullet.velocity
+    return Vec3((x / now * speed).toFloat(), (y / now * speed).toFloat(), (z / now * speed).toFloat())
 }
 
 /** Flies a returning [trident] a tick toward [eyes], whoever threw it: it rises toward them, and is drawn their way, the harder for each level of Loyalty. */

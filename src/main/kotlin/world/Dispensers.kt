@@ -57,7 +57,7 @@ data class Fired(val pos: BlockPos, val facing: Face, val dispensed: Boolean, va
  * shears. Full buckets wait too; spawn eggs hatch.
  */
 private val HELD = setOf(
-    "experience_bottle", "splash_potion", "lingering_potion", "firework_rocket", "fire_charge",
+    "splash_potion", "lingering_potion", "firework_rocket",
     "wind_charge", "trident", "shears", "brush", "carved_pumpkin",
     "wither_skeleton_skull",
 )
@@ -109,7 +109,7 @@ internal fun FlatWorld.fire(pos: BlockPos, dispenser: Dispenser, recipes: Recipe
         dispenser.slots[slot] = there.less(1)
         return Fired(pos, facing, dispensed = true)
     }
-    // An arrow, snowball or egg shoots out of a dispenser's front, as BDS's does.
+    // An arrow, snowball, egg, bottle o' enchanting or fire charge shoots out of a dispenser's front, as BDS's does.
     if (dispenser.kind == DispenserKind.DISPENSER) shotOf(there.stack.item.name)?.let { (kind, power, uncertainty) ->
         dispenser.slots[slot] = there.less(1)
         shoot(pos, facing, kind, power, uncertainty, there.stack.aux)
@@ -220,6 +220,9 @@ private fun shotOf(item: String): Triple<ProjectileKind, Float, Float>? = when (
     "minecraft:egg" -> Triple(ProjectileKind.EGG, 1.5f, 0f)
     "minecraft:brown_egg" -> Triple(ProjectileKind.BROWN_EGG, 1.5f, 0f)
     "minecraft:blue_egg" -> Triple(ProjectileKind.BLUE_EGG, 1.5f, 0f)
+    "minecraft:experience_bottle" -> Triple(ProjectileKind.XP_BOTTLE, 0.5f, 0f)
+    // A fire charge goes out as a blaze's fireball.
+    "minecraft:fire_charge" -> Triple(ProjectileKind.SMALL_FIREBALL, 1.3f, 10f)
     else -> null
 }
 

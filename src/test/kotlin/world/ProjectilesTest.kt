@@ -15,6 +15,7 @@ import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 class ProjectilesTest {
@@ -192,6 +193,47 @@ class ProjectilesTest {
         val hit = assertIs<ProjectileHit.Entity>(world.tickProjectiles(mapOf(7L to them)).single())
         assertEquals(7L, hit.entityId)
         assertTrue(hit.at.x < 2.2f, "it stops where it meets them, at ${hit.at}")
+    }
+
+    @Test
+    fun `a shulker's bullet turns after whoever it's shot at, and with nobody to follow, falls`() {
+        val them = Box.player(Vec3(0.5f, -50f, 10.5f))
+        val bullet = world.spawnProjectile(ProjectileKind.SHULKER_BULLET, thrower = 1, Vec3(0.5f, -50f, 0.5f), Vec3(0.4f, 0f, 0f), target = 7)
+        repeat(10) { world.tickProjectiles(mapOf(7L to them)) }
+        assertTrue(bullet.velocity.z > 0.3f && bullet.position.z > 2f, "it turned toward them: ${bullet.velocity}")
+        assertEquals(0.4f, kotlin.math.sqrt(bullet.velocity.x * bullet.velocity.x + bullet.velocity.y * bullet.velocity.y + bullet.velocity.z * bullet.velocity.z), 1e-3f)
+
+        val lost = world.spawnProjectile(ProjectileKind.SHULKER_BULLET, thrower = 1, Vec3(20.5f, -50f, 0.5f), Vec3(0.4f, 0f, 0f), target = 8)
+        world.tickProjectiles(emptyMap())
+        assertTrue(lost.velocity.y < 0f, "it falls: ${lost.velocity}")
+    }
+
+    @Test
+    fun `a ghast's fireball flies straight on, hits from further for its size, and a hit turns it back at once`() {
+        val fireball = world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 1, Vec3(0.5f, -50f, 0.5f), Vec3(1.6f, 0f, 0f))
+        assertTrue(fireball.deflectable, "at once")
+        world.tickProjectiles(emptyMap())
+        assertEquals(Vec3(1.6f, 0f, 0f), fireball.velocity)
+        // A player whose box is half a block off its line is still hit by it, a block across.
+        val them = Box.player(Vec3(4.5f, -50.5f, 1.4f))
+        val hit = assertIs<ProjectileHit.Entity>(world.tickProjectiles(mapOf(7L to them)).single())
+        assertEquals(7L, hit.entityId)
+        assertTrue(fireball !in world.projectiles)
+
+        // What nothing pulls down goes after a minute.
+        val skull = world.spawnProjectile(ProjectileKind.WITHER_SKULL, thrower = 1, Vec3(0.5f, -50f, 0.5f), Vec3(0f, 0f, 0f))
+        repeat(60 * 20) { world.tickProjectiles(emptyMap()) }
+        assertTrue(skull in world.projectiles)
+        world.tickProjectiles(emptyMap())
+        assertTrue(skull !in world.projectiles)
+    }
+
+    @Test
+    fun `a bottle o' enchanting is thrown as a potion is`() {
+        val bottle = assertNotNull(ProjectileKind.thrownFrom("minecraft:experience_bottle"))
+        assertEquals(ProjectileKind.XP_BOTTLE, bottle)
+        assertEquals(ProjectileKind.SPLASH_POTION.speed, bottle.speed)
+        assertEquals(ProjectileKind.SPLASH_POTION.tilt, bottle.tilt)
     }
 
     @Test

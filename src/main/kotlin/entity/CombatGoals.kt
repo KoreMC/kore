@@ -242,8 +242,12 @@ open class MeleeAttackGoal(v: JsonElement?, private val boxed: Boolean) : Goal(M
  * `behavior.ranged_attack`, after Basalt's and the game's: the mob backs off
  * a target inside `attack_range`'s min, walks to one out of range, and
  * stands once it has seen them a second within range, aiming; then it
- * shoots, the wait to the next shot going from `attack_interval`'s min to
- * its max with the share of its range they are off.
+ * shoots `burst_shots` at a time, `burst_interval` apart, the wait to the
+ * next burst going from `attack_interval`'s min to its max with the share
+ * of its range they are off. With a `charge_shoot_trigger` it charges
+ * while it sees them instead, as a ghast and a blaze do, showing it's
+ * charged once past `charge_charged_trigger`, and loses its charge while
+ * it doesn't.
  */
 class RangedAttackGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
     private val interval: Pair<Int, Int>
@@ -254,9 +258,16 @@ class RangedAttackGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
     private val yawTurn = v.at("y_max_head_rotation").float(30f)
     private val pitchTurn = v.at("x_max_rotation").float(30f)
     private val fov = v.at("ranged_fov").float(90f)
+    private val burstShots = v.at("burst_shots").int(1)
+    private val burstInterval = v.at("burst_interval").seconds(0f)
+    private val chargedTrigger = v.at("charge_charged_trigger").seconds(0f)
+    private val shootTrigger = v.at("charge_shoot_trigger").seconds(0f)
     private var target: Long? = null
     private var seen = 0
     private var timer = 0
+    private var burst = 0
+    private var burstTimer = 0
+    private var charge = 0
 
     init {
         val i = v.at("attack_interval")
@@ -287,7 +298,10 @@ class RangedAttackGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
     override fun stop(mob: GoalMob, cx: GoalContext) {
         target = null
         seen = 0
+        charge = 0
+        burst = 0
         mob.aim(false)
+        mob.charge(false)
     }
 
     override fun tick(mob: GoalMob, cx: GoalContext) {
@@ -309,24 +323,130 @@ class RangedAttackGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
             else -> m.moveToMob(cx.finder, cx.terrain, them.feet, speed)
         }
         m.lookAt(floatArrayOf(them.feet[0], them.feet[1] + them.eyeHeight, them.feet[2]), yawTurn, pitchTurn)
-        val was = timer--
-        if (was > 1) return
-        if (was <= 0) {
-            timer = wait(d2)
+        if (burst <= 0) load(mob, cx, d2, visible) else fire(mob, cx, them, d2, visible)
+    }
+
+    /** Counts down to its next burst, or charges, as it sees its target, [visible], or not. */
+    private fun load(mob: GoalMob, cx: GoalContext, d2: Float, visible: Boolean) {
+        if (shootTrigger <= 0) {
+            val was = timer--
+            if (was == 1) {
+                burst = burstShots
+                burstTimer = 0
+            } else if (was <= 0) {
+                timer = wait(d2)
+            }
             return
         }
-        // Its wait is over: it shoots if it can, and waits again either way.
-        timer = wait(d2)
-        if (!visible || d2 > radius * radius || d2 < radiusMin * radiusMin) return
+        if (visible) {
+            charge++
+            if (charge >= shootTrigger) {
+                burst = burstShots
+                burstTimer = 0
+                // It waits as long again as it charged before it charges again.
+                charge -= 2 * shootTrigger
+            }
+        } else {
+            charge--
+        }
+        mob.charge(charge > chargedTrigger)
+        // A ghast cries out as it's about to shoot.
+        if (charge == chargedTrigger && chargedTrigger > 0) cx.acts += GoalAct.Sound(WARN)
+    }
+
+    /** Shoots the next of its burst at [them], if it sees them in range and before it, and once its burst's done, waits for the next. */
+    private fun fire(mob: GoalMob, cx: GoalContext, them: Seen, d2: Float, visible: Boolean) {
+        val m = mob.mover
+        val was = burstTimer--
+        if (!visible || d2 > radius * radius || d2 < radiusMin * radiusMin || was >= 2) return
         val toward = Math.toDegrees(atan2(-(them.feet[0] - m.position[0]).toDouble(), (them.feet[2] - m.position[2]).toDouble())).toFloat()
         if (abs(wrapDegrees(toward - m.yaw)) > fov / 2f + FOV_SLACK) return
         cx.acts += GoalAct.Shoot(floatArrayOf(them.feet[0], them.feet[1] + them.height / 2f, them.feet[2]), them.id)
+        if (shootTrigger <= 0) timer = wait(d2)
+        if (burst-- >= 2) burstTimer = burstInterval
     }
 
     private companion object {
         const val BACK_OFF = 0.5f
         const val FOV_SLACK = 30f
         const val HOLD = 0.75f
+        const val WARN = "warn"
+    }
+}
+
+/**
+ * `behavior.fire_at_target`, a breeze's: while it isn't walking anywhere
+ * and sees its target within `attack_range`, it turns to them, winds up
+ * for `pre_shoot_delay`, shoots `projectile_def` at them, if they're still
+ * before it, `target_offset` above their feet, then waits out
+ * `post_shoot_delay` and `attack_cooldown` before it winds up again.
+ */
+class FireAtTargetGoal(v: JsonElement?) : Goal(LOOK) {
+    private val radiusMin: Float
+    private val radius: Float
+    private val cooldown = v.at("attack_cooldown").seconds(0.5f)
+    private val before = v.at("pre_shoot_delay").seconds(0.75f)
+    private val after = v.at("post_shoot_delay").seconds(0.2f)
+    private val fov = v.at("ranged_fov").float(90f)
+    private val def = v.at("projectile_def").nonEmptyText()
+    private val lift = (v.at("target_offset") as? kotlinx.serialization.json.JsonArray)?.getOrNull(1).float(0f)
+    private var target: Long? = null
+    private var timer = 0
+    private var wound = false
+
+    init {
+        val range = v.at("attack_range") as? kotlinx.serialization.json.JsonObject
+        radiusMin = range?.get("min").float(0f)
+        radius = range?.get("max").float(16f)
+    }
+
+    private fun inRange(mob: GoalMob, them: Seen): Boolean {
+        val d2 = dist2(mob.mover.position, them.feet)
+        return d2 <= radius * radius && d2 >= radiusMin * radiusMin
+    }
+
+    override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
+        if (def == null || !mob.mover.nav.done) return false
+        val them = mob.targetSeen(cx)?.takeIf { inRange(mob, it) && mob.canSee(cx, it) } ?: return false
+        target = them.id
+        return true
+    }
+
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = mob.targetSeen(cx)?.takeIf { it.id == target && inRange(mob, it) } != null
+
+    override fun start(mob: GoalMob, cx: GoalContext) {
+        timer = before
+        wound = true
+        cx.acts += GoalAct.Sound(CHARGE)
+    }
+
+    override fun stop(mob: GoalMob, cx: GoalContext) {
+        target = null
+    }
+
+    override fun tick(mob: GoalMob, cx: GoalContext) {
+        val them = mob.targetSeen(cx)?.takeIf { it.id == target } ?: return
+        val m = mob.mover
+        m.lookAt(floatArrayOf(them.feet[0], them.feet[1] + them.eyeHeight, them.feet[2]), TURN, TURN)
+        if (--timer > 0) return
+        if (!wound) {
+            // Rested: it winds up again.
+            timer = before
+            wound = true
+            cx.acts += GoalAct.Sound(CHARGE)
+            return
+        }
+        wound = false
+        timer = after + cooldown
+        val toward = Math.toDegrees(atan2(-(them.feet[0] - m.position[0]).toDouble(), (them.feet[2] - m.position[2]).toDouble())).toFloat()
+        if (!mob.canSee(cx, them) || abs(wrapDegrees(toward - m.yaw)) > fov / 2f + FOV_SLACK) return
+        cx.acts += GoalAct.Shoot(floatArrayOf(them.feet[0], them.feet[1] + lift, them.feet[2]), them.id, def)
+    }
+
+    private companion object {
+        const val FOV_SLACK = 30f
+        const val TURN = 30f
+        const val CHARGE = "charge"
     }
 }
 

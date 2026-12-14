@@ -1818,6 +1818,23 @@ class MobsTest {
     }
 
     @Test
+    fun `a llama spits at a wild wolf near it, as hard as its spit flies`() {
+        val llama = world.spawnMob(MobKind.LLAMA, Vec3(8.5f, ground, 8.5f), random = Random(1))
+        val wolf = world.spawnMob(MobKind.WOLF, Vec3(14.5f, ground, 8.5f), random = Random(2))
+        wolf.mover.ownSpeed = 0f
+        var spit: org.koremc.world.Projectile? = null
+        for (t in 0 until 400) {
+            world.tickMobs(items, Random(t))
+            spit = world.projectiles.firstOrNull { it.kind == ProjectileKind.LLAMA_SPIT && it.thrower == llama.id }
+            if (spit != null) break
+        }
+        assertNotNull(spit, "it spat")
+        val speed = kotlin.math.sqrt(spit.velocity.x * spit.velocity.x + spit.velocity.y * spit.velocity.y + spit.velocity.z * spit.velocity.z)
+        assertEquals(1.5f, speed, 0.2f)
+        assertTrue(spit.velocity.x > 0.5f, "toward the wolf: ${spit.velocity}")
+    }
+
+    @Test
     fun `a pumpkin on two snow blocks is a snow golem, and on a T of iron an iron golem`() {
         val g = ground.toInt()
         world[BlockPos(2, g, 2)] = block("minecraft:snow")

@@ -125,8 +125,8 @@ sealed interface GoalAct {
     data class GuardianBeam(val target: Long, val magic: Int, val hardExtra: Int, val elderExtra: Int) : GoalAct
     /** An actor event the mob plays, by its number, as a guardian's beam sound. */
     data class ActorEvent(val event: Int) : GoalAct
-    /** `behavior.ranged_attack` shoots at the point [at], the middle of its target, [target]. */
-    data class Shoot(val at: FloatArray, val target: Long) : GoalAct
+    /** `behavior.ranged_attack` shoots at the point [at], the middle of its target, [target]; `behavior.fire_at_target` shoots [def], rather than what its `minecraft:shooter` shoots. */
+    data class Shoot(val at: FloatArray, val target: Long, val def: String? = null) : GoalAct
     /** A sound event, by name, at the mob. */
     data class Sound(val name: String) : GoalAct
     /** A particle effect, by name, at the mob. */
@@ -363,6 +363,8 @@ interface GoalMob {
 
     /** Whether it aims at its target to shoot, which shows: a skeleton's bow raised. */
     fun aim(on: Boolean) {}
+    /** Whether it's charged to shoot, which shows: a ghast's open mouth, a blaze's flames. */
+    fun charge(on: Boolean) {}
     /** Whether it's burning, which a mob fleeing the sun flees for. */
     val burning: Boolean get() = false
     /** Whether something on its head shields it from the sun. */

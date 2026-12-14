@@ -60,6 +60,8 @@ enum class DamageCause(
     PROJECTILE(3, "death.attack.thrown", armour = true),
     ARROW(3, "death.attack.arrow", armour = true),
     TRIDENT(3, "death.attack.trident", armour = true),
+    // A ghast's or blaze's fireball, which the message names it for.
+    FIREBALL(3, "death.attack.fireball", armour = true),
     MAGIC(14, "death.attack.magic", armour = false),
     FIREWORKS(23, "death.attack.fireworks", armour = true),
     WITHER(15, "death.attack.wither", armour = false),

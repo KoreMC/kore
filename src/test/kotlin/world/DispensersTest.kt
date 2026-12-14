@@ -48,7 +48,9 @@ class DispensersTest {
     private val minecart = item("minecart", 3, stack = 1)
     private val pigEgg = item("pig_spawn_egg", 4)
     private val birchBoat = item("birch_boat", 5, stack = 1)
-    private val bottle = item("experience_bottle", 6)
+    private val firework = item("firework_rocket", 6)
+    private val bottle = item("experience_bottle", 7)
+    private val fireCharge = item("fire_charge", 8)
 
     private val recipes = Recipes(emptyList(), emptyList(), emptyList(), emptyMap())
     private val fuel = Fuel(recipes)
@@ -129,11 +131,30 @@ class DispensersTest {
         assertEquals(listOf(Fired(at, Face.UP, dispensed = false)), tick(5))
 
         world[at] = dispenser(Face.EAST)
-        world.dispenserAt(at)!!.holding(ItemStack(bottle))
+        world.dispenserAt(at)!!.holding(ItemStack(firework))
         world[BlockPos(-1, -63, 0)] = buttons[1]
         assertTrue(tick(5).isEmpty())
         assertTrue(world.items.isEmpty())
         assertEquals(1, world.dispenserAt(at)!!.slots.contents().count { it != null })
+    }
+
+    @Test
+    fun `a dispenser shoots a fire charge as a blaze's fireball, and a bottle o' enchanting`() {
+        world[at] = dispenser(Face.EAST)
+        world.dispenserAt(at)!!.holding(ItemStack(fireCharge))
+        world[BlockPos(-1, -63, 0)] = buttons[1]
+        assertEquals(listOf(Fired(at, Face.EAST, dispensed = true, shot = true)), tick(5))
+        val fireball = world.projectiles.single()
+        assertEquals(ProjectileKind.SMALL_FIREBALL, fireball.kind)
+        assertTrue(fireball.velocity.x > 1f, "east, at a blaze's fireball's speed: ${fireball.velocity}")
+        world.removeProjectile(fireball.id)
+
+        world[BlockPos(-1, -63, 0)] = buttons[0]
+        world.dispenserAt(at)!!.holding(ItemStack(bottle))
+        tick(30)
+        world[BlockPos(-1, -63, 0)] = buttons[1]
+        assertEquals(listOf(Fired(at, Face.EAST, dispensed = true, shot = true)), tick(5))
+        assertEquals(ProjectileKind.XP_BOTTLE, world.projectiles.single().kind)
     }
 
     @Test

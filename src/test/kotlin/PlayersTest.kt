@@ -735,6 +735,81 @@ class PlayersTest {
     }
 
     @Test
+    fun `a blaze's fireball hurts whoever it hits by five and sets them alight, llama spit by one without knocking them back, and a shulker's bullet lifts them`() {
+        val steve = Client(1, "Steve", "1111")
+        val alex = Client(2, "Alex", "2222")
+        alex.moves(Vec3(4.5f, -61.38f, 0.5f))
+        tick()
+        alex.received()
+        val players = clients.map { it.session }
+
+        world.spawnProjectile(ProjectileKind.SMALL_FIREBALL, thrower = 99, Vec3(2.5f, -62.5f, 0.5f), Vec3(1.3f, 0f, 0f))
+        repeat(3) { players.flyProjectiles(game) }
+        assertEquals(15f, alex.session.vitals.health)
+        assertTrue(alex.session.vitals.fireTicks > 0, "alight")
+        alex.session.vitals.fireTicks = 0
+        assertTrue(motionsOf(alex.received(), 2).isNotEmpty(), "knocked back")
+
+        repeat(20) { alex.session.tickHealth() }
+        world.spawnProjectile(ProjectileKind.LLAMA_SPIT, thrower = 99, Vec3(2.5f, -62.5f, 0.5f), Vec3(1.5f, 0f, 0f))
+        val before = alex.session.vitals.health
+        repeat(3) { players.flyProjectiles(game) }
+        assertEquals(before - 1f, alex.session.vitals.health)
+        assertTrue(motionsOf(alex.received(), 2).isEmpty(), "not knocked back")
+
+        repeat(20) { alex.session.tickHealth() }
+        world.spawnProjectile(ProjectileKind.SHULKER_BULLET, thrower = 99, Vec3(2.5f, -62.5f, 0.5f), Vec3(0.4f, 0f, 0f), target = 2)
+        repeat(10) { players.flyProjectiles(game) }
+        assertTrue(alex.received().any { it.contentEquals(MobEffect(2, MobEffect.ADD, Effect.LEVITATION, 0, 200).encode()) }, "lifted for ten seconds")
+        assertTrue(world.projectiles.isEmpty())
+    }
+
+    @Test
+    fun `a ghast's fireball explodes where it hits, a hit turns it back as fast as it came, and a hit breaks a shulker's bullet`() {
+        val steve = Client(1, "Steve", "1111")
+        val alex = Client(2, "Alex", "2222")
+        alex.moves(Vec3(6.5f, -61.38f, 0.5f))
+        tick()
+        alex.received()
+        val players = clients.map { it.session }
+
+        // Hit, Alex takes its six; its blast, the same moment, can't hurt him more just after.
+        world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 99, Vec3(3.5f, -62.5f, 0.5f), Vec3(1.6f, 0f, 0f))
+        repeat(3) { players.flyProjectiles(game) }
+        assertEquals(14f, alex.session.vitals.health)
+        // One that hits Steve, beside him, blows up, which hurts him too.
+        repeat(20) { alex.session.tickHealth() }
+        alex.session.vitals.health = 20f
+        steve.moves(Vec3(0.5f, -61.38f, 0.5f))
+        alex.moves(Vec3(0.5f, -61.38f, 1.6f))
+        world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 99, Vec3(-3.5f, -63f, 0.5f), Vec3(1.6f, 0f, 0f))
+        repeat(3) { players.flyProjectiles(game) }
+        assertEquals(14f, steve.session.vitals.health, "hit")
+        assertTrue(alex.session.vitals.health < 20f, "hurt by the blast: ${alex.session.vitals.health}")
+
+        // Steve, facing west, hits one flying at him, which flies back west, as fast, as his.
+        steve.moves(Vec3(0.5f, -61.38f, 0.5f), yaw = 90f)
+        val fireball = world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 99, Vec3(2.5f, -61f, 0.5f), Vec3(-1.6f, 0f, 0f))
+        steve.attacks(fireball.id)
+        assertEquals(1L, fireball.thrower)
+        assertEquals(-1.6f, fireball.velocity.x, 1e-4f)
+
+        val bullet = world.spawnProjectile(ProjectileKind.SHULKER_BULLET, thrower = 99, Vec3(2.5f, -61f, 0.5f), Vec3(-0.4f, 0f, 0f), target = 1)
+        steve.attacks(bullet.id)
+        assertTrue(bullet !in world.projectiles, "broken")
+    }
+
+    @Test
+    fun `a thrown bottle o' enchanting breaks into three to eleven experience`() {
+        val steve = Client(1, "Steve", "1111")
+        tick()
+        world.spawnProjectile(ProjectileKind.XP_BOTTLE, thrower = 1, Vec3(3.5f, -62.9f, 0.5f), Vec3(0f, -0.5f, 0f))
+        repeat(3) { clients.map { it.session }.flyProjectiles(game) }
+        assertTrue(world.projectiles.isEmpty())
+        assertTrue(world.orbs.sumOf { it.value } in 3..11, "${world.orbs.map { it.value }}")
+    }
+
+    @Test
     fun `a fishing rod casts a hook with the bobber's own throw, not an eye of ender's, and reels it back in`() {
         val steve = Client(1, "Steve", "1111")
         val alex = Client(2, "Alex", "2222")

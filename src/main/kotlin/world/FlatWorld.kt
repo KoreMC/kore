@@ -410,7 +410,8 @@ class FlatWorld(
         fromCreative: Boolean = false,
         fuse: Int = 0,
         climbs: Boolean = false,
-    ): Projectile = Projectile(newEntityId(), kind, thrower, position, velocity, arrow, item, fromCreative, fuse, climbs).also { projectileEntities[it.id] = it }
+        target: Long? = null,
+    ): Projectile = Projectile(newEntityId(), kind, thrower, position, velocity, arrow, item, fromCreative, fuse, climbs, target).also { projectileEntities[it.id] = it }
 
     fun removeProjectile(id: Long) {
         projectileEntities.remove(id)

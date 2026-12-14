@@ -540,7 +540,7 @@ internal val DamageCause.scriptName: String
         DamageCause.THORNS -> "thorns"
         DamageCause.EXPLOSION -> "entityExplosion"
         DamageCause.BLAST, DamageCause.BAD_RESPAWN_POINT -> "blockExplosion"
-        DamageCause.PROJECTILE, DamageCause.ARROW, DamageCause.TRIDENT -> "projectile"
+        DamageCause.PROJECTILE, DamageCause.ARROW, DamageCause.TRIDENT, DamageCause.FIREBALL -> "projectile"
         DamageCause.MAGIC -> "magic"
         DamageCause.FIREWORKS -> "fireworks"
         DamageCause.WITHER -> "wither"

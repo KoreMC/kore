@@ -325,6 +325,7 @@ import org.koremc.world.ENDER_EYE
 import org.koremc.world.ENDER_PEARL_DAMAGE
 import org.koremc.world.Effect
 import org.koremc.world.EffectLevel
+import org.koremc.world.PotionEffect
 import org.koremc.world.Effects
 import org.koremc.world.ExperienceOrb
 import org.koremc.world.FALLING_BLOCK_SIZE
@@ -5927,7 +5928,7 @@ class Session(
         val flew = projectile.velocity
         val from = Vec3(feet.x - flew.x, feet.y, feet.z - flew.z)
         if (blocks(projectile.position, weapon = null, damage = 0f)) {
-            if (projectile.kind == ProjectileKind.WIND_CHARGE) knockBack(from)
+            if (projectile.kind.windCharge) knockBack(from)
             return
         }
         val fresh = !vitals.inGrace
@@ -5983,6 +5984,35 @@ class Session(
         // A tipped one gives its potion's effects, for an eighth as long; a mob's only its first.
         for (effect in tippedEffects(shot.potion, byMob = killer != null)) if (!tookInstantly(effect.level, by = shooter)) giveEffect(effect.level, effect.ticks, ambient = false)
         if (shooter != null && shooter !== this && !dead) prick(shooter)
+        return true
+    }
+
+    /**
+     * The player hit by what a mob shot, [shot], or a player turned back,
+     * [thrower]: unless it's another player's and the pvp rule says no, or
+     * their shield covers it, it hurts them as hard as it hits, the message
+     * naming [killer], the mob that shot it, and if it's their first hurt in
+     * a while, knocks them back the way it flew, but for llama spit. A
+     * blaze's fireball sets them alight, a shulker's bullet lifts them off
+     * their feet, and a wither's skull withers them, the longer the harder
+     * the world. Returns whether it reached them.
+     */
+    internal fun struckBy(shot: Projectile, thrower: Session?, killer: String?): Boolean {
+        if (thrower != null && thrower !== this && !world.rules.pvp) return false
+        val kind = shot.kind
+        if (blocks(shot.position, weapon = null, damage = kind.impact)) return false
+        if (kind.impact > 0f) {
+            val fresh = !vitals.inGrace
+            val fireball = kind == ProjectileKind.FIREBALL || kind == ProjectileKind.SMALL_FIREBALL
+            if (!hurt(kind.impact, if (fireball) DamageCause.FIREBALL else DamageCause.PROJECTILE, by = thrower, killer = killer)) return false
+            val flew = shot.velocity
+            if (fresh && kind != ProjectileKind.LLAMA_SPIT) knockBack(Vec3(feet.x - flew.x, feet.y, feet.z - flew.z))
+        }
+        when {
+            kind == ProjectileKind.SMALL_FIREBALL -> setOnFire(SHOT_FIRE_TICKS)
+            kind == ProjectileKind.SHULKER_BULLET -> giveEffect(EffectLevel(Effect.LEVITATION), LEVITATION_TICKS, ambient = false)
+            kind.witherSkull -> witherTicks(world.difficulty)?.let { giveEffect(EffectLevel(Effect.WITHER, 1), it, ambient = false) }
+        }
         return true
     }
 
@@ -7549,8 +7579,19 @@ class Session(
      * switched off.
      */
     private fun deflect(projectile: Projectile, reach: Float) {
-        if (!world.features.projectiles || !projectile.deflectable || eyes().distanceTo(projectile.position) > reach) return
-        projectile.deflect(entityId, lookVector(yaw, pitch))
+        if (!world.features.projectiles || eyes().distanceTo(projectile.position) > reach) return
+        // A shulker's bullet breaks.
+        if (projectile.kind.breaksWhenHit) {
+            world.removeProjectile(projectile.id)
+            showAround(projectile.position.toBlockPos(), LevelSoundEvent(BULLET_HIT, projectile.position, -1))
+            log.debug("{} broke a {}", name, projectile.kind.title)
+            return
+        }
+        if (!projectile.deflectable) return
+        // A wind charge flies back a block a tick; a fireball as fast as it came.
+        val look = lookVector(yaw, pitch)
+        val speed = if (projectile.kind.windCharge) 1f else projectile.kind.speed
+        projectile.deflect(entityId, Vec3(look.x * speed, look.y * speed, look.z * speed))
         log.debug("{} turned back a {}", name, projectile.kind.title)
     }
 
@@ -9156,6 +9197,10 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
         val thrower = players.find { it.entityId == projectile.thrower }
         val target = (hit as? ProjectileHit.Entity)?.let { struck -> players.find { it.entityId == struck.entityId } }
         val mob = (hit as? ProjectileHit.Entity)?.let { struck -> mobs.find { it.id == struck.entityId } }
+        if (projectile.kind.mobShot) {
+            landShot(hit, target, mob, thrower, game)
+            continue
+        }
         if (mob != null) {
             hitMob(hit, mob, thrower, game)
             continue
@@ -9205,6 +9250,100 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
         hatch(projectile, hit.at, game)
     }
 }
+
+/**
+ * What mobs shoot, [hit] landing, as its entity file has it: it reaches
+ * the player or mob it hit, as [Session.struckBy] and [shotMob] have it;
+ * a ghast's fireball and a wither's skull explode, the fireball setting
+ * fires; a blaze's fireball sets alight the block it hit, unless
+ * mobGriefing says no; a breeze's wind charge bursts; a shulker's bullet
+ * pops; and a bottle o' enchanting breaks into experience. One a player
+ * turned back is theirs, [thrower], as a ghast's own fireball that kills
+ * it.
+ */
+private fun Collection<Session>.landShot(hit: ProjectileHit, target: Session?, mob: Mob?, thrower: Session?, game: GameData) {
+    val shot = hit.projectile
+    val kind = shot.kind
+    val world = game.world
+    val shooter = world.mobs.find { it.id == shot.thrower }
+    val killer = shooter?.let { "%entity.${it.kind.entity.removePrefix("minecraft:")}.name" }
+    target?.struckBy(shot, thrower, killer)
+    if (mob != null && mob !== shooter) shotMob(shot, mob, thrower, shooter, world.difficulty)
+    val at = hit.at
+    val middle = Vec3(at.x, at.y + kind.height / 2, at.z)
+    val here = middle.toBlockPos()
+    when {
+        kind == ProjectileKind.FIREBALL || kind.witherSkull ->
+            explode(Blast(middle, SHOT_BLAST_POWER, fire = kind == ProjectileKind.FIREBALL, breaks = true, owner = thrower?.entityId), shooter, game)
+        kind == ProjectileKind.SMALL_FIREBALL && hit is ProjectileHit.Block && world.rules.mobGriefing -> {
+            // It sets fire where it came from, just short of the block it hit.
+            val v = shot.velocity
+            val length = sqrt(v.x * v.x + v.y * v.y + v.z * v.z).takeIf { it > 1e-6f } ?: 1f
+            val before = Vec3(middle.x - v.x / length * FIRE_BACK, middle.y - v.y / length * FIRE_BACK, middle.z - v.z / length * FIRE_BACK).toBlockPos()
+            if (world.stateAt(before)?.name == AIR) world.setFire(before, 0, game.random).takeIf { it.isNotEmpty() }?.let { showAround(world.packetsFor(Changes(emptyMap(), it))) }
+        }
+        kind.windCharge -> windBurst(at, game)
+        kind == ProjectileKind.SHULKER_BULLET -> showAround(listOf(here to LevelSoundEvent(BULLET_HIT, middle, -1)))
+        kind == ProjectileKind.XP_BOTTLE -> {
+            showAround(listOf(here to LevelEvent(LevelEvent.PARTICLES_POTION_SPLASH, middle, XP_SPLASH_COLOUR), here to LevelSoundEvent(LevelSoundEvent.GLASS, middle, -1)))
+            world.dropExperience(middle, XP_BOTTLE_LEAST + game.random.nextInt(XP_BOTTLE_SPREAD) + game.random.nextInt(XP_BOTTLE_SPREAD))
+        }
+    }
+}
+
+/**
+ * [mob] hit by what a mob, [shooter], shot, [shot], or a player turned
+ * back, [thrower]: it hurts it as hard as it hits, and knocks it back,
+ * but for llama spit, unless it shrugs it off; a blaze's fireball sets it
+ * alight, unless fire can't hurt it, a shulker's bullet lifts it, and a
+ * wither's skull withers it. Whoever's to blame is the one it turns on.
+ */
+private fun Collection<Session>.shotMob(shot: Projectile, mob: Mob, thrower: Session?, shooter: Mob?, difficulty: Difficulty) {
+    val kind = shot.kind
+    if (kind == ProjectileKind.SMALL_FIREBALL && mob.traits.fireImmune) return
+    val news = mutableListOf<MobNews>()
+    val flew = shot.velocity
+    val fresh = !mob.inGrace
+    if (kind.impact > 0f) {
+        if (!mob.hurt(kind.impact, news, byPlayer = thrower != null, attacker = thrower?.entityId ?: shooter?.id, cause = "projectile")) return showMobNews(news)
+        if (fresh && kind != ProjectileKind.LLAMA_SPIT) mob.knockBack(Vec3(mob.position.x - flew.x, mob.position.y, mob.position.z - flew.z))
+    }
+    when {
+        kind == ProjectileKind.SMALL_FIREBALL -> mob.setOnFire(SHOT_FIRE_TICKS)
+        kind == ProjectileKind.SHULKER_BULLET -> mob.takeTipped(listOf(PotionEffect(EffectLevel(Effect.LEVITATION), LEVITATION_TICKS)), news)
+        kind.witherSkull -> witherTicks(difficulty)?.let { mob.takeTipped(listOf(PotionEffect(EffectLevel(Effect.WITHER, 1), it)), news) }
+    }
+    showMobNews(news)
+}
+
+/** How long a wither's skull withers whoever it hits, by the world's difficulty, as its `mob_effect` has it: not at all on easy. */
+private fun witherTicks(difficulty: Difficulty): Int? = when (difficulty) {
+    Difficulty.NORMAL -> WITHER_SKULL_TICKS
+    Difficulty.HARD -> WITHER_SKULL_HARD_TICKS
+    else -> null
+}
+
+/** How long a blaze's fireball sets alight whoever it hits, in ticks, and how long a shulker's bullet lifts them. */
+private const val SHOT_FIRE_TICKS = 100
+private const val LEVITATION_TICKS = 200
+
+/** How long a wither's skull withers whoever it hits, in ticks, on normal and on hard. */
+private const val WITHER_SKULL_TICKS = 200
+private const val WITHER_SKULL_HARD_TICKS = 800
+
+/** How strong the blast of a ghast's fireball or a wither's skull is. */
+private const val SHOT_BLAST_POWER = 1f
+
+/** How far back along its way a blaze's fireball sets fire, from where it hit a block. */
+private const val FIRE_BACK = 0.3f
+
+/** The sound of a shulker's bullet hitting something, or breaking as it's hit. */
+private const val BULLET_HIT = "bullet.hit"
+
+/** The colour a bottle o' enchanting splashes, and the least experience it gives, which two rolls under this spread add to: 3 to 11. */
+private const val XP_SPLASH_COLOUR = 0xFF385DC6.toInt()
+private const val XP_BOTTLE_LEAST = 3
+private const val XP_BOTTLE_SPREAD = 5
 
 /** An egg that broke at [at] may hatch chicks, of its climate, unless mobs are switched off. */
 private fun hatch(egg: Projectile, at: Vec3, game: GameData) {

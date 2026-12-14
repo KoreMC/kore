@@ -38,6 +38,12 @@ private class TestMob(definition: EntityDefinition, override val id: Long, x: Fl
     override val trusted: Set<String> get() = emptySet()
     override val heldItem get() = org.koremc.entity.AIR
 
+    /** Whether its goals show it charged to shoot. */
+    var charged = false
+    override fun charge(on: Boolean) {
+        charged = on
+    }
+
     init {
         run.init(event, Probe(this, world))
         mover = Mover(run.traits, x, y, z, identifier)
@@ -213,5 +219,57 @@ class GoalsTest {
         run(world, listOf(cow), 20, Least, players = listOf(player))
         // East of it: yaw -90.
         assertEquals(-90f, cow.mover.headYaw, 2f)
+    }
+
+    /** The ticks at which [acts], gathered tick by tick, shot, by the shots' projectile, the shooter's own as null. */
+    private fun shots(world: FlatWorld, mob: TestMob, ticks: Int, player: Seen, each: (Int) -> Unit = {}): List<Pair<Int, String?>> {
+        val shots = mutableListOf<Pair<Int, String?>>()
+        val acts = ArrayList<GoalAct>()
+        val terrain = MobTerrain(world)
+        val finder = PathFinder(terrain)
+        for (tick in 0 until ticks) {
+            mob.brain.target = player.id
+            acts.clear()
+            mob.aiTick(GoalContext(terrain, GoalWorld(listOf(player), listOf(mob.kin()), tick.toLong()), Random(tick), finder, acts))
+            acts.filterIsInstance<GoalAct.Shoot>().forEach { shots += tick to it.def }
+            each(tick)
+        }
+        return shots
+    }
+
+    @Test
+    fun `a ghast charges while it sees a player, its mouth open for the last second, then shoots, and waits as long again`() {
+        val world = world()
+        val ghast = mob("minecraft:ghast", 1, 0.5f, 0.5f)
+        val player = Seen(1001, floatArrayOf(20.5f, floor.toFloat(), 0.5f))
+        val open = mutableListOf<Int>()
+        val shots = shots(world, ghast, 200, player) { if (ghast.charged) open += it }
+        assertTrue(shots.size >= 2, "it shot: $shots")
+        // Two seconds' charge, the second with its mouth open, and four seconds from shot to shot, the shot a tick after the charge.
+        assertEquals(81, shots[1].first - shots[0].first, "$shots")
+        assertTrue(shots[0].first - 2 in open && shots[0].first - 25 !in open, "open for the last second: $open")
+        assertFalse(shots[0].first + 5 in open, "shut once it's shot")
+    }
+
+    @Test
+    fun `a blaze charges, then shoots three fireballs in a burst, six ticks apart`() {
+        val world = world()
+        // Its target out past three blocks, its sensor has it fight from range.
+        val blaze = mob("minecraft:blaze", 1, 0.5f, 0.5f, event = "switch_to_ranged")
+        val player = Seen(1001, floatArrayOf(10.5f, floor.toFloat(), 0.5f))
+        val shots = shots(world, blaze, 120, player).map { it.first }
+        assertEquals(3, shots.size, "one burst: $shots")
+        assertEquals(listOf(6, 6), shots.zipWithNext { a, b -> b - a })
+    }
+
+    @Test
+    fun `a breeze winds up, then fires its wind charge at its target, and rests before the next`() {
+        val world = world()
+        val breeze = mob("minecraft:breeze", 1, 0.5f, 0.5f)
+        val player = Seen(1001, floatArrayOf(8.5f, floor.toFloat(), 0.5f))
+        val shots = shots(world, breeze, 60, player)
+        assertTrue(shots.isNotEmpty(), "it fired")
+        assertTrue(shots.all { it.second == "minecraft:breeze_wind_charge_projectile" }, "$shots")
+        assertTrue(shots.zipWithNext { a, b -> b.first - a.first }.all { it >= 20 }, "it rests between: $shots")
     }
 }

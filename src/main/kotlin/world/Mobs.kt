@@ -83,6 +83,7 @@ private const val GROUND_CONTROLLED_FLAG = 44
 private const val SITTING_FLAG = 24
 private const val DASH_COOLDOWN_FLAG = 108
 private const val AIMING_FLAG = 88
+private const val CHARGED_FLAG = 27
 
 /** The hurts armour softens on a mob. */
 private val ARMOURED_CAUSES = setOf("entity_attack", "projectile", "entity_explosion", "block_explosion", "lightning", "fire", "lava", "thorns")
@@ -217,27 +218,33 @@ private const val MOB_ARROW_PER_DIFFICULTY = 0.11f
 /**
  * A mob's shot at [at], after Basalt's and the game's: an arrow from its
  * eyes, pitched to land there, less true the easier the world, tipped as
- * its `minecraft:shooter` says, as a stray's with slowness.
+ * its `minecraft:shooter` says, as a stray's with slowness, or what else
+ * it shoots, [def], if its goal names it, as a breeze's wind charge: what
+ * nothing pulls down flies straight at them, from in front of the mob, as
+ * a ghast's fireball does, and a shulker's bullet follows them.
  */
-private fun FlatWorld.mobShoot(mob: Mob, at: FloatArray, target: Long, items: ItemStacks, random: Random, players: List<Seen>, news: MutableList<MobNews>) {
+private fun FlatWorld.mobShoot(mob: Mob, at: FloatArray, target: Long, items: ItemStacks, random: Random, players: List<Seen>, news: MutableList<MobNews>, named: String? = null) {
     val shooter = mob.traits.shooter
     // The first of its projectiles whose chance comes up and whose filters pass with its target, else its own, as a witch picks its potion.
     val seen = players.firstOrNull { it.id == target }
-    val choice = shooter?.projectiles?.firstOrNull { random.nextFloat() < it.chance && (it.filters == null || seen != null && mob.passesWith(it.filters, seen)) }
-    val def = choice?.def ?: shooter?.def
+    val choice = shooter?.projectiles?.takeIf { named == null }?.firstOrNull { random.nextFloat() < it.chance && (it.filters == null || seen != null && mob.passesWith(it.filters, seen)) }
+    val def = named ?: choice?.def ?: shooter?.def
     val aux = choice?.aux ?: shooter?.aux ?: -1
     if (choice?.loseTarget == true) mob.brain.target = null
     val thrown = def == "minecraft:splash_potion" || def == "minecraft:lingering_potion"
     val trident = def == "minecraft:thrown_trident"
     // A snow golem's snowball, power 1.5 and no uncertainty, as Basalt's shot.
     val snowball = def == "minecraft:snowball"
-    if (shooter != null && def != "minecraft:arrow" && !trident && !thrown && !snowball) return
-    val speed = shooter?.power?.takeIf { it > 0f } ?: if (snowball) MOB_SNOWBALL_SPEED else if (thrown) MOB_POTION_SPEED else MOB_ARROW_SPEED
+    // Anything else mobs shoot flies as its entity file has it.
+    val other = ProjectileKind.entries.firstOrNull { it.mobShot && it.entity == def }
+    if (def != null && def != "minecraft:arrow" && !trident && !thrown && !snowball && other == null) return
+    val speed = shooter?.power?.takeIf { it > 0f } ?: other?.speed ?: if (snowball) MOB_SNOWBALL_SPEED else if (thrown) MOB_POTION_SPEED else MOB_ARROW_SPEED
     val eye = mob.mover.eye().let { Vec3(it[0], it[1], it[2]) }
     val dx = at[0] - eye.x
     val dz = at[2] - eye.z
     val flat = kotlin.math.hypot(dx, dz)
     if (flat < 1e-6f) return
+    if (other != null) return shootStraight(mob, other, eye, at, target, speed, random, news)
     val dy = (at[1] - eye.y).toDouble()
     val v2 = (speed * speed).toDouble()
     val gravity = if (snowball) ProjectileKind.SNOWBALL.gravity else MOB_ARROW_GRAVITY
@@ -279,6 +286,42 @@ private fun FlatWorld.mobShoot(mob: Mob, at: FloatArray, target: Long, items: It
     spawnProjectile(ProjectileKind.ARROW, mob.id, start, velocity, ArrowShot(damage, returned = false, potion = potion))
     news += MobNews(mob, sound = BOW)
 }
+
+/**
+ * A mob's shot of [kind] from its eyes, [eye], at [at], [speed] fast: what
+ * falls, as llama spit, pitched up to land there, and what doesn't
+ * straight at it, each off true by its uncertainty, the less the harder
+ * the world. It leaves from just outside the mob, however big, as a
+ * ghast's fireball does, and a shulker's bullet follows [target].
+ */
+private fun FlatWorld.shootStraight(mob: Mob, kind: ProjectileKind, eye: Vec3, at: FloatArray, target: Long, speed: Float, random: Random, news: MutableList<MobNews>) {
+    val dx = at[0] - eye.x
+    val dy = at[1] - eye.y
+    val dz = at[2] - eye.z
+    val flat = kotlin.math.hypot(dx, dz)
+    val length = kotlin.math.sqrt(dx * dx + dy * dy + dz * dz)
+    // A falling one is aimed above them by as much as it falls on the way, as the game's shooters aim.
+    val lift = if (kind.gravity > 0.0) (flat * AIM_LIFT).toFloat() else 0f
+    val aim = Vec3(dx, dy + lift, dz).let { v -> val l = kotlin.math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z); Vec3(v.x / l, v.y / l, v.z / l) }
+    val spread = maxOf(0f, kind.uncertainty - kind.uncertaintyPerDifficulty * difficulty.ordinal) * 0.0075f
+    fun off() = (java.util.Random(random.nextLong()).nextGaussian() * spread).toFloat()
+    val velocity = Vec3((aim.x + off()) * speed, (aim.y + off()) * speed, (aim.z + off()) * speed)
+    val out = maxOf(1f, mob.mover.width / 2f + kind.width / 2f + OUT_PAST)
+    val start = Vec3(eye.x + dx / length * out, eye.y + dy / length * out - kind.height / 2, eye.z + dz / length * out)
+    spawnProjectile(kind, mob.id, start, velocity, fromCreative = true, target = target.takeIf { kind.homing })
+    news += MobNews(mob, sound = SHOOT)
+}
+
+/** How far above a target a falling shot from a mob aims, for each block it's off across, and how far past the edge of the mob a shot leaves it. */
+private const val AIM_LIFT = 0.2
+private const val OUT_PAST = 0.1f
+
+/** The events that make a llama angry, at whoever hurt it and at a wolf, as the game's llama runs them. */
+private const val LLAMA_ANGRY = "minecraft:become_angry"
+private const val LLAMA_ANGRY_AT_WOLF = "minecraft:mad_at_wolf"
+
+/** A mob's sound as it shoots what isn't an arrow, as a ghast its fireball. */
+private const val SHOOT = "shoot"
 
 /** A mob's sound as it shoots its bow, and throws its trident. */
 private const val BOW = "bow"
@@ -1076,7 +1119,7 @@ class Mob(
     }
 
     /** The marker flags it shows: its file's, and its sitting and its dash cooling down. */
-    val shownMarkers get() = traits.flags + bodyFlags + listOfNotNull(USING_ITEM_FLAG.takeIf { drinking != null || handGiven }, ANGRY_FLAG.takeIf { angryShown }, SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming }, IGNITED_FLAG.takeIf { fuse > 0 }, LEASHED_FLAG.takeIf { shownHolder != null })
+    val shownMarkers get() = traits.flags + bodyFlags + listOfNotNull(USING_ITEM_FLAG.takeIf { drinking != null || handGiven }, ANGRY_FLAG.takeIf { angryShown }, SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming }, CHARGED_FLAG.takeIf { charged }, IGNITED_FLAG.takeIf { fuse > 0 }, LEASHED_FLAG.takeIf { shownHolder != null })
 
     /** How bright it is where it stands, 0 to 1, as its file's `is_brightness` tests. */
     private var light = 1f
@@ -1524,6 +1567,15 @@ class Mob(
     override fun aim(on: Boolean) {
         if (aiming == on) return
         aiming = on
+        reshaped = true
+    }
+
+    /** Whether it's charged to shoot, a ghast's mouth open, a blaze's flames up. */
+    private var charged = false
+
+    override fun charge(on: Boolean) {
+        if (charged == on) return
+        charged = on
         reshaped = true
     }
 
@@ -2644,6 +2696,20 @@ class Mob(
         return acts
     }
 
+    /** Whether it's a llama, a trader's or not, which the game's own code makes angry, rather than its file. */
+    private val llama get() = kind == MobKind.LLAMA || kind == MobKind.TRADER_LLAMA
+
+    /** The target a llama last had, which it's angry at, if it's a wolf. */
+    private var llamaTarget: Long? = null
+
+    /** A llama that takes a wild wolf as its target is angry at it, and spits at it, as the game's llama is. */
+    private fun llamaTargetTick(world: FlatWorld) {
+        val target = brain.target
+        if (target == llamaTarget) return
+        llamaTarget = target
+        if (target != null && world.mobs.any { it.id == target && "wolf" in it.traits.families }) runEvent(LLAMA_ANGRY_AT_WOLF)
+    }
+
     /**
      * A tick of its mind and body, as [aiTick] has them: its goals think,
      * and it moves as they steer it. Landing hurts it if it fell far,
@@ -2655,6 +2721,7 @@ class Mob(
         val hops = mover.controls.hopper.hops
         val cx = minds.context()
         val landed = aiTick(cx)
+        if (llama) llamaTargetTick(world)
         // A villager opens the doors on its way, and shuts them behind it.
         if (traits.hasComponent(OPEN_DOOR)) mover.openDoorsTick(world.mobTerrain, doorsOpened, cx.acts)
         growCropTick(cx)
@@ -2947,6 +3014,8 @@ class Mob(
         brain.hurtCause = cause
         brain.hurtAmount = taken
         if (attacker != null) brain.hurtBy = attacker to now
+        // A llama hurt by someone is angry, and spits at them, as the game's llama is.
+        if (attacker != null && llama) runEvent(LLAMA_ANGRY)
         health = maxOf(0f, health - taken)
         // Hurt by an entity, a squid squirts its ink, as BDS's.
         if (attacker != null && squidSwim != null) {
@@ -3653,7 +3722,7 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
             if (act.boxed) mob.restartAngry(random)
             news += MobNews(mob, sound = ATTACK, doing = MobDoing.SWING, hit = act.target)
         }
-        is GoalAct.Shoot -> mobShoot(mob, act.at, act.target, items, random, players, news)
+        is GoalAct.Shoot -> mobShoot(mob, act.at, act.target, items, random, players, news, act.def)
         is GoalAct.Event -> mob.runEvent(act.name)
         is GoalAct.Raid -> raid(mob, BlockPos(act.x, act.y, act.z), news)
         is GoalAct.StompEgg -> stompEgg(mob, act, news)

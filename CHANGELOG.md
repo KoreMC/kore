@@ -9,6 +9,10 @@ Each release, newest first, with the client version it's for. What's done since 
 - Firework rockets boost an elytra glide and are used up, from either hand
 - Gliding into a wall hurts, and so does diving into the ground
 - Elytras wear while gliding
+- Llamas spit at wolves and at whoever hurts them
+- Bottles o' enchanting can be thrown, and dispensers fire them and fire charges
+- Fireballs, shulker bullets, wither skulls and the breeze's wind charge, ready for the mobs that shoot them
+- The log ends a stop with saving the world, then the server stopped
 - `npx kore-bds` runs again: its command was left out of the package since 1.0.1
 
 ## 0.3.0
