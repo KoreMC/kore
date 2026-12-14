@@ -33,6 +33,9 @@ jobs:
       - name: Update npm
         run: npm install --global npm@latest
 
+      - name: Check the typings describe everything
+        run: node packages/@kore-bds/check-docs.mjs
+
       - name: Test kore-bds
         working-directory: packages/kore-bds
         run: npm test
