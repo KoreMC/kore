@@ -9167,7 +9167,7 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
     val mobs = if (game.world.features.mobs) game.world.mobs.filter { !it.dead } else emptyList()
     // Boats and minecarts are hit too, as anything pickable is on BDS.
     val targets = players.associate { it.entityId to it.hitbox } + mobs.associate { it.id to it.box } + game.world.vehicleBoxes()
-    val hits = game.world.tickProjectiles(targets, players.associate { it.entityId to it.position }, game.world.primedTnt.associate { it.id to it.box }, game.world.carriers())
+    val hits = game.world.tickProjectiles(targets, players.associate { it.entityId to it.position }, game.world.primedTnt.associate { it.id to it.box }, game.world.carriers(), game.random)
     // A trident setting off back to whoever threw it calls out.
     for (trident in game.world.projectiles.filter { it.setOffBack }) showAround(listOf(trident.position.toBlockPos() to LevelSoundEvent(LevelSoundEvent.TRIDENT_RETURN, trident.position, -1)))
     // An arrow in a wooden button's way, flying or stuck, presses it.
@@ -9310,7 +9310,11 @@ private fun Collection<Session>.shotMob(shot: Projectile, mob: Mob, thrower: Ses
     }
     when {
         kind == ProjectileKind.SMALL_FIREBALL -> mob.setOnFire(SHOT_FIRE_TICKS)
-        kind == ProjectileKind.SHULKER_BULLET -> mob.takeTipped(listOf(PotionEffect(EffectLevel(Effect.LEVITATION), LEVITATION_TICKS)), news)
+        kind == ProjectileKind.SHULKER_BULLET -> {
+            mob.takeTipped(listOf(PotionEffect(EffectLevel(Effect.LEVITATION), LEVITATION_TICKS)), news)
+            // A shulker its bullet reached, its shell open, goes elsewhere, and may leave a clone.
+            if (mob.shell != null) mob.bulletStruck = true
+        }
         kind.witherSkull -> witherTicks(difficulty)?.let { mob.takeTipped(listOf(PotionEffect(EffectLevel(Effect.WITHER, 1), it)), news) }
     }
     showMobNews(news)
@@ -9551,7 +9555,16 @@ internal fun mobExtra(mob: Mob): List<DataItem> {
         IntItem(ActorDataId.MAX_TRADE_TIER, mob.trading.maxTier),
         IntItem(ActorDataId.TRADE_EXPERIENCE, mob.trading.experience),
     ) else emptyList()
-    return listOfNotNull(horse, target, effects, carried, slime, colour2, owner, horns, name, skin) + container + strength + trading
+    // A shulker's shell: how far it's open, the face it holds, and the block it's in.
+    val shell = mob.shell?.let {
+        listOf(
+            IntItem(ActorDataId.SHULKER_PEEK, it.peek),
+            ByteItem(ActorDataId.SHULKER_ATTACH_FACE, it.face.toByte()),
+            ShortItem(ActorDataId.SHULKER_ATTACHED, (if (it.attached) 1 else 0).toShort()),
+            BlockPosItem(ActorDataId.SHULKER_ATTACH_POS, BlockPos(it.attach[0], it.attach[1], it.attach[2])),
+        )
+    }.orEmpty()
+    return listOfNotNull(horse, target, effects, carried, slime, colour2, owner, horns, name, skin) + container + strength + trading + shell
 }
 
 /** What those around see and hear of [news]: each sound as the mob's kind makes it, from its eyes, and its flinch, fall or hearts. */

@@ -100,17 +100,18 @@ fun armourOf(item: String): Pair<Int, Int> {
  * armour takes a twenty-fifth for each of its points, but a hard blow
  * gets through more of it, less so the tougher it is, though it always
  * takes a fifth of what it would, and 15% less for each level of [breach]
- * on what struck; Resistance a fifth for each level; and
+ * on what struck, and [extraArmour] points beyond what's worn, as a
+ * shulker's closed shell; Resistance a fifth for each level; and
  * protection enchantments a twenty-fifth for each point of protection,
  * up to twenty: Protection one a level, Fire Protection two against
  * fire, and Feather Falling three against a fall.
  */
-fun damageAfter(amount: Float, cause: DamageCause, worn: List<ItemStack?>, resistance: Int, breach: Int = 0): Float {
+fun damageAfter(amount: Float, cause: DamageCause, worn: List<ItemStack?>, resistance: Int, breach: Int = 0, extraArmour: Int = 0): Float {
     var damage = amount
     val wearing = worn.filterNotNull()
     if (cause.armour) {
         val armour = wearing.map { armourOf(it.item.name) }
-        val points = armour.sumOf { it.first }.toFloat()
+        val points = (armour.sumOf { it.first } + extraArmour).toFloat()
         val toughness = armour.sumOf { it.second }.toFloat()
         val blocked = (points - damage / (2 + toughness / 4)).coerceIn(points / 5, MAX_PROTECTION.toFloat())
         damage *= 1 - blocked / 25 * (1 - BREACH_PER_LEVEL * breach).coerceAtLeast(0f)

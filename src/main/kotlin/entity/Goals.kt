@@ -365,6 +365,9 @@ interface GoalMob {
     fun aim(on: Boolean) {}
     /** Whether it's charged to shoot, which shows: a ghast's open mouth, a blaze's flames. */
     fun charge(on: Boolean) {}
+
+    /** Its kind's own step before it moves, as a blaze keeps its height over its target. */
+    fun preTravel(cx: GoalContext) {}
     /** Whether it's burning, which a mob fleeing the sun flees for. */
     val burning: Boolean get() = false
     /** Whether something on its head shields it from the sun. */
@@ -711,6 +714,7 @@ fun GoalMob.aiTick(cx: GoalContext): Float? {
     m.moveControl()
     rideSteer()
     m.lookControl()
+    preTravel(cx)
     val landed = m.physics(cx.terrain)
     // A squid steers its own swim after it moves.
     squidSwim?.let { m.squidStep(it, levitating) }

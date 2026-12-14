@@ -12,6 +12,8 @@ Each release, newest first, with the client version it's for. What's done since 
 - Llamas spit at wolves and at whoever hurts them
 - Bottles o' enchanting can be thrown, and dispensers fire them and fire charges
 - Fireballs, shulker bullets, wither skulls and the breeze's wind charge, ready for the mobs that shoot them
+- Ghasts, blazes, shulkers and breezes
+- Ghasts and endermen spawn in the Nether, and endermen in the End, in place of the overworld's monsters
 - The log ends a stop with saving the world, then the server stopped
 - `npx kore-bds` runs again: its command was left out of the package since 1.0.1
 

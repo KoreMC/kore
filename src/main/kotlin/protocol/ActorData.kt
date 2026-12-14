@@ -21,6 +21,11 @@ enum class ActorDataId(val id: Int) {
     MARK_VARIANT(43),
     /** The skin a villager is drawn in, of its biome's. */
     SKIN_ID(104),
+    /** A shulker's shell: how far it's open, 0 to 100; the face of its block it holds, 0 down to 5 east; whether it's attached, as a short; and the block it's in. */
+    SHULKER_PEEK(64),
+    SHULKER_ATTACH_FACE(65),
+    SHULKER_ATTACHED(66),
+    SHULKER_ATTACH_POS(67),
     /** Who a trader's trading with, by their entity ID, 0 for no one; its level, its last level, and its experience. */
     TRADE_TARGET(68),
     TRADE_TIER(101),

@@ -1,0 +1,163 @@
+package org.koremc.world
+
+import org.koremc.entity.Seen
+import org.koremc.registry.BlockState
+import org.koremc.registry.ItemStacks
+import org.koremc.registry.assumeGameData
+import org.koremc.registry.vanillaData
+import kotlin.random.Random
+import kotlin.test.BeforeTest
+import kotlin.test.Test
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
+import kotlin.test.assertTrue
+
+/** Ghasts, blazes, shulkers and breezes, running their entity files. */
+class NetherMobsTest {
+    private lateinit var world: FlatWorld
+    private lateinit var items: ItemStacks
+
+    // A world of a layer of dirt under grass: mobs stand on it at -62.
+    private val ground = MIN_Y + 2f
+
+    @BeforeTest
+    fun startWorld() {
+        assumeGameData()
+        world = FlatWorld(vanillaData.blocks, listOf(block("minecraft:dirt"), block("minecraft:grass_block")))
+        world.entities = vanillaData.entities
+        world.loot = vanillaData.loot
+        items = ItemStacks(vanillaData.items, vanillaData.creative, vanillaData.blocks)
+    }
+
+    private fun block(name: String): BlockState = vanillaData.blocks.defaultOf(name) ?: error("no block $name")
+
+    private fun tick(players: List<Seen> = emptyList(), times: Int = 1, from: Int = 0) {
+        for (t in from until from + times) world.tickMobs(items, Random(t), players)
+    }
+
+    @Test
+    fun `a ghast floats with gravity off and shoots fireballs at a player`() {
+        val ghast = world.spawnMob(MobKind.GHAST, Vec3(0.5f, ground + 6, 0.5f))
+        assertFalse(ghast.mover.hasGravity())
+        tick(listOf(Seen(1000, floatArrayOf(0.5f, ground, 10.5f))), 300)
+        assertFalse(ghast.onGround, "it never came down")
+        assertTrue(world.projectiles.any { it.kind == ProjectileKind.FIREBALL && it.thrower == ghast.id }, "it shot")
+    }
+
+    @Test
+    fun `a blaze rises to keep over its target's head, and falls slowly with none`() {
+        val blaze = world.spawnMob(MobKind.BLAZE, Vec3(0.5f, ground, 0.5f))
+        val player = Seen(1000, floatArrayOf(0.5f, ground + 6, 10.5f))
+        var highest = ground
+        for (t in 0 until 100) {
+            tick(listOf(player), from = t)
+            highest = maxOf(highest, blaze.position.y)
+        }
+        assertTrue(highest > ground + 3, "it rose towards the player: $highest")
+        assertTrue(world.projectiles.any { it.kind == ProjectileKind.SMALL_FIREBALL && it.thrower == blaze.id }, "it shot")
+
+        // With nobody about, it keeps 0.6 of each tick's fall: BDS's fell 0.047, then 0.0747, and on to 0.1142 a tick.
+        val falling = world.spawnMob(MobKind.BLAZE, Vec3(30.5f, ground + 20, 0.5f))
+        val heights = (0 until 4).map { t -> tick(from = t); falling.position.y }
+        assertEquals(0.047f, heights[0] - heights[1], 0.001f)
+        assertEquals(0.0747f, heights[1] - heights[2], 0.001f)
+    }
+
+    @Test
+    fun `a shulker holds the ground and sits in the middle of its block`() {
+        val shulker = world.spawnMob(MobKind.SHULKER, Vec3(8.3f, ground, 8.8f))
+        tick()
+        val shell = assertNotNull(shulker.shell)
+        assertEquals(0, shell.face)
+        assertTrue(shell.attached)
+        assertEquals(listOf(8, ground.toInt(), 8), shell.attach.toList())
+        assertEquals(Vec3(8.5f, ground, 8.5f), shulker.position)
+    }
+
+    @Test
+    fun `a shulker with nothing to hold goes where it can`() {
+        val shulker = world.spawnMob(MobKind.SHULKER, Vec3(0.5f, ground + 6, 0.5f))
+        tick(times = 40)
+        val shell = assertNotNull(shulker.shell)
+        assertEquals(ground, shulker.position.y, "it went down onto the ground")
+        assertEquals(0, shell.face)
+    }
+
+    @Test
+    fun `a shut shell shrugs off shots and is armoured, an open one isn't`() {
+        val shulker = world.spawnMob(MobKind.SHULKER, Vec3(0.5f, ground, 0.5f))
+        val news = mutableListOf<MobNews>()
+        assertTrue(shulker.shellClosed)
+        assertFalse(shulker.hurt(6f, news, cause = "projectile"))
+        assertEquals(30f, shulker.health)
+        assertTrue(shulker.hurt(10f, news))
+        // 20 points of armour less what a 10 blow gets through, 10 / 2: three fifths blocked.
+        assertEquals(30f - 10f * (1 - 15f / 25), shulker.health, 0.001f)
+        shulker.endGrace()
+        shulker.shell!!.peek = 30
+        assertTrue(shulker.hurt(6f, news, cause = "projectile"), "an open one is hurt")
+    }
+
+    @Test
+    fun `a shulker opens wide for a target and shoots bullets at it`() {
+        val shulker = world.spawnMob(MobKind.SHULKER, Vec3(0.5f, ground, 0.5f))
+        val player = Seen(1000, floatArrayOf(0.5f, ground, 8.5f))
+        var widest = 0
+        for (t in 0 until 200) {
+            tick(listOf(player), from = t)
+            widest = maxOf(widest, shulker.shell!!.peek)
+        }
+        assertEquals(100, widest)
+        assertTrue(world.projectiles.any { it.kind == ProjectileKind.SHULKER_BULLET && it.thrower == shulker.id }, "it shot")
+    }
+
+    @Test
+    fun `a breeze leaps round its target`() {
+        val breeze = world.spawnMob(MobKind.BREEZE, Vec3(0.5f, ground, 0.5f))
+        val player = Seen(1000, floatArrayOf(0.5f, ground, 10.5f))
+        var highest = ground
+        for (t in 0 until 300) {
+            tick(listOf(player), from = t)
+            highest = maxOf(highest, breeze.position.y)
+        }
+        assertTrue(highest > ground + 1.5f, "it jumped: $highest")
+    }
+
+    @Test
+    fun `a breeze turns an arrow back at half its speed`() {
+        val breeze = world.spawnMob(MobKind.BREEZE, Vec3(8.5f, ground, 8.5f))
+        val arrow = world.spawnProjectile(ProjectileKind.ARROW, thrower = 999, Vec3(5.5f, ground + 1, 8.5f), Vec3(1f, 0f, 0f), ArrowShot(2f))
+        var hits = emptyList<ProjectileHit>()
+        repeat(5) { hits = hits + world.tickProjectiles(mapOf(breeze.id to breeze.box)) }
+        assertTrue(hits.none { it is ProjectileHit.Entity }, "it wasn't hit")
+        assertTrue(breeze.id in arrow.pierced)
+        val v = arrow.velocity
+        val speed = kotlin.math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+        assertTrue(v.x < 0f && speed in 0.3f..0.6f, "turned back: $v")
+    }
+
+    @Test
+    fun `the nether's monsters are ghasts and endermen, and no more than two ghasts come near`() {
+        val nether = FlatWorld(vanillaData.blocks, listOf(block("minecraft:netherrack")), dimension = Dimension.NETHER)
+        nether.entities = vanillaData.entities
+        val player = Vec3(0.5f, nether.spawn.y.toFloat(), 0.5f)
+        val spawned = (0 until 2000).flatMap { nether.spawnMonsters(listOf(player), Random(it)) }
+        assertTrue(spawned.isNotEmpty())
+        assertTrue(spawned.all { it.kind == MobKind.GHAST || it.kind == MobKind.ENDERMAN }, "${spawned.map { it.kind }.toSet()}")
+        assertTrue(nether.mobs.count { it.kind == MobKind.GHAST } <= 2)
+    }
+
+    @Test
+    fun `a shulker's hold on its block is saved`() {
+        val shulker = world.spawnMob(MobKind.SHULKER, Vec3(3.5f, ground, 3.5f))
+        tick()
+        shulker.shell!!.face = 2
+        val tag = savedMob(shulker, 7)
+        assertEquals(2.toByte(), tag.getByte("AttachFace"))
+        assertEquals(listOf(3, ground.toInt(), 3), tag.getList("AttachPos", org.cloudburstmc.nbt.NbtType.INT, emptyList()))
+        val back = world.restoreMob(MobKind.SHULKER, tag, Vec3(3.5f, ground, 3.5f), Vec3(0f, 0f, 0f), items)
+        assertEquals(2, back.shell!!.face)
+        assertEquals(listOf(3, ground.toInt(), 3), back.shell!!.attach.toList())
+    }
+}

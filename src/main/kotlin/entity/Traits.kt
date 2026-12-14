@@ -258,6 +258,12 @@ data class LookedAt(
     val setTarget: String, val filters: Filter?, val lookedAtEvent: Trigger?, val notLookedAtEvent: Trigger?,
 )
 
+/** `minecraft:reflect_projectiles`: the projectiles it turns back, by entity name without the namespace, the yaw and pitch they turn by and the share of their speed they keep. */
+data class Reflect(val projectiles: Set<String>, val azimuth: Molang, val elevation: Molang, val scale: Molang)
+
+/** `minecraft:peek`: the events of a shell opening a little, closing, and opening wide when a target comes. */
+data class Peek(val onOpen: Trigger?, val onClose: Trigger?, val onTargetOpen: Trigger?)
+
 /** `minecraft:area_attack`: how far past its box it reaches, the ticks before it hurts the same one again, and whom. */
 data class AreaAttack(val range: Float, val cooldown: Int, val filter: Filter?)
 
@@ -498,6 +504,10 @@ data class Traits(
     val lookedAt: LookedAt? = null,
     /** `minecraft:area_attack`: who it hurts by touching them, as a slime does. */
     val areaAttack: AreaAttack? = null,
+    /** `minecraft:reflect_projectiles`: what it turns back when shot, as a breeze does. */
+    val reflect: Reflect? = null,
+    /** `minecraft:peek`: the events of a shulker's shell opening, closing, and opening wide for a target. */
+    val peek: Peek? = null,
     val canClimb: Boolean = false,
     val canFly: Boolean = false,
     val followRange: Float = DEFAULT_FOLLOW_RANGE,
@@ -682,6 +692,13 @@ data class Traits(
                         t["dark_teleport_chance"].float(0.01f), t["teleports_on_projectile_hit"].boolean(false),
                     )
                 },
+                reflect = get("minecraft:reflect_projectiles")?.obj?.let { r ->
+                    Reflect(
+                        r["reflected_projectiles"].list.orEmpty().mapNotNull { it.text?.removePrefix("minecraft:") }.toSet(),
+                        molang(r["azimuth_angle"]) ?: Molang.constant(180f), molang(r["elevation_angle"]) ?: Molang.constant(0f), molang(r["reflection_scale"]) ?: Molang.constant(1f),
+                    )
+                },
+                peek = get("minecraft:peek")?.obj?.let { p -> Peek(Trigger.parse(p["on_open"]), Trigger.parse(p["on_close"]), Trigger.parse(p["on_target_open"])) },
                 lookedAt = get("minecraft:looked_at")?.obj?.let { l ->
                     LookedAt(
                         l["search_radius"].float(10f), (l["min_looked_at_duration"].float(0f) * 20).toInt(), l["looked_at_cooldown"].range(0f to 0f),

@@ -100,6 +100,21 @@ private const val STANDING_FLAG = 39
 private const val SWIMMING_FLAG = 57
 /** The share of its rise or fall a bat keeps a tick. */
 private const val BAT_LIFT_KEEP = 0.6f
+
+/**
+ * A blaze's step before it moves (Blaze's AI step, as Basalt ports it):
+ * each 100 ticks it picks again how high over its target's head it keeps,
+ * a gaussian times 3 plus 0.5; with a target it rises or sinks 0.1 a tick
+ * to there, holding within 0.05 of it; without one, it keeps 0.6 of a fall.
+ * One tick in 24 its fire crackles.
+ */
+private const val BLAZE_OFFSET_TICKS = 100
+private const val BLAZE_OFFSET_SPREAD = 3f
+private const val BLAZE_OFFSET_BASE = 0.5f
+private const val BLAZE_CLIMB = 0.1f
+private const val BLAZE_LEVEL = 0.05f
+private const val BLAZE_FALL = 0.6f
+private const val BLAZE_CRACKLE = 24
 /** Levitation's effect ID, which keeps a fish from swimming. */
 private const val LEVITATION_ID = 24
 private const val WALL_CLIMBING_FLAG = 18
@@ -544,6 +559,10 @@ enum class MobKind(
     BEE("minecraft:bee", "Bee", 10f, 0.55f, 0.5f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     PHANTOM("minecraft:phantom", "Phantom", 20f, 0.9f, 0.5f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ALLAY("minecraft:allay", "Allay", 20f, 0.35f, 0.6f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    GHAST("minecraft:ghast", "Ghast", 10f, 4.02f, 4f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList(), fallsSafely = true),
+    BLAZE("minecraft:blaze", "Blaze", 20f, 0.5f, 1.8f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList(), fallsSafely = true),
+    SHULKER("minecraft:shulker", "Shulker", 30f, 1f, 1f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    BREEZE("minecraft:breeze", "Breeze", 30f, 0.6f, 1.77f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList(), fallsSafely = true),
     ;
 
     /** Whether Kore had it before mobs ran their files, so it starts as Kore's always did, grown or a baby, never by chance. */
@@ -1577,6 +1596,40 @@ class Mob(
         if (charged == on) return
         charged = on
         reshaped = true
+    }
+
+    /** A shulker's hold on its block and its shell. */
+    internal val shell = if (kind == MobKind.SHULKER) Shell() else null
+
+    /** Whether it's a shulker with its shell shut, which shrugs off what's shot at it and is armoured. */
+    val shellClosed get() = shell?.peek == 0
+
+    /** A shulker sent away by a bad hurt, or by a shulker bullet's hit on its open shell, on its next tick. */
+    internal var shellAway = false
+    internal var bulletStruck = false
+
+    /** A blaze's height over its target's head, and the ticks until it's picked again. */
+    private var blazeOffset = 0f
+    private var blazeChange = 0
+
+    override fun preTravel(cx: org.koremc.entity.GoalContext) {
+        if (kind != MobKind.BLAZE) return
+        if (--blazeChange <= 0) {
+            blazeChange = BLAZE_OFFSET_TICKS
+            blazeOffset = (java.util.Random(cx.random.nextLong()).nextGaussian() * BLAZE_OFFSET_SPREAD).toFloat() + BLAZE_OFFSET_BASE
+        }
+        val eye = brain.target?.let(cx.world::find)?.eye?.get(1)
+        val v = mover.velocity
+        if (eye != null) {
+            val own = mover.eye()[1] + blazeOffset
+            v[1] = when {
+                abs(eye - own) <= BLAZE_LEVEL -> 0f
+                eye <= own -> -BLAZE_CLIMB
+                else -> BLAZE_CLIMB
+            }
+        } else if (v[1] < 0f && !mover.onGround) {
+            v[1] *= BLAZE_FALL
+        }
     }
 
     override val burning get() = fireTicks > 0
@@ -2677,6 +2730,7 @@ class Mob(
         if (dead) return acts
         breathe(world, news)
         if (dead) return acts
+        if (kind == MobKind.BLAZE && minds.random.nextInt(BLAZE_CRACKLE) == 0) news += MobNews(this, sound = "fire")
         // A bat that isn't resting keeps 0.6 of its rise or fall a tick, as Bat::normalTick.
         if (kind == MobKind.BAT && !resting) mover.velocity[1] *= BAT_LIFT_KEEP
         // A fish out of the water flops about on the ground, as Basalt's fish_step.
@@ -2722,6 +2776,7 @@ class Mob(
         val cx = minds.context()
         val landed = aiTick(cx)
         if (llama) llamaTargetTick(world)
+        if (shell != null) world.shulkerTick(this, cx.random, news)
         // A villager opens the doors on its way, and shuts them behind it.
         if (traits.hasComponent(OPEN_DOOR)) mover.openDoorsTick(world.mobTerrain, doorsOpened, cx.acts)
         growCropTick(cx)
@@ -2998,8 +3053,11 @@ class Mob(
         if (dead || damage <= 0) return false
         // A still guardian's spikes hurt whoever hits it close up, before it takes the hit.
         if (attacker != null && cause == "entity_attack" && isGuardian && !guardianMoving) news += MobNews(this, spiked = attacker)
-        // What it wears softens a blow, an arrow or a blast, as a player's does.
-        val softened = if (cause in ARMOURED_CAUSES && worn.any { it != null }) damageAfter(damage, DamageCause.MOB, worn.toList(), 0) else damage
+        // A shulker's closed shell shrugs off what's shot at it.
+        if (cause == "projectile" && shellClosed) return false
+        // What it wears softens a blow, an arrow or a blast, as a player's does, and a closed shell is 20 points of armour.
+        val shellArmour = if (shellClosed) SHELL_ARMOUR else 0
+        val softened = if (cause in ARMOURED_CAUSES && (worn.any { it != null } || shellArmour > 0)) damageAfter(damage, DamageCause.MOB, worn.toList(), 0, extraArmour = shellArmour) else damage
         val fresh = sinceHurt >= MOB_GRACE
         val taken = if (fresh) softened else softened - lastDamage
         if (taken <= 0) return false
@@ -3017,6 +3075,8 @@ class Mob(
         // A llama hurt by someone is angry, and spits at them, as the game's llama is.
         if (attacker != null && llama) runEvent(LLAMA_ANGRY)
         health = maxOf(0f, health - taken)
+        // A shulker below half its health goes elsewhere one hurt in four.
+        if (shell != null && health > 0f && health < maxHealth / 2 && Random.nextInt(SHELL_HURT_TELEPORT) == 0) shellAway = true
         // Hurt by an entity, a squid squirts its ink, as BDS's.
         if (attacker != null && squidSwim != null) {
             news += MobNews(this, sound = if (kind == MobKind.GLOW_SQUID) "glow_squid.ink_squirt" else "squid.ink_squirt", doing = MobDoing.SQUID_INK)
@@ -4073,6 +4133,17 @@ private val PACKS = mapOf(
     MobKind.SLIME to 4..4, MobKind.ENDERMAN to 1..4, MobKind.WITCH to 1..1, MobKind.PHANTOM to 1..1,
 )
 
+/**
+ * The Nether's monsters, as its spawn rules have them for its wastes: ghasts
+ * in any light, no more than two near, and now and then an enderman in the
+ * dark; and the End's, endermen in fours in any light.
+ */
+private val NETHER_WEIGHTS = listOf(MobKind.GHAST to 40, MobKind.ENDERMAN to 6)
+private val NETHER_PACKS = mapOf(MobKind.GHAST to 1..1, MobKind.ENDERMAN to 1..1)
+private val END_WEIGHTS = listOf(MobKind.ENDERMAN to 10)
+private val END_PACKS = mapOf(MobKind.ENDERMAN to 4..4)
+private const val GHAST_LIMIT = 2
+
 /** The player's `minecraft:insomnia`: three days without rest, in ticks, before phantoms come. */
 const val INSOMNIA_TICKS = 3 * 24_000
 
@@ -4161,6 +4232,10 @@ fun FlatWorld.spawnMonsters(players: List<Vec3>, random: Random = Random.Default
     for (player in players) {
         if (random.nextInt(MONSTER_EVERY) != 0) continue
         if (mobs.count { it.despawns && it.position.distanceTo(player) <= CAP_RANGE } >= MONSTER_CAP) continue
+        if (dimension != Dimension.OVERWORLD) {
+            spawned += otherMonsters(player, players, random)
+            continue
+        }
         var kind = MobKind.entries[weighted(MONSTER_WEIGHTS.map { it.first.ordinal to it.second }, random)]
         if (kind == MobKind.ZOMBIE && !climate.wet && climate.temperature >= 1.5f && random.nextInt(5) != 0) kind = MobKind.HUSK
         if (kind == MobKind.SKELETON && (climate.snowCover > 0 || climate.temperature < 0.15f) && random.nextInt(5) != 0) kind = MobKind.STRAY
@@ -4190,6 +4265,34 @@ fun FlatWorld.spawnMonsters(players: List<Vec3>, random: Random = Random.Default
             mob.despawns = true
             spawned += mob
         }
+    }
+    return spawned
+}
+
+/**
+ * A pack of the Nether's or the End's monsters, 24 to 44 blocks from
+ * [player], on solid ground with room for them: ghasts and the End's
+ * endermen in any light, the Nether's endermen in the dark.
+ */
+private fun FlatWorld.otherMonsters(player: Vec3, players: List<Vec3>, random: Random): List<Mob> {
+    val nether = dimension == Dimension.NETHER
+    val weights = if (nether) NETHER_WEIGHTS else END_WEIGHTS
+    val kind = MobKind.entries[weighted(weights.map { it.first.ordinal to it.second }, random)]
+    if (kind == MobKind.GHAST && mobs.count { it.kind == MobKind.GHAST && !it.dead && it.position.distanceTo(player) <= CAP_RANGE } >= GHAST_LIMIT) return emptyList()
+    val dark = nether && kind == MobKind.ENDERMAN
+    val angle = random.nextDouble(0.0, 2 * Math.PI)
+    val distance = random.nextInt(MONSTER_NEAREST, MONSTER_FURTHEST + 1)
+    val centreX = player.x + kotlin.math.cos(angle) * distance
+    val centreZ = player.z + kotlin.math.sin(angle) * distance
+    val pack = (if (nether) NETHER_PACKS else END_PACKS).getValue(kind)
+    val spawned = mutableListOf<Mob>()
+    repeat(random.nextInt(pack.first, pack.last + 1)) {
+        val x = kotlin.math.floor(centreX).toInt() + random.nextInt(-PACK_SPREAD, PACK_SPREAD + 1)
+        val z = kotlin.math.floor(centreZ).toInt() + random.nextInt(-PACK_SPREAD, PACK_SPREAD + 1)
+        val (ground, wet) = darkGround(x, kotlin.math.floor(player.y).toInt(), z, dark = dark) ?: return@repeat
+        val at = Vec3(x + 0.5f, ground + 1f, z + 0.5f)
+        if (wet || !isClear(at, kind.width, kind.height) || players.any { it.distanceTo(at) < MONSTER_NEAREST }) return@repeat
+        spawned += spawnMob(kind, at, random.nextFloat() * 360, random = random).also { it.despawns = true }
     }
     return spawned
 }

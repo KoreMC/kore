@@ -522,6 +522,7 @@ internal fun FlatWorld.tickProjectiles(
     eyes: Map<Long, Vec3> = emptyMap(),
     arrowTargets: Map<Long, Box> = emptyMap(),
     carriers: Map<Long, Long> = emptyMap(),
+    random: kotlin.random.Random = kotlin.random.Random,
 ): List<ProjectileHit> {
     val hits = mutableListOf<ProjectileHit>()
     for (projectile in projectiles.toList()) {
@@ -586,6 +587,7 @@ internal fun FlatWorld.tickProjectiles(
             blocked != null -> ProjectileHit.Block(projectile, along(from, to, blocked.first), blocked.second)
             else -> null
         }
+        if (hit is ProjectileHit.Entity && reflected(projectile, hit, velocity, random)) continue
         if (hit is ProjectileHit.Block && kind.sticks && !lightsTnt(projectile, hit.pos)) projectile.stick(hit.at, hit.pos) else projectile.flown(hit?.at ?: to, velocity)
         douseOrLight(projectile)
         if (hit != null) hits += hit
@@ -594,6 +596,27 @@ internal fun FlatWorld.tickProjectiles(
         else if ((hit != null && !kind.sticks) || fallenOut) removeProjectile(projectile.id)
     }
     return hits
+}
+
+/**
+ * `minecraft:reflect_projectiles`, as Basalt has a breeze's: a projectile
+ * it lists isn't hit but turned by its azimuth from the yaw it points with,
+ * and by its elevation, keeping the scale's share of its speed. It flies on
+ * from where it struck and doesn't hit that mob again. Whether it was.
+ */
+private fun FlatWorld.reflected(projectile: Projectile, hit: ProjectileHit.Entity, velocity: Vec3, random: kotlin.random.Random): Boolean {
+    val reflect = mobWith(hit.entityId)?.takeIf { !it.dead }?.traits?.reflect ?: return false
+    if (projectile.kind.entity.removePrefix("minecraft:") !in reflect.projectiles) return false
+    val context = object : org.koremc.entity.MolangContext {
+        override val random = random
+    }
+    val speed = sqrt(velocity.x * velocity.x + velocity.y * velocity.y + velocity.z * velocity.z) * reflect.scale.number(context)
+    val yaw = Math.toRadians((projectile.yaw - reflect.azimuth.number(context)).toDouble())
+    val pitch = Math.toRadians((projectile.pitch + reflect.elevation.number(context)).toDouble())
+    val turned = Vec3((sin(yaw) * cos(pitch) * speed).toFloat(), (sin(pitch) * speed).toFloat(), (cos(yaw) * cos(pitch) * speed).toFloat())
+    projectile.pierced += hit.entityId
+    projectile.flown(hit.at, turned)
+    return true
 }
 
 /**

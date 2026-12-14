@@ -464,6 +464,8 @@ internal fun savedMob(mob: Mob, id: Long): NbtMap {
         .apply { mob.ownerUuid?.let { putString("OwnerUUID", it) } }
         .putBoolean("Sitting", mob.sitting)
         .apply { if (mob.kind == MobKind.GOAT) putInt("GoatHornCount", mob.horns) }
+        // A shulker's AttachFace and AttachPos, as Shulker's save writes them.
+        .apply { mob.shell?.let { shell -> putByte("AttachFace", shell.face.toByte()); if (shell.attached) putList("AttachPos", NbtType.INT, shell.attach.toList()) } }
         .apply { if (mob.trusted.isNotEmpty()) putList("TrustedPlayerUUIDs", org.cloudburstmc.nbt.NbtType.STRING, mob.trusted.toList()) }
         .apply { if (mob.picksUpRolled) putBoolean("canPickupItems", mob.picksUpLoot) }
         .apply {
@@ -530,6 +532,13 @@ internal fun FlatWorld.restoreMob(kind: MobKind, data: NbtMap, position: Vec3, v
     data.getString("LeasherUUID", "").takeIf { it.isNotEmpty() }?.let { mob.leashOwner = it }
     data.getList("LeashFence", NbtType.INT, emptyList()).takeIf { it.size == 3 }?.let { mob.pendingKnot = BlockPos(it[0], it[1], it[2]) }
     mob.restoreLooks(int("Variant"), int("MarkVariant"), int("Strength"))
+    mob.shell?.let { shell ->
+        shell.face = (if (data.containsKey("AttachFace")) data.getByte("AttachFace").toInt() else 0).coerceIn(0, 5)
+        data.getList("AttachPos", NbtType.INT, emptyList()).takeIf { it.size == 3 }?.let { at ->
+            shell.attach = at.toIntArray()
+            shell.attached = true
+        }
+    }
     val health = attributes.find { it.getString("Name") == HEALTH }?.getFloat("Current", mob.maxHealth)
     mob.restore(
         health ?: mob.maxHealth, data.getInt(GROWING, GROW_UP_TICKS), data.getBoolean("Sheared", false), data.getInt("InLove", 0),
