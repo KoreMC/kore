@@ -122,6 +122,9 @@ import org.koremc.plugin.PluginItem
 import org.koremc.plugin.EquipmentSlot
 import org.koremc.plugin.PluginTypes
 import org.koremc.plugin.FormAnswer
+import org.koremc.plugin.VIRTUAL_CONTAINER_MOST
+import org.koremc.plugin.VirtualContainer
+import org.koremc.plugin.VirtualContainerListener
 import org.koremc.plugin.pluginItemOf
 import org.koremc.plugin.stackOf
 import org.koremc.world.DynamicProperties
@@ -137,6 +140,8 @@ import org.koremc.protocol.LIGHTNING_BOLT
 import org.koremc.protocol.LecternUpdate
 import org.koremc.protocol.ModalFormResponse
 import org.koremc.protocol.ModalFormRequestPacket
+import org.koremc.protocol.VirtualContainerClosePacket
+import org.koremc.protocol.VirtualContainerOpen
 import org.koremc.protocol.ClientboundCloseFormPacket
 import org.koremc.protocol.LevelChunk
 import org.koremc.protocol.LevelEvent
@@ -769,6 +774,9 @@ private val packetLog = LoggerFactory.getLogger(PACKET_LOG)
 
 /** Batches this size or larger are compressed. Small ones cost more to compress than they save. */
 /** The bed's messages, of which one shows also as a respawn finds the bed gone. */
+/** How long a client has to say it closed a virtual container's screen the server asked it to, before another can open anyway. */
+private const val VIRTUAL_CLOSE_WAIT = 40
+
 /** What a form's JSON has in it for a button's image from the web. */
 private const val WEB_IMAGE = "\"type\":\"url\""
 
@@ -1454,6 +1462,7 @@ class Session(
             override val tradeTier get() = trader()?.trading?.tier ?: 0
         },
         onCrafted = crafts::add,
+        vet = ::vetVirtual,
     )
 
     /** The player's ender chest, the same whichever ender chest they open. */
@@ -1484,6 +1493,9 @@ class Session(
         val boat: Boat? = null,
         /** The chest or hopper cart whose slots it shows. */
         val cart: Minecart? = null,
+        /** The plugin's virtual container it shows, and the session that names its opening. */
+        val virtual: WorldVirtualContainer? = null,
+        val session: Long = 0,
     ) {
         /** What the client was last shown of the container: each slot, and each number a machine's screen shows. */
         var shownSlots: List<SlotStack?>? = null
@@ -1877,6 +1889,7 @@ class Session(
                 is PlayerSkin -> onSkinChange(packet)
                 is LevelSoundEvent -> onSound(packet)
                 is LecternUpdate -> onLecternUpdate(packet)
+                is VirtualContainerClosePacket -> onVirtualContainerClose(packet)
                 is ModalFormResponse -> onFormResponse(packet)
                 is EditedBlockData -> onEditedBlockData(packet)
                 is ItemFrameDropItem -> knockOutOfFrame(packet.position)
@@ -2364,7 +2377,12 @@ class Session(
                 inventoryOpen = false
                 closeWindow(reply = false)
             }
-            window?.id -> closeWindow(reply = true)
+            window?.id -> if (window?.virtual != null) {
+                closeWindow(reply = false)
+                send(ContainerClose(packet.windowId, packet.containerType))
+            } else {
+                closeWindow(reply = true)
+            }
             else -> send(ContainerClose(packet.windowId, packet.containerType))
         }
     }
@@ -2377,7 +2395,9 @@ class Session(
     private fun onStackRequests(requests: List<StackRequest>) {
         val before = window?.view?.contents()
         val worn = inventory.armour.contents().map { it?.id }
+        virtualChanges.clear()
         val responses = requests.map(stackRequests::handle)
+        val changed = virtualChanges.toList().also { virtualChanges.clear() }
         send(ItemStackResponse(responses))
         // A piece moved on in the inventory sounds as one used on does, as BDS's did.
         inventory.armour.contents().forEachIndexed { slot, piece -> if (piece != null && piece.id != worn[slot]) armourSound(piece.stack.item.name, slot) }
@@ -2386,6 +2406,7 @@ class Session(
         // The client knows what its requests changed already, though not what else did since it last saw, like a hopper.
         val shown = open.shownSlots
         if (before != null && shown != null) open.shownSlots = open.view!!.contents().mapIndexed { slot, now -> if (now != before[slot]) now else shown[slot] }
+        open.virtual?.let { virtual -> changed.forEach { virtual.listener.changed(this, it.slot, it.before, it.after) } }
         open.machine?.let { machine ->
             // Taking what a furnace made takes the experience it earned.
             val tookOutput = responses.any { response -> response.accepted && response.containers.any { it.container == ContainerName.FURNACE_RESULT } }
@@ -2740,7 +2761,16 @@ class Session(
      * What they left in the crafting grid goes back among their items. The
      * last player to close a container shows everyone it closing.
      */
-    private fun closeWindow(reply: Boolean, byServer: Boolean = false) {
+    /**
+     * Closes the player's window, telling the client to if [reply]. A
+     * plugin's virtual container's plugin hears of it, with [why], as
+     * Script API's `VirtualContainerCloseReason` names it.
+     */
+    private fun closeWindow(
+        reply: Boolean,
+        byServer: Boolean = false,
+        why: String = if (reply) VirtualContainerListener.SERVER_CLOSED else VirtualContainerListener.PLAYER_CLOSED,
+    ) {
         val open = window ?: return
         window = null
         // A trader's let go, free to walk off.
@@ -2748,8 +2778,97 @@ class Session(
         returnCraftingItems()
         inventory.opened = null
         inventory.workstation = null
-        if (reply) send(ContainerClose(open.id, open.type, serverInitiated = byServer))
+        val virtual = open.virtual
+        if (reply && virtual != null) {
+            virtualClosing = open.session
+            virtualClosingTicks = VIRTUAL_CLOSE_WAIT
+            send(VirtualContainerClosePacket(open.session, ProtocolEnums.VirtualContainerCloseKind.REQUEST, ProtocolEnums.VirtualContainerCloseCause.SERVER_REQUESTED))
+        } else if (reply) {
+            send(ContainerClose(open.id, open.type, serverInitiated = byServer))
+        }
         if (open.storage != null && open.blocks.none(::seenByOthers)) showOpening(open, opening = false)
+        if (virtual != null) {
+            virtual.looking -= this
+            virtual.listener.closed(this, virtual.contents(), why)
+        }
+    }
+
+    /** The virtual container session the server asked the client to close, until it says it has, or [VIRTUAL_CLOSE_WAIT] ticks pass. */
+    private var virtualClosing: Long? = null
+    private var virtualClosingTicks = 0
+
+    private var lastVirtualSession = 0L
+
+    /**
+     * Opens [container], a plugin's virtual container, for the player, as
+     * a chest's screen. Returns why it can't, as Script API's
+     * `VirtualContainerOpenErrorReason` names it, or null once it's open.
+     */
+    internal fun openVirtual(container: WorldVirtualContainer): String? {
+        val refused = when {
+            !isInGame -> "PlayerNotReady"
+            dead -> "PlayerDead"
+            gameMode == GameMode.SPECTATOR -> "PlayerSpectating"
+            sleepingIn != null -> "PlayerSleeping"
+            virtualClosing != null -> "PreviousScreenClosing"
+            window != null || inventoryOpen -> "ContainerScreenOpen"
+            else -> null
+        }
+        if (refused != null) return refused
+        val slots = container.slots.contents()
+        val opened = Window(
+            nextWindowId(), ContainerType.CONTAINER, BlockPos(0, 0, 0), storage = null, blocks = emptyList(), view = container.slots,
+            virtual = container, session = ++lastVirtualSession,
+        )
+        opened.shownSlots = slots
+        window = opened
+        inventory.opened = OpenContainer.named(ContainerName.VIRTUAL_CONTAINER, container.slots)
+        container.looking += this
+        send(VirtualContainerOpen(opened.id, opened.session, container.title, slots.map { slot -> slot?.let { it.stack to it.id } }))
+        log.debug("{} opened a virtual container, {}", name, container.title)
+        return null
+    }
+
+    /** Closes [container], a plugin's virtual container, if it's the player's window. */
+    internal fun closeVirtual(container: WorldVirtualContainer) {
+        if (window?.virtual === container) closeWindow(reply = true, byServer = true)
+    }
+
+    /**
+     * Hears the client close a virtual container's screen, or fail to open
+     * it, and confirms it: a close the server asked for, or its own.
+     */
+    private fun onVirtualContainerClose(packet: VirtualContainerClosePacket) {
+        if (packet.kind != ProtocolEnums.VirtualContainerCloseKind.CLOSED) return
+        if (packet.sessionId == virtualClosing) virtualClosing = null
+        val open = window
+        if (open?.virtual != null && open.session == packet.sessionId) {
+            val busy = packet.cause == ProtocolEnums.VirtualContainerCloseCause.USER_BUSY || packet.cause == ProtocolEnums.VirtualContainerCloseCause.CLIENT_NOT_READY
+            closeWindow(reply = false, why = if (busy) VirtualContainerListener.USER_BUSY else VirtualContainerListener.PLAYER_CLOSED)
+        }
+        send(VirtualContainerClosePacket(packet.sessionId, ProtocolEnums.VirtualContainerCloseKind.CONFIRMED, ProtocolEnums.VirtualContainerCloseCause.UNKNOWN))
+    }
+
+    /** A change to a slot of a virtual container, as plugins see it. */
+    private class VirtualChange(val slot: Int, val before: PluginItem?, val after: PluginItem?)
+
+    /** The changes the player's accepted requests made to the virtual container they have open, for its plugin to hear of once they're answered. */
+    private val virtualChanges = mutableListOf<VirtualChange>()
+
+    /**
+     * Asks the plugin of the virtual container the player has open whether
+     * a request may change it as it would: [changed] has each slot it
+     * changed, with what it held. A request it stops is rejected.
+     */
+    private fun vetVirtual(changed: Map<Location, SlotStack?>): Boolean {
+        val virtual = window?.virtual ?: return true
+        val changes = changed.mapNotNull { (at, was) ->
+            val now = at.container[at.slot]?.stack
+            if (at.container !== virtual.slots || now == was?.stack) null else VirtualChange(at.slot, pluginItem(was?.stack), pluginItem(now))
+        }
+        if (changes.any { !virtual.listener.changing(this, it.slot, it.before, it.after) }) return false
+        virtualChanges += changes
+        return true
     }
 
     /** Whether another player in the game is looking into the block at [pos]. */
@@ -6252,6 +6371,8 @@ class Session(
         if (mode != was && !events.changingGameMode(this, was, mode)) return false
         gameMode = mode
         if (mode != GameMode.SURVIVAL) stopBreaking()
+        // Spectators can't look into a plugin's virtual container.
+        if (mode == GameMode.SPECTATOR && window?.virtual != null) closeWindow(reply = true, byServer = true, why = VirtualContainerListener.PLAYER_SPECTATING)
         // What a plugin let them do, or not, was for the game mode they had.
         flightAllowed = null
         if (!mayFly) flying = false
@@ -6386,6 +6507,7 @@ class Session(
     internal fun tickScreen() {
         if (!isInGame) return
         tickFormImages()
+        if (virtualClosing != null && --virtualClosingTicks <= 0) virtualClosing = null
         sidebar?.let { if (!sidebarSent) showSidebar(it, again = false) }
         for ((id, bar) in shownBars) if (id !in barEntities) showBar(id, bar)
         if (barEntities.isEmpty()) return
@@ -6756,7 +6878,7 @@ class Session(
         val clientDimension = world.dimension
         // The plugins of the world left hear them go, and those of the world they go to, them arrive.
         events.playerLeaving(this)
-        if (window != null) closeWindow(reply = true, byServer = true)
+        if (window != null) closeWindow(reply = true, byServer = true, why = VirtualContainerListener.PLAYER_LEFT)
         // The plugins of the world left won't hear what they answer, so their forms go.
         if (forms.isNotEmpty()) {
             send(ClientboundCloseFormPacket())
@@ -8051,7 +8173,7 @@ class Session(
             send(SetActorData(entityId, listOf(secondFlagsItem(playerFlags()))))
         }
         stopBreaking()
-        closeWindow(reply = true, byServer = true)
+        closeWindow(reply = true, byServer = true, why = VirtualContainerListener.PLAYER_DIED)
         vitals.health = 0f
         vitals.fireTicks = 0
         sendHealth()
@@ -8572,7 +8694,7 @@ class Session(
         if (state != State.IN_GAME) return
         events.playerLeaving(this)
         dropForms(if (announce) FormAnswer.PLAYER_QUIT else FormAnswer.SERVER_SHUTDOWN)
-        closeWindow(reply = false)
+        closeWindow(reply = false, why = if (announce) VirtualContainerListener.PLAYER_LEFT else VirtualContainerListener.SERVER_CLOSED)
         leaveVehicle(land = false)
         wake()
         // A player who leaves dead comes back as if they'd respawned.
@@ -10143,6 +10265,11 @@ class Sessions(
         override fun moveToWorld(player: PluginPlayer, name: String): Boolean {
             val target = worlds[name] ?: throw IllegalArgumentException("There's no world called $name that the server plays")
             return (player as Session).moveToWorld(target)
+        }
+
+        override fun createVirtualContainer(size: Int, title: String, listener: VirtualContainerListener): VirtualContainer {
+            require(size in 1..VIRTUAL_CONTAINER_MOST) { "A virtual container has from 1 to $VIRTUAL_CONTAINER_MOST slots, not $size" }
+            return WorldVirtualContainer(size, title, listener, home.items, home.world::newStackId)
         }
 
         override fun tellEveryone(text: Text) = inGame.forEach { it.message(text) }

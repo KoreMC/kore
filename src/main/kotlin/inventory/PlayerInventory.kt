@@ -24,6 +24,35 @@ open class Container(val size: Int) {
 
     /** Empties every slot, returning what each held, in order, with nothing for an empty one. */
     fun empty(): List<ItemStack?> = (0 until size).map { slot -> get(slot)?.stack.also { set(slot, null) } }
+
+    /**
+     * Puts [stack] in, onto stacks of the same kind first, then into empty
+     * slots, the first first each time. Returns the slots that changed, and
+     * how many items didn't fit. A stack keeps its ID as it grows, and one
+     * in an empty slot gets a new one, from [newStackId].
+     */
+    fun add(stack: ItemStack, newStackId: () -> Int): Pair<List<Int>, Int> {
+        var left = stack.count
+        val changed = mutableListOf<Int>()
+        val limit = stack.item.maxStackSize
+        for (slot in 0 until size) {
+            val there = get(slot)?.takeIf { it.stack.sameKindAs(stack) && it.stack.count < limit } ?: continue
+            val moving = minOf(left, limit - there.stack.count)
+            set(slot, there.copy(stack = there.stack.copy(count = there.stack.count + moving)))
+            changed += slot
+            left -= moving
+            if (left == 0) return changed to 0
+        }
+        for (slot in 0 until size) {
+            if (get(slot) != null) continue
+            val moving = minOf(left, limit)
+            set(slot, SlotStack(stack.copy(count = moving), newStackId()))
+            changed += slot
+            left -= moving
+            if (left == 0) break
+        }
+        return changed to left
+    }
 }
 
 /**
@@ -155,28 +184,7 @@ class PlayerInventory(private val newStackIds: () -> Int = LocalStackIds()) {
      * didn't fit. A stack keeps its ID as it grows, and one in an empty slot
      * gets a new one.
      */
-    fun add(stack: ItemStack): Pair<List<Int>, Int> {
-        var left = stack.count
-        val changed = mutableListOf<Int>()
-        val limit = stack.item.maxStackSize
-        for (slot in 0 until items.size) {
-            val there = items[slot]?.takeIf { it.stack.sameKindAs(stack) && it.stack.count < limit } ?: continue
-            val moving = minOf(left, limit - there.stack.count)
-            items[slot] = there.copy(stack = there.stack.copy(count = there.stack.count + moving))
-            changed += slot
-            left -= moving
-            if (left == 0) return changed to 0
-        }
-        for (slot in 0 until items.size) {
-            if (items[slot] != null) continue
-            val moving = minOf(left, limit)
-            items[slot] = SlotStack(stack.copy(count = moving), newStackId())
-            changed += slot
-            left -= moving
-            if (left == 0) break
-        }
-        return changed to left
-    }
+    fun add(stack: ItemStack): Pair<List<Int>, Int> = items.add(stack, ::newStackId)
 
     /**
      * Takes [count] of the items in [slot] away, as placing a block or

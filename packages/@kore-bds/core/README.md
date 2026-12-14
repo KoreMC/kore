@@ -287,6 +287,36 @@ player.scoreboardIdentity; // Who they are on it, which lasts between sessions
 
 There's no `DisplaySlotId.List`, as Mojang's new pause screen no longer shows scores. A player shown a sidebar of their own, with `onScreenDisplay.setSidebar`, sees that in place of the world's.
 
+## Virtual containers
+
+`world.virtualContainerManager.create({ size, title })` makes a virtual container, as Script API's: from 1 to 54 slots that are nowhere in the world. A plugin fills them as it would any `Container`, and `open(player)` shows them in a chest's screen, where players move items in and out:
+
+```ts
+import { ItemStack, system, world } from '@kore-bds/core';
+
+function named(typeId: string, name: string) {
+	const item = new ItemStack(typeId);
+	item.nameTag = name;
+	return item;
+}
+
+const menu = world.virtualContainerManager.create({ size: 27, title: 'Warps' });
+menu.setItem(11, named('minecraft:grass_block', 'Spawn'));
+menu.setItem(15, named('minecraft:diamond_sword', 'Arena'));
+
+// Kore's own before event keeps the items where they are, and the click still says which.
+world.beforeEvents.virtualContainerItemChange.subscribe((event) => {
+	event.cancel = true;
+	if (event.slot === 15) system.run(() => sendToArena(event.player));
+}, { containers: [menu] });
+
+menu.open(player);
+```
+
+`open` throws a `VirtualContainerOpenError` when it can't, with a `reason`, like `ContainerScreenOpen` for a player with a chest or their inventory open. `close(player)` closes it, or with no player, for everyone looking in. `getViewers()` says who is.
+
+Only the plugin that made a container hears of it. `world.afterEvents.virtualContainerItemChange` says what a player moved, with the slot and what was there before and after. `world.afterEvents.virtualContainerClose` says when they stop looking, why, and what's left in it. Each takes `{ containers }` to hear of only some. A virtual container lasts until its plugin stops or reloads, which closes it for everyone; what's in it isn't saved.
+
 ## Commands
 
 Plugins register commands as the server starts, on the startup event's `commandRegistry`, as Script API's custom commands are, but with subcommands, which can have subcommands of their own, as `/camera` does:

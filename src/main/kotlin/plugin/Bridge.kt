@@ -89,7 +89,19 @@ internal class PluginOps(
     private val server: () -> PluginServer?,
     /** Where what becomes of a form the plugin showed goes, by the token the plugin gave it. */
     private val formAnswered: (Int, FormAnswer) -> Unit = { _, _ -> },
+    /** What the plugin hears of the virtual container it made by each ID. */
+    private val virtualListener: (Int) -> VirtualContainerListener = { object : VirtualContainerListener {} },
 ) {
+    /** The virtual containers the plugin made, by ID. */
+    private val virtuals = HashMap<Int, VirtualContainer>()
+    private var lastVirtual = 0
+
+    /** Closes every virtual container the plugin made, for good, as it stops. */
+    fun discardVirtuals() {
+        virtuals.values.forEach(VirtualContainer::discard)
+        virtuals.clear()
+    }
+
     fun call(op: String, args: List<Value>): String = try {
         JsonObject(mapOf("ok" to run(op, args))).toString()
     } catch (e: CallFailure) {
@@ -102,7 +114,9 @@ internal class PluginOps(
         val server = server() ?: throw CallFailure("Error", "The world isn't open yet: reach it from an event, or a timer, once the server's started")
         fun text(at: Int) = args.getOrNull(at)?.takeIf { it.isString }?.asString() ?: throw IllegalArgumentException("$op needs text as its argument ${at + 1}")
         fun number(at: Int) = args.getOrNull(at)?.takeIf { it.isNumber }?.asDouble() ?: throw IllegalArgumentException("$op needs a number as its argument ${at + 1}")
-        fun player(): PluginPlayer = text(0).toLongOrNull()?.let(server::player) ?: throw CallFailure("InvalidEntityError", "The player is no longer in the game")
+        fun playerAt(at: Int): PluginPlayer = text(at).toLongOrNull()?.let(server::player) ?: throw CallFailure("InvalidEntityError", "The player is no longer in the game")
+        fun player(): PluginPlayer = playerAt(0)
+        fun virtual(): VirtualContainer = virtuals[number(0).toInt()] ?: throw IllegalArgumentException("There's no such virtual container")
         fun block() = BlockPos(number(0).toInt(), number(1).toInt(), number(2).toInt())
         fun dimension(at: Int) = args.getOrNull(at)?.takeIf { it.isString }?.asString()?.let { dimensionNamed(it) ?: throw IllegalArgumentException("There's no dimension called $it") } ?: Dimension.OVERWORLD
         fun message(kind: Int, at: Int) = Text(if (text(kind) == "json") Text.OBJECT else Text.RAW, text(at))
@@ -275,6 +289,22 @@ internal class PluginOps(
                 JsonNull
             }
             "form.closeAll" -> player().closeForms().let { JsonNull }
+            "virtual.create" -> {
+                val size = number(0).takeIf { it == Math.floor(it) && it >= 1 && it <= VIRTUAL_CONTAINER_MOST }?.toInt()
+                    ?: throw CallFailure("PropertyOutOfBoundsError", "A virtual container has from 1 to $VIRTUAL_CONTAINER_MOST slots, not ${number(0)}")
+                val title = text(1)
+                if (title.length > LONGEST_CONTAINER_TITLE) throw CallFailure("PropertyOutOfBoundsError", "A virtual container's title can't be longer than $LONGEST_CONTAINER_TITLE characters")
+                val id = ++lastVirtual
+                virtuals[id] = server.createVirtualContainer(size, title, virtualListener(id))
+                JsonPrimitive(id)
+            }
+            "virtual.items" -> virtual().let { box -> JsonArray((0 until box.size).map { slot -> box.item(slot)?.let(::itemRef) ?: JsonNull }) }
+            "virtual.item" -> virtual().let { box -> box.item(slotIn(1, box.size))?.let(::itemRef) ?: JsonNull }
+            "virtual.setItem" -> virtual().let { box -> box.setItem(slotIn(1, box.size), item(2)) }.let { JsonNull }
+            "virtual.addItem" -> JsonPrimitive(virtual().addItem(item(1) ?: throw IllegalArgumentException("addItem needs an ItemStack")))
+            "virtual.viewers" -> JsonArray(virtual().viewers.map(::playerRef))
+            "virtual.open" -> virtual().open(playerAt(1))?.let(::JsonPrimitive) ?: JsonNull
+            "virtual.close" -> virtual().let { box -> JsonPrimitive(box.close(if (args.getOrNull(1)?.isNull != false) null else playerAt(1))) }
             "player.bossBar" -> player().bossBars[text(1)]?.let { bar ->
                 buildJsonObject {
                     put("title", bar.title)
@@ -473,6 +503,9 @@ internal const val LONGEST_PROPERTY = 32767
 
 /** The longest a form's JSON can be, which is far more than a form shows. */
 private const val LONGEST_FORM = 1 shl 20
+
+/** The longest title a virtual container has, as the client takes it. */
+private const val LONGEST_CONTAINER_TITLE = 256
 
 /** [value] as a dynamic property keeps it, or null if it can't: true or false, a finite number, text, or a vector of finite numbers. */
 internal fun propertyValue(value: JsonElement): JsonElement? = when {

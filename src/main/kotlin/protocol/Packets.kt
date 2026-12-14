@@ -589,6 +589,7 @@ fun decodeClientPacket(packet: ByteArray, version: GameVersion = GameVersion.OLD
             PLAYER_AUTH_INPUT -> decodePlayerAuthInput(buffer)
             LECTERN_UPDATE -> decodeLecternUpdate(buffer)
             MODAL_FORM_RESPONSE -> decodeModalFormResponse(buffer)
+            VIRTUAL_CONTAINER_CLOSE -> VirtualContainerClosePacket.decode(buffer)
             BLOCK_ACTOR_DATA -> decodeEditedBlockData(buffer)
             ITEM_FRAME_DROP_ITEM -> decodeItemFrameDropItem(buffer)
             BOOK_EDIT -> decodeBookEdit(buffer)

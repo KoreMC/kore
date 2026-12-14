@@ -199,6 +199,65 @@ sealed interface FormAnswer {
     }
 }
 
+/**
+ * A plugin's virtual container, as Script API's `VirtualContainer`: [size]
+ * slots that are nowhere in the world, which players see under [title] in
+ * a chest's screen, and move items in and out of as they would a chest's.
+ * The server keeps what's in it, for as long as the plugin that made it is
+ * running.
+ */
+interface VirtualContainer {
+    val size: Int
+    val title: String
+
+    /** What's in [slot], if anything. */
+    fun item(slot: Int): PluginItem?
+
+    /** Puts [item] in [slot], or empties it. Anyone looking in sees it. */
+    fun setItem(slot: Int, item: PluginItem?)
+
+    /** Puts [item] in, onto stacks of the same kind first, then into empty slots. Returns how many didn't fit. */
+    fun addItem(item: PluginItem): Int
+
+    /** The players looking into it. */
+    val viewers: List<PluginPlayer>
+
+    /**
+     * Shows it to [player]. Returns why it can't, as Script API's
+     * `VirtualContainerOpenErrorReason` names it, or null once it's shown.
+     */
+    fun open(player: PluginPlayer): String?
+
+    /** Closes it for [player], or with none, for everyone looking in. Returns how many it closed it for. */
+    fun close(player: PluginPlayer?): Int
+
+    /** Closes it for everyone, for good: the plugin that made it has stopped. */
+    fun discard() {}
+}
+
+/**
+ * What the plugin that made a [VirtualContainer] hears of it: players
+ * changing what's in it, which it can stop, and closing it, each with why,
+ * as Script API's `VirtualContainerCloseReason` names it.
+ */
+interface VirtualContainerListener {
+    /** A player about to change [slot] from [before] to [after]. Returns whether they may. */
+    fun changing(player: PluginPlayer, slot: Int, before: PluginItem?, after: PluginItem?): Boolean = true
+    fun changed(player: PluginPlayer, slot: Int, before: PluginItem?, after: PluginItem?) {}
+
+    /** A player who stopped looking in, for [reason], leaving [items] in it. */
+    fun closed(player: PluginPlayer, items: List<PluginItem?>, reason: String) {}
+
+    companion object {
+        const val PLAYER_CLOSED = "PlayerClosed"
+        const val PLAYER_DIED = "PlayerDied"
+        const val PLAYER_LEFT = "PlayerLeft"
+        const val PLAYER_SPECTATING = "PlayerSpectating"
+        const val SERVER_CLOSED = "ServerClosed"
+        const val USER_BUSY = "UserBusy"
+    }
+}
+
 enum class EquipmentSlot(val scriptName: String) {
     HEAD("Head"),
     CHEST("Chest"),
@@ -275,6 +334,10 @@ interface PluginServer {
      * for a world the server doesn't play.
      */
     fun moveToWorld(player: PluginPlayer, name: String): Boolean = throw IllegalArgumentException("There's no world called $name that the server plays")
+
+    /** Makes a [VirtualContainer] of [size] slots, from 1 to [VIRTUAL_CONTAINER_MOST], under [title], whose plugin hears of it through [listener]. */
+    fun createVirtualContainer(size: Int, title: String, listener: VirtualContainerListener): VirtualContainer =
+        throw UnsupportedOperationException("This server has no virtual containers")
 
     /** What plugins keep on the world, which it saves. */
     val dynamicProperties: DynamicProperties
@@ -435,3 +498,6 @@ interface ServerEvents {
         val NONE = object : ServerEvents {}
     }
 }
+
+/** The most slots a virtual container has: six rows of nine, as a large chest's. */
+const val VIRTUAL_CONTAINER_MOST = 54

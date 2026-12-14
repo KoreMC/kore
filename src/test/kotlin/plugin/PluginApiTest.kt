@@ -238,6 +238,15 @@ private class FakeServer(override val players: MutableList<PluginPlayer>) : Plug
         return CommandResult(emptyList(), successes = 2)
     }
 
+    /** The virtual containers plugins made, in order. */
+    val virtuals = mutableListOf<FakeVirtualContainer>()
+
+    /** What happens to each virtual container as it's made. */
+    var onCreate: (FakeVirtualContainer) -> Unit = {}
+
+    override fun createVirtualContainer(size: Int, title: String, listener: VirtualContainerListener) =
+        FakeVirtualContainer(size, title, listener).also { virtuals += it; onCreate(it) }
+
     /** The Nether's blocks: the test's world has no End. */
     val nether = HashMap<BlockPos, String>()
 
@@ -261,6 +270,41 @@ private class FakeServer(override val players: MutableList<PluginPlayer>) : Plug
         require(name in worldNames) { "There's no world called $name that the server plays" }
         moved += player.name to name
         return name != "Bedrock level"
+    }
+}
+
+/** A virtual container as a plugin test has it: its slots, and who's looking in, which [refusal] stops anyone joining. */
+private class FakeVirtualContainer(override val size: Int, override val title: String, val listener: VirtualContainerListener) : VirtualContainer {
+    val items = arrayOfNulls<PluginItem>(size)
+    val looking = mutableListOf<PluginPlayer>()
+    var refusal: String? = null
+    var discarded = false
+
+    override fun item(slot: Int) = items[slot]
+
+    override fun setItem(slot: Int, item: PluginItem?) {
+        items[slot] = item
+    }
+
+    override fun addItem(item: PluginItem): Int {
+        val slot = items.indexOfFirst { it == null }
+        if (slot < 0) return item.amount
+        items[slot] = item
+        return 0
+    }
+
+    override val viewers get() = looking.toList()
+
+    override fun open(player: PluginPlayer): String? = refusal ?: null.also { looking += player }
+
+    override fun close(player: PluginPlayer?): Int {
+        val closing = if (player == null) looking.toList() else looking.filter { it === player }
+        closing.forEach { looking -= it; listener.closed(it, items.toList(), VirtualContainerListener.SERVER_CLOSED) }
+        return closing.size
+    }
+
+    override fun discard() {
+        discarded = true
     }
 }
 
@@ -1686,6 +1730,99 @@ class PluginApiTest {
         steve.forms.single().second(FormAnswer.Answered("0"))
 
         assertEquals(listOf("RangeError RangeError TypeError TypeError TypeError TypeError"), told())
+    }
+
+    @Test
+    fun `plugins make virtual containers, fill them, show them to players and close them`() {
+        val plugins = load(
+            "shop" to """
+                import { ItemStack, PropertyOutOfBoundsError, VirtualContainer, VirtualContainerOpenError, world } from '@kore-bds/core';
+                const say = (text) => world.sendMessage(String(text));
+                world.afterEvents.playerSpawn.subscribe(({ player }) => {
+                    const shop = world.virtualContainerManager.create({ size: 27, title: 'Shop' });
+                    say(`${'$'}{shop instanceof VirtualContainer} ${'$'}{shop.title} ${'$'}{shop.size} ${'$'}{shop.isValid}`);
+                    shop.setItem(4, new ItemStack('minecraft:apple', 3));
+                    say(shop.addItem(new ItemStack('minecraft:diamond_sword')) ?? 'all in');
+                    say(`${'$'}{shop.getItem(4).amount} ${'$'}{shop.firstEmptySlot()} ${'$'}{shop.emptySlotsCount}`);
+                    shop.open(player);
+                    say(shop.getViewers().map((viewer) => viewer.name).join());
+                    say(shop.close());
+                    for (const options of [{ size: 0 }, { size: 55 }, { size: 2.5 }, { size: 9, title: 'x'.repeat(257) }]) {
+                        try { world.virtualContainerManager.create(options); } catch (e) { say(e instanceof PropertyOutOfBoundsError); }
+                    }
+                    const full = world.virtualContainerManager.create({ size: 9 });
+                    globalThis.full = full;
+                    try { full.open(player); } catch (e) { say(`${'$'}{e instanceof VirtualContainerOpenError} ${'$'}{e.reason}`); }
+                });
+                world.afterEvents.virtualContainerClose.subscribe(({ player, container, items, reason }) =>
+                    say(`closed ${'$'}{player.name} ${'$'}{container.title} ${'$'}{items[4].typeId} ${'$'}{items[1]} ${'$'}{reason}`));
+            """.trimIndent(),
+        )
+        server.onCreate = { if (it.size == 9) it.refusal = "PlayerSleeping" }
+
+        plugins.playerSpawned(steve, initial = true)
+
+        val shop = server.virtuals.first()
+        assertEquals("Shop", shop.title)
+        assertEquals("minecraft:diamond_sword", shop.items[0]?.typeId)
+        assertEquals(
+            listOf(
+                "true Shop 27 true", "all in", "3 1 25", "Steve", "closed Steve Shop minecraft:apple undefined ServerClosed", "1",
+                "true", "true", "true", "true", "true PlayerSleeping",
+            ),
+            told(),
+        )
+    }
+
+    @Test
+    fun `players changing a virtual container are heard of by the plugin that made it, which can stop them`() {
+        val plugins = load(
+            "menu" to """
+                import { world } from '@kore-bds/core';
+                const say = (text) => world.sendMessage(String(text));
+                let menu, other;
+                world.afterEvents.playerSpawn.subscribe(() => {
+                    menu = world.virtualContainerManager.create({ size: 9, title: 'Menu' });
+                    other = world.virtualContainerManager.create({ size: 9, title: 'Other' });
+                    world.beforeEvents.virtualContainerItemChange.subscribe((event) => {
+                        try { event.container.setItem(0, undefined); } catch (e) { say('locked'); }
+                        event.cancel = event.slot === 0;
+                    }, { containers: [menu] });
+                    world.afterEvents.virtualContainerItemChange.subscribe(({ player, container, slot, beforeItemStack, itemStack }) =>
+                        say(`${'$'}{player.name} ${'$'}{container === menu} ${'$'}{slot} ${'$'}{beforeItemStack?.typeId} ${'$'}{itemStack?.amount}`));
+                });
+            """.trimIndent(),
+            "nosy" to """
+                import { world } from '@kore-bds/core';
+                world.afterEvents.virtualContainerItemChange.subscribe(() => world.sendMessage('nosy'));
+            """.trimIndent(),
+        )
+        plugins.playerSpawned(steve, initial = true)
+        val (menu, other) = server.virtuals
+        val apple = PluginItem("minecraft:apple", 2)
+
+        assertEquals(false, menu.listener.changing(steve, 0, null, apple))
+        assertEquals(true, menu.listener.changing(steve, 3, null, apple))
+        assertEquals(true, other.listener.changing(steve, 0, null, apple))
+        menu.listener.changed(steve, 3, apple, null)
+        other.listener.changed(steve, 5, null, apple)
+
+        assertEquals(listOf("locked", "locked", "Steve true 3 minecraft:apple undefined", "Steve false 5 undefined 2"), told())
+    }
+
+    @Test
+    fun `a plugin's virtual containers close for good as it's reloaded`() {
+        val plugins = load(
+            "shop" to """
+                import { world } from '@kore-bds/core';
+                world.afterEvents.playerSpawn.subscribe(() => world.virtualContainerManager.create({ size: 9 }));
+            """.trimIndent(),
+        )
+        plugins.playerSpawned(steve, initial = true)
+
+        plugins.reload(null)
+
+        assertEquals(listOf(true), server.virtuals.map { it.discarded })
     }
 
     @Test

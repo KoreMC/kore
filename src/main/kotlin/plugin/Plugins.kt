@@ -186,7 +186,7 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
 
     /** The running server, once its world is open, which the plugin's calls reach. */
     private var server: PluginServer? = null
-    private val ops = PluginOps(manifest.id, { server }, ::formAnswered)
+    private val ops = PluginOps(manifest.id, { server }, ::formAnswered, ::virtualListener)
 
     /** The world this copy of the plugin runs in, each world running its own; none before the worlds are set, as the server starts. */
     var world: String? = null
@@ -464,7 +464,41 @@ class Plugin(val manifest: PluginManifest, val folder: Path, engine: Engine, pri
         closed = true
         // Players at the door wait on it no more: a plugin reloaded or stopped can't strand them.
         gates.values.toList().forEach { it.answered(manifest.id) }
+        // Nor do they look into its virtual containers, which go with it.
+        ops.discardVirtuals()
         context.close(true)
+    }
+
+    /**
+     * What the plugin hears of the virtual container it made as [id]: its
+     * world's virtualContainerItemChange events, before and after, and
+     * virtualContainerClose, which only the plugin that made it hears.
+     */
+    private fun virtualListener(id: Int) = object : VirtualContainerListener {
+        private val container = JsonObject(mapOf("\$virtualContainer" to JsonPrimitive(id)))
+
+        private fun change(player: PluginPlayer, slot: Int, before: PluginItem?, after: PluginItem?) = JsonObject(
+            mapOf("player" to playerRef(player), "container" to container, "slot" to JsonPrimitive(slot)) +
+                listOfNotNull(before?.let { "beforeItemStack" to itemRef(it) }, after?.let { "itemStack" to itemRef(it) }),
+        ).toString()
+
+        override fun changing(player: PluginPlayer, slot: Int, before: PluginItem?, after: PluginItem?) =
+            closed || !fire("virtualContainerItemChange", before = true, change(player, slot, before, after))
+
+        override fun changed(player: PluginPlayer, slot: Int, before: PluginItem?, after: PluginItem?) {
+            if (!closed) fire("virtualContainerItemChange", before = false, change(player, slot, before, after))
+        }
+
+        override fun closed(player: PluginPlayer, items: List<PluginItem?>, reason: String) {
+            if (closed) return
+            val payload = JsonObject(
+                mapOf(
+                    "player" to playerRef(player), "container" to container,
+                    "items" to JsonArray(items.map { it?.let(::itemRef) ?: JsonNull }), "reason" to JsonPrimitive(reason),
+                ),
+            )
+            fire("virtualContainerClose", before = false, payload.toString())
+        }
     }
 
     /** What became of the form the plugin showed as [token], which settles the promise its `show` gave. */

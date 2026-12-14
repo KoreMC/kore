@@ -3128,7 +3128,8 @@ export class ContainerSlot {
 }
 
 /**
- * A player's inventory, as Script API's `Container`: 36 slots, the
+ * Slots, as Script API's `Container`: a player's inventory, or a
+ * {@link VirtualContainer}. A player's inventory has 36 slots, the
  * hotbar's first, 0 to 8, then the rest. The client sees what changes at
  * once. Armour and the offhand are {@link EntityEquippableComponent}'s.
  */
@@ -3136,12 +3137,13 @@ export class Container {
     private constructor();
     /**
      * @remarks
-     * Whether its player is still in the game.
+     * Whether its player is still in the game. A virtual container's always
+     * is.
      */
     readonly isValid: boolean;
     /**
      * @remarks
-     * How many slots it has: 36.
+     * How many slots it has: 36 for a player's inventory.
      *
      * @throws {@link InvalidEntityError}
      */
@@ -3673,6 +3675,321 @@ export class WorldEventSignal<T> {
      * Removes `callback`, so it isn't called again.
      */
     unsubscribe(callback: (arg: T) => void): void;
+}
+
+/**
+ * A virtual container's event, which callbacks subscribe to: only the
+ * plugin that made a container hears of it.
+ */
+export class VirtualContainerEventSignal<T> {
+    private constructor();
+    /**
+     * @remarks
+     * Adds `callback`, which is called each time the event fires, after
+     * those added before it: for every virtual container the plugin made,
+     * or only those in `options.containers`.
+     *
+     * @returns
+     * The callback, to unsubscribe with.
+     * @throws `TypeError`
+     * For `containers` that aren't a list of virtual containers.
+     */
+    subscribe(callback: (arg: T) => void, options?: VirtualContainerEventOptions): (arg: T) => void;
+    /**
+     * @remarks
+     * Removes `callback`, so it isn't called again.
+     */
+    unsubscribe(callback: (arg: T) => void): void;
+}
+
+/**
+ * Which virtual containers a subscriber hears of.
+ */
+export interface VirtualContainerEventOptions {
+    /**
+     * @remarks
+     * Only these: every one the plugin made, if it isn't given.
+     */
+    containers?: VirtualContainer[];
+}
+
+/**
+ * Kore's own: a player about to change a slot of a virtual container, by
+ * moving items in or out, as Script API has only once they have.
+ */
+export interface VirtualContainerItemChangeBeforeEvent {
+    /**
+     * @remarks
+     * What's in the slot now, undefined if it's empty.
+     */
+    readonly beforeItemStack?: ItemStack;
+    /**
+     * @remarks
+     * Set it to keep the player from changing the slot: their move is
+     * turned down, and what they moved goes back where it was.
+     */
+    cancel: boolean;
+    /**
+     * @remarks
+     * The container.
+     */
+    readonly container: VirtualContainer;
+    /**
+     * @remarks
+     * What'll be in the slot, undefined if it'll be empty.
+     */
+    readonly itemStack?: ItemStack;
+    /**
+     * @remarks
+     * The player changing it.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * The slot, from 0.
+     */
+    readonly slot: number;
+}
+
+/**
+ * A player who changed a slot of a virtual container, by moving items in
+ * or out.
+ */
+export interface VirtualContainerItemChangeAfterEvent {
+    /**
+     * @remarks
+     * What was in the slot, undefined if it was empty.
+     */
+    readonly beforeItemStack?: ItemStack;
+    /**
+     * @remarks
+     * The container.
+     */
+    readonly container: VirtualContainer;
+    /**
+     * @remarks
+     * What's in the slot now, undefined if it's empty.
+     */
+    readonly itemStack?: ItemStack;
+    /**
+     * @remarks
+     * The player who changed it.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * The slot, from 0.
+     */
+    readonly slot: number;
+}
+
+/**
+ * A player who stopped looking into a virtual container.
+ */
+export interface VirtualContainerCloseAfterEvent {
+    /**
+     * @remarks
+     * The container.
+     */
+    readonly container: VirtualContainer;
+    /**
+     * @remarks
+     * What's in each of its slots as it closed, undefined for an empty one.
+     */
+    readonly items: (ItemStack | undefined)[];
+    /**
+     * @remarks
+     * The player.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * Why it closed.
+     */
+    readonly reason: VirtualContainerCloseReason;
+}
+
+/**
+ * Why a player stopped looking into a virtual container.
+ */
+export enum VirtualContainerCloseReason {
+    /**
+     * @remarks
+     * They closed it.
+     */
+    PlayerClosed = 'PlayerClosed',
+    /**
+     * @remarks
+     * They died.
+     */
+    PlayerDied = 'PlayerDied',
+    /**
+     * @remarks
+     * They left the server, or the world.
+     */
+    PlayerLeft = 'PlayerLeft',
+    /**
+     * @remarks
+     * They went into spectator mode.
+     */
+    PlayerSpectating = 'PlayerSpectating',
+    /**
+     * @remarks
+     * The server closed it: {@link VirtualContainer.close} did, they went
+     * to another dimension, or the server stopped.
+     */
+    ServerClosed = 'ServerClosed',
+    /**
+     * @remarks
+     * It couldn't be shown, as they had something else up, or were still
+     * loading. Opening it again a moment later often works.
+     */
+    UserBusy = 'UserBusy',
+}
+
+/**
+ * Why a virtual container can't be shown to a player.
+ */
+export enum VirtualContainerOpenErrorReason {
+    /**
+     * @remarks
+     * They have a screen of items open already: their inventory, a chest's,
+     * or a virtual container's.
+     */
+    ContainerScreenOpen = 'ContainerScreenOpen',
+    /**
+     * @remarks
+     * They're dead.
+     */
+    PlayerDead = 'PlayerDead',
+    /**
+     * @remarks
+     * They're not in the game yet.
+     */
+    PlayerNotReady = 'PlayerNotReady',
+    /**
+     * @remarks
+     * They're asleep in a bed.
+     */
+    PlayerSleeping = 'PlayerSleeping',
+    /**
+     * @remarks
+     * They're in spectator mode.
+     */
+    PlayerSpectating = 'PlayerSpectating',
+    /**
+     * @remarks
+     * A virtual container the server closed is still closing on their
+     * screen. It's done within moments.
+     */
+    PreviousScreenClosing = 'PreviousScreenClosing',
+}
+
+/**
+ * Slots that are nowhere in the world, as Script API's
+ * `VirtualContainer`: a plugin fills them, and shows them to players in a
+ * chest's screen, who move items in and out as they would a chest's. They
+ * last as long as the plugin that made them is running.
+ *
+ * @example
+ * ```ts
+ * const shop = world.virtualContainerManager.create({ size: 27, title: 'Shop' });
+ * shop.setItem(13, new ItemStack('minecraft:diamond'));
+ * shop.open(player);
+ * ```
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class VirtualContainer extends Container {
+    private constructor();
+    /**
+     * @remarks
+     * The text at the top of its screen.
+     */
+    readonly title: string;
+    /**
+     * @remarks
+     * Closes it for `player`, or with none, for everyone looking in. Each
+     * hears it close as {@link VirtualContainerCloseReason.ServerClosed}.
+     *
+     * @returns
+     * How many players it closed it for.
+     * @throws `TypeError`
+     * For anything but a {@link Player}.
+     * @throws
+     * An `Error` in a `virtualContainerItemChange` before event.
+     */
+    close(player?: Player): number;
+    /**
+     * @remarks
+     * The players looking in.
+     */
+    getViewers(): Player[];
+    /**
+     * @remarks
+     * Shows it to `player`, in a chest's screen. A screen the client
+     * can't show closes at once, as
+     * {@link VirtualContainerCloseReason.UserBusy}.
+     *
+     * @throws {@link VirtualContainerOpenError}
+     * If it can't, with why.
+     * @throws {@link InvalidEntityError}
+     * For a player who's left.
+     * @throws `TypeError`
+     * For anything but a {@link Player}.
+     * @throws
+     * An `Error` in a `virtualContainerItemChange` before event.
+     */
+    open(player: Player): void;
+}
+
+/**
+ * Thrown when a virtual container can't be shown to a player.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class VirtualContainerOpenError extends Error {
+    private constructor();
+    /**
+     * @remarks
+     * Why it can't.
+     */
+    readonly reason: VirtualContainerOpenErrorReason;
+}
+
+/**
+ * What a virtual container is made with.
+ */
+export interface VirtualContainerOptions {
+    /**
+     * @remarks
+     * How many slots it has: 1 to 54, shown in rows of 9.
+     */
+    size: number;
+    /**
+     * @remarks
+     * The text at the top of its screen: a translation key, like
+     * `container.chest`, is shown in the player's language. None, if it
+     * isn't given.
+     */
+    title?: string;
+}
+
+/**
+ * What makes virtual containers, as Script API's
+ * `VirtualContainerManager`: {@link World.virtualContainerManager}.
+ */
+export class VirtualContainerManager {
+    private constructor();
+    /**
+     * @remarks
+     * Makes a virtual container, empty.
+     *
+     * @throws {@link PropertyOutOfBoundsError}
+     * For a size that isn't a whole number from 1 to 54, or a title longer
+     * than 256 characters.
+     * @throws `TypeError`
+     * For a size that isn't a number, or a title that isn't text.
+     */
+    create(options: VirtualContainerOptions): VirtualContainer;
 }
 
 /**
@@ -4627,6 +4944,14 @@ export class WorldBeforeEvents {
      * to keep the weather as it is.
      */
     readonly weatherChange: WorldEventSignal<WeatherChangeBeforeEvent>;
+    /**
+     * @remarks
+     * Kore's own: a player about to change a slot of a virtual container
+     * the plugin made. Set `cancel` to turn their move down, as a menu
+     * whose items stay put does. Subscribers can't change virtual
+     * containers as it fires: do it in `system.run`.
+     */
+    readonly virtualContainerItemChange: VirtualContainerEventSignal<VirtualContainerItemChangeBeforeEvent>;
 }
 
 /**
@@ -4781,6 +5106,16 @@ export class WorldAfterEvents {
      * The world's weather changed, by its own cycle or `/weather`.
      */
     readonly weatherChange: WorldEventSignal<WeatherChangeAfterEvent>;
+    /**
+     * @remarks
+     * A player stopped looking into a virtual container the plugin made.
+     */
+    readonly virtualContainerClose: VirtualContainerEventSignal<VirtualContainerCloseAfterEvent>;
+    /**
+     * @remarks
+     * A player changed a slot of a virtual container the plugin made.
+     */
+    readonly virtualContainerItemChange: VirtualContainerEventSignal<VirtualContainerItemChangeAfterEvent>;
 }
 
 /**
@@ -4805,6 +5140,11 @@ export class World {
      * where. It's saved with the world, as BDS saves it.
      */
     readonly scoreboard: Scoreboard;
+    /**
+     * @remarks
+     * What makes virtual containers.
+     */
+    readonly virtualContainerManager: VirtualContainerManager;
     /**
      * @remarks
      * Every player in the game.
@@ -4896,6 +5236,15 @@ export class InvalidEntityError extends Error {
  */
 // @ts-ignore Class inheritance allowed for native defined classes
 export class ArgumentOutOfBoundsError extends Error {
+    private constructor();
+}
+
+/**
+ * Thrown for a setting out of the range it can be, like a virtual
+ * container's size over 54.
+ */
+// @ts-ignore Class inheritance allowed for native defined classes
+export class PropertyOutOfBoundsError extends Error {
     private constructor();
 }
 

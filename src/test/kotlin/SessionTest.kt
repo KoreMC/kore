@@ -9,6 +9,7 @@ import org.koremc.protocol.ChangeDimension
 import org.koremc.storage.PlayerSaves
 import java.util.UUID
 import org.koremc.protocol.readVarInt
+import org.koremc.protocol.VirtualContainerClosePacket
 import org.koremc.protocol.readVarULong
 import org.koremc.world.Dimension
 import org.koremc.world.mobSpawnerShown
@@ -37,6 +38,7 @@ import org.koremc.inventory.HOTBAR_SIZE
 import org.koremc.inventory.SlotStack
 import org.koremc.plugin.BlockClick
 import org.koremc.plugin.FormAnswer
+import org.koremc.plugin.VirtualContainerListener
 import org.koremc.plugin.PluginItem
 import org.koremc.plugin.PluginPlayer
 import org.koremc.plugin.ServerEvents
@@ -1144,6 +1146,69 @@ class SessionTest {
         assertEquals(listOf(2, 10, 20), nudgedAt(web))
         assertEquals(listOf(2), nudgedAt(web, answerAfter = 5))
         assertEquals(emptyList(), nudgedAt("""{"type":"form","elements":[{"type":"button","text":"A","image":{"type":"path","data":"textures/a"}}]}"""))
+    }
+
+    @Test
+    fun `a virtual container opens as a chest's screen, its plugin hears what's moved and can stop it, and either side closes it`() {
+        spawn()
+        val heard = mutableListOf<String>()
+        val listener = object : VirtualContainerListener {
+            override fun changing(player: org.koremc.plugin.PluginPlayer, slot: Int, before: PluginItem?, after: PluginItem?): Boolean {
+                heard += "changing $slot ${before?.amount} ${after?.amount}"
+                return slot != 8
+            }
+
+            override fun changed(player: org.koremc.plugin.PluginPlayer, slot: Int, before: PluginItem?, after: PluginItem?) {
+                heard += "changed $slot ${before?.amount} ${after?.amount}"
+            }
+
+            override fun closed(player: org.koremc.plugin.PluginPlayer, items: List<PluginItem?>, reason: String) {
+                heard += "closed ${items.mapNotNull { it?.amount }} $reason"
+            }
+        }
+        var ids = 5000
+        val shop = WorldVirtualContainer(9, "Shop", listener, game.items) { ids++ }
+        shop.setItem(0, PluginItem("minecraft:apple", 2))
+
+        assertNull(shop.open(session))
+        val opened = Unpooled.wrappedBuffer(receivedPackets().single { Unpooled.wrappedBuffer(it).readVarUInt() == 366 })
+        opened.readVarUInt()
+        opened.readUnsignedByte()
+        assertEquals(1L, opened.readVarULong())
+        assertEquals("Shop", opened.readString())
+        assertEquals(9, opened.readVarUInt())
+        assertEquals("ContainerScreenOpen", shop.open(session))
+        assertEquals(listOf<Any>(session), shop.viewers)
+
+        clientSends(move(-1, ContainerName.VIRTUAL_CONTAINER, 0, ContainerName.HOTBAR, 3, stackId = shop.slots[0]!!.id))
+        assertTrue(accepted())
+        assertEquals(1, shop.slots[0]?.stack?.count)
+        clientSends(move(-3, ContainerName.HOTBAR, 3, ContainerName.VIRTUAL_CONTAINER, 8, stackId = session.inventory.items[3]!!.id))
+        assertFalse(accepted())
+        assertNull(shop.slots[8])
+        assertEquals(1, session.inventory.items[3]?.stack?.count)
+
+        // The server closes it, and waits on the client to say it has before another opens.
+        assertEquals(1, shop.close(null))
+        assertTrue(receivedPackets().any { it.contentEquals(VirtualContainerClosePacket(1, 0, 2).encode()) })
+        assertEquals("PreviousScreenClosing", shop.open(session))
+        clientSends(virtualClose(1, kind = 1, cause = 2))
+        assertTrue(receivedPackets().any { it.contentEquals(VirtualContainerClosePacket(1, 2, 0).encode()) })
+
+        // The client couldn't show it, as the player was busy.
+        assertNull(shop.open(session))
+        clientSends(virtualClose(2, kind = 1, cause = 3))
+        assertEquals(emptyList(), shop.viewers)
+
+        // Spectators can't look in.
+        assertNull(shop.open(session))
+        session.changeGameMode(GameMode.SPECTATOR)
+        assertEquals("PlayerSpectating", shop.open(session))
+
+        assertEquals(
+            listOf("changing 0 2 1", "changed 0 2 1", "changing 8 null 1", "closed [1] ServerClosed", "closed [1] UserBusy", "closed [1] PlayerSpectating"),
+            heard,
+        )
     }
 
     @Test
@@ -3438,6 +3503,14 @@ class SessionTest {
             .writeBoolean(json != null).also { if (json != null) it.writeString(json) }
             .writeBoolean(cancel != null).also { if (cancel != null) it.writeByte(cancel) },
     )
+
+    /** The client's word on virtual container session [id]: closed, or not opened, of [kind], for [cause]. */
+    private fun virtualClose(id: Long, kind: Int, cause: Int) = ByteBufUtil.getBytes(
+        Unpooled.buffer().writeVarUInt(367).writeVarULong(id).writeByte(kind).writeByte(cause),
+    )
+
+    /** Whether the last item stack response the client was sent accepted its one request. */
+    private fun accepted() = receivedPackets().last { Unpooled.wrappedBuffer(it).readVarUInt() == 148 }[3].toInt() == 0
 
     /** A block's data, [data], as a client sends back a sign it's written on. */
     private fun blockActorData(position: BlockPos, data: NbtMap) = ByteBufUtil.getBytes(

@@ -128,6 +128,11 @@ class StackRequestHandler(
     private val crafter: Crafter = Crafter.NONE,
     /** Hears of each craft at a workstation, once the request making it is accepted. */
     private val onCrafted: (Crafted) -> Unit = {},
+    /**
+     * Says whether a request may go through, given each slot it changed
+     * with what that held: the last word, once it's done all it would.
+     */
+    private val vet: (Map<Location, SlotStack?>) -> Boolean = { true },
 ) {
     /** What each recent request left in the slots it changed, by request ID. */
     private val recent = object : LinkedHashMap<Int, Map<Location, Int>>() {
@@ -157,6 +162,7 @@ class StackRequestHandler(
             request.actions.forEach(transaction::apply)
             transaction.settleCraft()
             transaction.settlePayment()
+            if (!vet(transaction.changed)) throw Rejection("a plugin stopped it")
             recent[request.id] = transaction.stackIds()
             transaction.dropped.forEach(onDrop)
             transaction.crafted?.let(onCrafted)
@@ -176,6 +182,9 @@ class StackRequestHandler(
     ) {
         /** What each changed slot held before, to put back if the request fails. */
         private val before = LinkedHashMap<Location, SlotStack?>()
+
+        /** Each slot the request changed, with what it held before. */
+        val changed: Map<Location, SlotStack?> get() = before
 
         /** Each changed slot, by the container name and slot the client called it. */
         private val named = LinkedHashMap<Pair<Int, Int>, Location>()

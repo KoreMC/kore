@@ -94,9 +94,10 @@
     const ArgumentOutOfBoundsError = error("ArgumentOutOfBoundsError");
     const InvalidBossBarError = error("InvalidBossBarError");
     const InvalidSidebarError = error("InvalidSidebarError");
+    const PropertyOutOfBoundsError = error("PropertyOutOfBoundsError");
     const errors = {
         WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError, InvalidEntityError, LocationOutOfWorldBoundariesError,
-        ArgumentOutOfBoundsError, InvalidBossBarError, InvalidSidebarError, TypeError,
+        ArgumentOutOfBoundsError, InvalidBossBarError, InvalidSidebarError, PropertyOutOfBoundsError, TypeError,
     };
 
     /** A command, or an enum, that can't be registered, and why, by one of CommandErrorReason. */
@@ -1094,26 +1095,41 @@
         return item.typeId === itemStack.typeId && (item.isStackable ? item.isStackableWith(itemStack) : true);
     }
 
-    /** A player's inventory, as Script API's `Container`: the hotbar's slots first, 0 to 8, then the rest, to 35. */
-    class Container {
-        #id;
+    /** Where a player's inventory's slots are kept, by the player's [id]: what a Container reads and changes. */
+    function inventoryOf(id) {
+        return {
+            valid: () => call("player.valid", id),
+            size: () => call("player.inventorySize", id),
+            items: () => call("player.items", id),
+            item: (slot) => call("player.item", id, slot),
+            setItem: (slot, wire) => call("player.setItem", id, slot, wire),
+            addItem: (wire) => call("player.addItem", id, wire),
+        };
+    }
 
-        constructor(key, id) {
+    /**
+     * Slots, as Script API's `Container`, kept where [slots] reaches: a player's inventory, the
+     * hotbar's slots first, 0 to 8, then the rest, to 35, or a virtual container's.
+     */
+    class Container {
+        #slots;
+
+        constructor(key, slots) {
             made(key);
-            this.#id = id;
+            this.#slots = slots;
         }
 
         get isValid() {
-            return call("player.valid", this.#id);
+            return this.#slots.valid();
         }
 
         get size() {
-            return call("player.inventorySize", this.#id);
+            return this.#slots.size();
         }
 
         /** What's in every slot, undefined for an empty one. */
         #items() {
-            return revive(call("player.items", this.#id)).map((item) => item ?? undefined);
+            return revive(this.#slots.items()).map((item) => item ?? undefined);
         }
 
         #slot(slot) {
@@ -1127,12 +1143,12 @@
         }
 
         getItem(slot) {
-            return revive(call("player.item", this.#id, this.#slot(slot))) ?? undefined;
+            return revive(this.#slots.item(this.#slot(slot))) ?? undefined;
         }
 
         /** Puts a copy of [itemStack] in [slot], or empties it. */
         setItem(slot, itemStack) {
-            call("player.setItem", this.#id, this.#slot(slot), itemWire(itemStack));
+            this.#slots.setItem(this.#slot(slot), itemWire(itemStack));
         }
 
         getSlot(slot) {
@@ -1143,7 +1159,7 @@
         /** Puts [itemStack] in, onto stacks of the same kind first, then into empty slots. Gives back what didn't fit, if any. */
         addItem(itemStack) {
             if (!(itemStack instanceof ItemStack)) throw new TypeError("addItem takes an ItemStack");
-            const left = call("player.addItem", this.#id, itemWire(itemStack));
+            const left = this.#slots.addItem(itemWire(itemStack));
             if (left === 0) return undefined;
             const rest = itemStack.clone();
             rest.amount = left;
@@ -1237,7 +1253,7 @@
         }
 
         get container() {
-            return new Container(making, this.entityId);
+            return new Container(making, inventoryOf(this.entityId));
         }
 
         get inventorySize() {
@@ -1793,6 +1809,7 @@
         // Of what plugins keep on an item, only this plugin's.
         if (value.$item) return new ItemStack(making, { ...value.$item, properties: value.$item.properties?.[PLUGIN] ?? {} });
         if ("$dimension" in value) return dimensionOf(value.$dimension) ?? overworld;
+        if ("$virtualContainer" in value) return virtuals.get(value.$virtualContainer);
         // JSON a command was given, as it is.
         if ("$json" in value) return value.$json;
         const revived = {};
@@ -1824,6 +1841,38 @@
         }
     }
 
+    /**
+     * A virtual container event's signal, whose subscribers can hear of only some containers, as
+     * Script API's `VirtualContainerEventOptions` has them, by `containers`.
+     */
+    class VirtualContainerEventSignal {
+        #callbacks = new Map();
+
+        constructor(key) {
+            made(key);
+        }
+
+        subscribe(callback, options) {
+            if (typeof callback !== "function") throw new TypeError("A subscriber must be a function");
+            if (options !== undefined && (options === null || typeof options !== "object")) throw new TypeError("A subscriber's options must be an object");
+            const containers = options?.containers;
+            if (containers !== undefined && (!Array.isArray(containers) || !containers.every((container) => container instanceof VirtualContainer))) {
+                throw new TypeError("containers must be a list of VirtualContainers");
+            }
+            const only = containers && [...containers];
+            this.#callbacks.set(callback, only ? (event) => { if (only.includes(event.container)) callback(event); } : callback);
+            return callback;
+        }
+
+        unsubscribe(callback) {
+            this.#callbacks.delete(callback);
+        }
+
+        get subscribers() {
+            return [...this.#callbacks.values()];
+        }
+    }
+
     const BEFORE = [
         "chatSend", "effectAdd", "entityHeal", "entityHurt", "itemUse", "playerBreakBlock", "playerGameModeChange", "playerInteractWithBlock",
         "playerDimensionChange", "playerLeave", "playerPlaceBlock", "weatherChange",
@@ -1834,13 +1883,15 @@
         "playerHotbarSelectedSlotChange", "playerInteractWithBlock", "playerJoin", "playerLeave", "playerLoad", "playerPlaceBlock", "playerSpawn",
         "playerStartBreakingBlock", "weatherChange",
     ];
-    function signals(names) {
+    function signals(names, virtual) {
         const all = {};
         for (const name of names) all[name] = new WorldEventSignal(making);
+        for (const name of virtual) all[name] = new VirtualContainerEventSignal(making);
         return Object.freeze(all);
     }
-    const worldBefore = signals(BEFORE);
-    const worldAfter = signals(AFTER);
+    // Only the plugin that made a virtual container hears of it, and its before event is Kore's own.
+    const worldBefore = signals(BEFORE, ["virtualContainerItemChange"]);
+    const worldAfter = signals(AFTER, ["virtualContainerClose", "virtualContainerItemChange"]);
 
     // The world's scoreboard, as Script API's. Its display slots are the sidebar and below players'
     // names: the pause screen's list isn't shown since Mojang's new pause screen.
@@ -2019,12 +2070,109 @@
 
     const scoreboard = new Scoreboard(making);
 
+    // Virtual containers, as Script API's: slots that are nowhere in the world, which players see in a chest's screen.
+    const VirtualContainerOpenErrorReason = Object.freeze({
+        ContainerScreenOpen: "ContainerScreenOpen", PlayerDead: "PlayerDead", PlayerNotReady: "PlayerNotReady", PlayerSleeping: "PlayerSleeping",
+        PlayerSpectating: "PlayerSpectating", PreviousScreenClosing: "PreviousScreenClosing",
+    });
+    const VirtualContainerCloseReason = Object.freeze({
+        PlayerClosed: "PlayerClosed", PlayerDied: "PlayerDied", PlayerLeft: "PlayerLeft", PlayerSpectating: "PlayerSpectating",
+        ServerClosed: "ServerClosed", UserBusy: "UserBusy",
+    });
+
+    /** Why a virtual container couldn't be shown to a player, by one of VirtualContainerOpenErrorReason. */
+    class VirtualContainerOpenError extends Error {
+        constructor(key, reason) {
+            made(key);
+            super(`The virtual container can't open: ${reason}`);
+            this.name = "VirtualContainerOpenError";
+            Object.defineProperty(this, "reason", { value: reason, enumerable: true });
+        }
+    }
+
+    /** The plugin's virtual containers, by the ID the server knows each by. */
+    const virtuals = new Map();
+
+    /** Whether a virtualContainerItemChange before event is being fired, as which no virtual container can change. */
+    let vetting = false;
+    function unvetted() {
+        if (vetting) throw new Error("A virtualContainerItemChange before event can't change a virtual container: do it in system.run, once it's done");
+    }
+
+    class VirtualContainer extends Container {
+        #id;
+        #title;
+
+        constructor(key, id, size, title) {
+            super(key, {
+                valid: () => true,
+                size: () => size,
+                items: () => call("virtual.items", id),
+                item: (slot) => call("virtual.item", id, slot),
+                setItem: (slot, wire) => {
+                    unvetted();
+                    call("virtual.setItem", id, slot, wire);
+                },
+                addItem: (wire) => {
+                    unvetted();
+                    return call("virtual.addItem", id, wire);
+                },
+            });
+            this.#id = id;
+            this.#title = title;
+        }
+
+        get title() {
+            return this.#title;
+        }
+
+        /** Shows it to [player], or throws VirtualContainerOpenError with why it can't. */
+        open(player) {
+            if (!(player instanceof Player)) throw new TypeError("open takes a Player");
+            unvetted();
+            const refused = call("virtual.open", this.#id, player.id);
+            if (refused != null) throw new VirtualContainerOpenError(making, refused);
+        }
+
+        /** Closes it for [player], or for everyone with none. Gives how many it closed it for. */
+        close(player) {
+            if (player !== undefined && !(player instanceof Player)) throw new TypeError("close takes a Player, or nothing");
+            unvetted();
+            return call("virtual.close", this.#id, player?.id ?? null);
+        }
+
+        getViewers() {
+            return revive(call("virtual.viewers", this.#id));
+        }
+    }
+
+    class VirtualContainerManager {
+        constructor(key) {
+            made(key);
+        }
+
+        /** Makes a virtual container of [size] slots, 1 to 54, under [title], none if it isn't given. */
+        create(options) {
+            if (options === null || typeof options !== "object") throw new TypeError("create takes { size, title }");
+            const { size, title = "" } = options;
+            if (typeof size !== "number") throw new TypeError("A virtual container's size is a number");
+            if (typeof title !== "string") throw new TypeError("A virtual container's title is text");
+            const id = call("virtual.create", size, title);
+            const container = new VirtualContainer(making, id, size, title);
+            virtuals.set(id, container);
+            return container;
+        }
+    }
+
+    const virtualContainerManager = new VirtualContainerManager(making);
+
     class World {
         constructor(key) {
             made(key);
             this.beforeEvents = worldBefore;
             this.afterEvents = worldAfter;
             this.scoreboard = scoreboard;
+            this.virtualContainerManager = virtualContainerManager;
             Object.freeze(this);
         }
 
@@ -2086,12 +2234,20 @@
         if (callbacks.length === 0) return cancelled;
         const event = revive(JSON.parse(payload));
         if (before) event.cancel = cancelled;
-        for (const callback of callbacks) {
-            try {
-                callback(event);
-            } catch (e) {
-                host.log("error", `A ${name} subscriber failed: ${shown(e)}`);
+        if (name === "virtualContainerClose") event.items = event.items.map((item) => item ?? undefined);
+        // A change to a virtual container is mid-way as its before event's asked about it: it can't change again then.
+        const vetted = before && name === "virtualContainerItemChange";
+        if (vetted) vetting = true;
+        try {
+            for (const callback of callbacks) {
+                try {
+                    callback(event);
+                } catch (e) {
+                    host.log("error", `A ${name} subscriber failed: ${shown(e)}`);
+                }
             }
+        } finally {
+            if (vetted) vetting = false;
         }
         // A player gone is forgotten, for the next with their ID to be someone new.
         if (!before && name === "playerLeave") players.delete(event.playerId);
@@ -2721,8 +2877,9 @@
         Block, BlockPermutation, BlockType, Dimension, Effect, EntityType, ItemStack, ItemType, Player, World, WorldEventSignal,
         BiomeType, BiomeTypes, BlockTypes, DimensionType, DimensionTypes, EffectType, EffectTypes, EnchantmentType, EnchantmentTypes, EntityTypes, ItemTypes,
         CommandError, CommandRegistry,
+        VirtualContainer, VirtualContainerCloseReason, VirtualContainerManager, VirtualContainerOpenError, VirtualContainerOpenErrorReason,
         StartupBeforeEventSignal, StartupEvent, System, SystemBeforeEvents, WorldRegistry,
-        ArgumentOutOfBoundsError, InvalidBossBarError, InvalidEntityError, InvalidSidebarError, LocationOutOfWorldBoundariesError,
+        ArgumentOutOfBoundsError, InvalidBossBarError, InvalidEntityError, InvalidSidebarError, LocationOutOfWorldBoundariesError, PropertyOutOfBoundsError,
         WorldAlreadyRegisteredError, WorldInvalidRegistryError, WorldNameError, WorldOptionsError,
         system, world,
     });
