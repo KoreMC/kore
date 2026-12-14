@@ -444,6 +444,7 @@ import org.koremc.entity.jumpCharge
 import org.koremc.entity.RideInput
 import org.koremc.protocol.ProtocolTypes
 import org.koremc.protocol.UpdateEquipPacket
+import org.koremc.protocol.MovementEffectPacket
 import org.koremc.protocol.UpdateTradePacket
 import org.koremc.entity.EquipSlot
 import org.koremc.protocol.DataItem
@@ -738,6 +739,7 @@ import kotlin.math.abs
 import kotlin.math.ceil
 import kotlin.math.cos
 import kotlin.math.floor
+import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sin
 import kotlin.math.sqrt
@@ -850,6 +852,17 @@ private const val THROWN_PICKUP_DELAY = 40
 
 /** How fast a thrown item leaves the player's hand, in blocks a tick, and the lift it gets. */
 private const val DROP_SPEED = 0.3
+
+/** A glide's fall, falling slower than [DIVE_SPEED] a tick, and the speed a gliding player falls past it at. */
+private const val GLIDE_FALL = 1f
+private const val DIVE_SPEED = -0.5f
+
+/** A crash into a wall hurts by the speed across it cost, times this, less the second. */
+private const val CRASH_DAMAGE = 10f
+private const val CRASH_FREE = 3f
+
+/** The movement effect of a firework rocket's boost to a glide. */
+private const val GLIDE_BOOST = 0
 
 /** What a player kicked for moving farther than they can is told. */
 private const val MOVED_TOO_FAR = "Kicked for moving farther than the game allows"
@@ -1551,6 +1564,12 @@ class Session(
     /** Whether [position] is being set from what the client said, not by the server moving the player itself. */
     private var takingMove = false
 
+    /** The client's tick of the last input it sent, which what the server says of the player's own movement goes by. */
+    private var inputTick = 0L
+
+    /** How far the player's eyes went in the last move taken, which a glide's fall and a crash go by. */
+    private var lastMove = Vec3(0f, 0f, 0f)
+
     /** Where the player's eyes are, as the client last reported. */
     var position = Vec3(world.spawn.x + 0.5f, world.spawn.y + PLAYER_EYE_HEIGHT, world.spawn.z + 0.5f)
         private set(value) {
@@ -2099,6 +2118,7 @@ class Session(
      * chunks coming into it.
      */
     private fun onMove(packet: PlayerAuthInput) {
+        inputTick = packet.tick
         val reported = packet.position
         if (!reported.isPlausible()) {
             log.debug("{} reported an impossible position, {}", player?.displayName, reported)
@@ -2145,6 +2165,7 @@ class Session(
         onInputs(packet)
         fall(fellFrom)
         tire(from)
+        crash(from, packet)
 
         val chunk = reported.toBlockPos().chunk
         val radius = chunkRadius ?: return
@@ -2217,7 +2238,12 @@ class Session(
     private fun fall(fromY: Float) {
         val at = feet.toBlockPos()
         when {
-            flying || gliding || gameMode == GameMode.SPECTATOR || world.isWet(at) || world.stateAt(at)?.name in CLIMBABLE -> fallDistance = 0f
+            flying || gameMode == GameMode.SPECTATOR || world.isWet(at) || world.stateAt(at)?.name in CLIMBABLE -> fallDistance = 0f
+            // A glide falling slower than half a block a tick keeps a block of fall, as BDS's has it, so only a dive lands hard.
+            gliding && !onGround -> {
+                if (lastMove.y > DIVE_SPEED) fallDistance = GLIDE_FALL
+                if (feet.y < fromY) fallDistance += fromY - feet.y
+            }
             onGround && delta.y <= 0f -> {
                 if (fallDistance > 0f) landOn(fallDistance)
                 fallDistance = 0f
@@ -2225,6 +2251,22 @@ class Session(
             feet.y < fromY -> fallDistance += fromY - feet.y
             feet.y > fromY -> fallDistance = 0f
         }
+    }
+
+    /**
+     * A gliding player running into a wall, having moved from [from], their
+     * eyes, as [packet] says: hurt by the speed across it cost them, ten for
+     * each block a tick, but for the first three, as the game has it.
+     */
+    private fun crash(from: Vec3, packet: PlayerAuthInput) {
+        val before = lastMove
+        lastMove = Vec3(position.x - from.x, position.y - from.y, position.z - from.z)
+        if (!gliding || InputFlag.HORIZONTAL_COLLISION !in packet.inputs) return
+        val lost = hypot(before.x, before.z) - hypot(lastMove.x, lastMove.z)
+        val damage = lost * CRASH_DAMAGE - CRASH_FREE
+        if (damage <= 0f) return
+        log.debug("{} glided into a wall, losing {} blocks a tick", name, "%.2f".format(lost))
+        hurt(damage, DamageCause.FLY_INTO_WALL)
     }
 
     /**
@@ -3239,6 +3281,7 @@ class Session(
         if (held.stack.item.name == FISHING_ROD) return useRod()
         if (held.stack.item.name == BOW || held.stack.item.name == TRIDENT) return draw(held)
         if (held.stack.item.name == CROSSBOW) return useCrossbow(held)
+        if (held.stack.item.name == FIREWORK_ROCKET) return boostGlide(held)
         if (held.stack.item.name != EMPTY_MAP) return
         val blank = game.items.of(FILLED_MAP) ?: return
         val map = world.maps.start(floor(position.x).toInt(), floor(position.z).toInt(), showsPlayers = held.stack.aux == LOCATOR)
@@ -3488,6 +3531,22 @@ class Session(
         fun drift() = ((Random.nextDouble() - Random.nextDouble()) * LAUNCH_DRIFT).toFloat()
         launchRocket(held.copy(count = 1), at, Vec3(drift(), ROCKET_START, drift()), climbs = true)
         return ItemUsedOn(emptyList(), held = HeldAfter.USED_UP)
+    }
+
+    /**
+     * A firework rocket, [held], used in the air: while the player glides,
+     * it speeds them on for as long as it would fly, which their client
+     * does, told how long, and outside creative it's used up. Not gliding,
+     * it does nothing.
+     */
+    private fun boostGlide(held: SlotStack) {
+        if (!gliding) return
+        val fuse = fireworkFuse(held.stack, game.random)
+        send(MovementEffectPacket(ProtocolTypes.ActorRuntimeID(entityId), GLIDE_BOOST, fuse, ProtocolTypes.PlayerInputTick(inputTick)))
+        if (!creative) takeFromHand()
+        val at = feet
+        showAround(at.toBlockPos(), LevelSoundEvent(LevelSoundEvent.LAUNCH, at, -1, entityType = ProjectileKind.FIREWORK.entity))
+        log.debug("{} boosted their glide with a firework rocket, for {} ticks", name, fuse)
     }
 
     /** Where what a crossbow the player holds would load is: a firework rocket in their offhand, or else the arrow they'd shoot, as its container, slot and window. */

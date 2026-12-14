@@ -545,6 +545,7 @@ internal val DamageCause.scriptName: String
         DamageCause.FIREWORKS -> "fireworks"
         DamageCause.WITHER -> "wither"
         DamageCause.STARVATION -> "starve"
+        DamageCause.FLY_INTO_WALL -> "flyIntoWall"
     }
 
 /** A block's face, as Script API's `Direction` names it. */

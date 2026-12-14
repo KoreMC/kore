@@ -64,6 +64,8 @@ enum class DamageCause(
     FIREWORKS(23, "death.attack.fireworks", armour = true),
     WITHER(15, "death.attack.wither", armour = false),
     STARVATION(16, "death.attack.starve", armour = false, resisted = false),
+    // Gliding into a wall, as hard as the speed it cost.
+    FLY_INTO_WALL(21, "death.attack.flyIntoWall", armour = false),
 }
 
 /** Each kind of armour's points, worn on the head, chest, legs and feet, and its toughness, which keeps it from giving way to a hard blow. */

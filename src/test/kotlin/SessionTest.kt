@@ -191,6 +191,7 @@ import org.koremc.protocol.AddMob
 import org.koremc.protocol.BossEventPacket
 import org.koremc.protocol.CorrectPlayerMovePrediction
 import org.koremc.protocol.Disconnect
+import org.koremc.protocol.MovementEffectPacket
 import org.koremc.protocol.MoveActorAbsolute
 import org.koremc.protocol.PermissionLevel
 import org.koremc.protocol.ProtocolEnums
@@ -223,6 +224,7 @@ private const val STOP_SPRINTING = 26
 private const val START_SWIMMING = 29
 private const val STOP_SWIMMING = 30
 private const val START_GLIDING = 32
+private const val STOP_GLIDING = 33
 private const val START_FLYING = 42
 private const val VERTICAL_COLLISION = 50
 
@@ -239,6 +241,8 @@ private const val DISC_ITEM = 545
 private const val HELMET_ITEM = 338
 private const val ZOMBIE_HEAD_ITEM = 339
 private const val APPLE_ITEM = 257
+private const val FIREWORK_ITEM = 529
+private const val HORIZONTAL_COLLISION = 49
 
 /** Swapping hands, with Off-hand Parity: the input flag, and the player action. */
 private const val SWAP_OFFHAND_INPUT = 65
@@ -369,6 +373,7 @@ class SessionTest {
     private val helmet = ItemDefinition("minecraft:leather_helmet", HELMET_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1, maxDurability = 55)
     private val zombieHeadItem = ItemDefinition("minecraft:zombie_head", ZOMBIE_HEAD_ITEM, componentBased = false, ItemVersion.NONE)
     private val apple = ItemDefinition("minecraft:apple", APPLE_ITEM, componentBased = false, ItemVersion.NONE, food = Food(4, 0.3f))
+    private val rocket = ItemDefinition("minecraft:firework_rocket", FIREWORK_ITEM, componentBased = false, ItemVersion.NONE)
     private val stew = ItemDefinition("minecraft:mushroom_stew", STEW_ITEM, componentBased = false, ItemVersion.NONE, maxStackSize = 1, food = Food(6, 0.6f, leaves = "minecraft:bowl"))
     private val bowl = ItemDefinition("minecraft:bowl", BOWL_ITEM, componentBased = false, ItemVersion.NONE)
     private val potion = ItemDefinition(
@@ -403,7 +408,7 @@ class SessionTest {
     private val mining = mapOf(stone.name to Mining(1.5, ToolKind.PICKAXE, harvestTier = 0))
     private val game = GameData(
         world, listOf(itemRegistry, biomes), blockDefinitions, creative, mining, Drops(creative.items.map { it.stack.item }, creative, palette),
-        ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg + nameTag + oakBoat + oakChestBoat + paintingItem + minecartItem, creative, palette),
+        ItemStacks(creative.items.map { it.stack.item } + pickaxe + hoe + poppyItem + waterBucket + bucket + disc + helmet + zombieHeadItem + apple + rocket + stew + bowl + potion + glassBottle + milk + chorusFruit + candle + sword + totem + cowEgg + nameTag + oakBoat + oakChestBoat + paintingItem + minecartItem, creative, palette),
         others = mapOf(Dimension.NETHER to nether, Dimension.THE_END to end),
     )
     private val session: Session by lazy {
@@ -2503,6 +2508,57 @@ class SessionTest {
         assertEquals(3, session.heldStack?.count, "the planks in hand")
         val offhand = InventoryContent(OFFHAND_WINDOW, listOf(session.inventory.offhand[0]!!.let { it.stack to it.id }))
         assertTrue(receivedPackets().any { it.contentEquals(offhand.encode()) }, "the client hears what's left in the off-hand")
+    }
+
+    @Test
+    fun `a firework rocket used gliding boosts the glide and is used up, from either hand, and does nothing on foot`() {
+        config = config.copy(experiments = listOf(OFFHAND_PARITY))
+        spawn()
+        session.give(ItemStack(rocket, count = 2))
+        session.inventory.offhand[0] = SlotStack(ItemStack(rocket, count = 2), 900)
+
+        clientSends(useInAir(slot = 0, held = FIREWORK_ITEM, legacyRequestId = 0))
+        assertEquals(2, session.heldStack?.count, "not gliding, a rocket does nothing")
+
+        clientSends(playerAuthInput(standing, inputs = listOf(START_GLIDING), tick = 150))
+        sent.clear()
+        clientSends(useInAir(slot = 0, held = FIREWORK_ITEM, legacyRequestId = 0))
+        assertEquals(1, session.heldStack?.count)
+        // The boost, for the player, at their last input's tick: its length is the rocket's flight, which varies.
+        val boost = MovementEffectPacket(ProtocolTypes.ActorRuntimeID(7), 0, 0, ProtocolTypes.PlayerInputTick(150)).encode()
+        assertTrue(receivedPackets().any { it.size == boost.size && it.take(4) == boost.take(4) && it.last() == boost.last() })
+
+        clientSends(useInAir(slot = 0, held = FIREWORK_ITEM, legacyRequestId = 0, hand = 1))
+        assertEquals(1, session.inventory.offhand[0]?.stack?.count, "the off-hand's rocket used up")
+        assertEquals(1, session.heldStack?.count)
+    }
+
+    @Test
+    fun `gliding into a wall hurts by the speed it cost, but for the first three`() {
+        spawn()
+        clientSends(playerAuthInput(Vec3(0.5f, 0f, 0.5f), inputs = listOf(START_GLIDING)))
+        clientSends(playerAuthInput(Vec3(1.5f, 0f, 0.5f)))
+        clientSends(playerAuthInput(Vec3(1.6f, 0f, 0.5f), inputs = listOf(HORIZONTAL_COLLISION)))
+        // A block a tick down to a tenth: 9 lost, less 3.
+        assertEquals(14f, session.vitals.health)
+
+        clientSends(playerAuthInput(Vec3(1.65f, 0f, 0.5f), inputs = listOf(HORIZONTAL_COLLISION)))
+        assertEquals(14f, session.vitals.health, "a bump at a crawl doesn't hurt")
+    }
+
+    @Test
+    fun `a glide lands softly, but a dive into the ground hurts as the fall`() {
+        spawn()
+        clientSends(playerAuthInput(Vec3(0.5f, -50f, 0.5f), inputs = listOf(START_GLIDING)))
+        // Gliding down slowly, a few blocks across a tenth down at a time, onto the ground.
+        for (step in 1..10) clientSends(playerAuthInput(Vec3(0.5f + step, -50f - step * 0.1f, 0.5f)))
+        clientSends(playerAuthInput(Vec3(11.5f, -61.38f, 0.5f), inputs = listOf(VERTICAL_COLLISION, STOP_GLIDING)))
+        assertEquals(20f, session.vitals.health)
+
+        clientSends(playerAuthInput(Vec3(11.5f, -45f, 0.5f), inputs = listOf(START_GLIDING)))
+        for (feet in listOf(-47f, -50f, -53f, -56f, -59f)) clientSends(playerAuthInput(Vec3(11.5f, feet + PLAYER_EYE_HEIGHT, 0.5f)))
+        clientSends(playerAuthInput(Vec3(11.5f, -61.38f, 0.5f), inputs = listOf(VERTICAL_COLLISION)))
+        assertTrue(session.vitals.health < 20f, "diving hurts")
     }
 
     @Test

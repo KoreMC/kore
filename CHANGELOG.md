@@ -5,6 +5,8 @@ Each release, newest first, with the client version it's for. What's done since 
 ## Unreleased
 
 - Movement checks: a player who moves farther than they can is put back, and kicked if it keeps happening
+- Firework rockets boost an elytra glide and are used up, from either hand
+- Gliding into a wall hurts, and so does diving into the ground
 - `npx kore-bds` runs again: its command was left out of the package since 1.0.1
 
 ## 0.3.0

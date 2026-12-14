@@ -111,6 +111,9 @@ enum class InputFlag(val id: Int) {
     START_FLYING(42),
     STOP_FLYING(43),
 
+    /** Set when the player's move ran into something across, like a wall. */
+    HORIZONTAL_COLLISION(49),
+
     /** Set on every tick the player bumps into something above or below, which is mostly standing on the ground. */
     VERTICAL_COLLISION(50),
     /** A trident's Riptide spinning the player off, and done spinning. */
