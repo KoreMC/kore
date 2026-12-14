@@ -2110,7 +2110,8 @@ class Commands(
 
     private fun stop() = command("stop", OWNER, cheat = true) {
         overload {
-            success("commands.stop.start")
+            // A player hears it's stopping; the console's log says so as the world saves.
+            if (source.entity != null) success("commands.stop.start")
             shutDown()
         }
     }

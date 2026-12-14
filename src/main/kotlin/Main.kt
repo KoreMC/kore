@@ -192,11 +192,11 @@ fun main() {
     val closed = AtomicBoolean(false)
     fun closeWorld() {
         if (!closed.compareAndSet(false, true)) return
+        log.info("Saving the world")
         runCatching { loop.submit(sessions::shutDown).get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.onFailure { log.error("Couldn't save the world as the server stopped", it) }
         storages.values.forEach(WorldStorage::close)
         // Plugins run on the sessions' thread, so they close there, between ticks, if it's still going.
         runCatching { loop.submit(plugins::close).get(SAVE_TIMEOUT_SECONDS, TimeUnit.SECONDS) }.onFailure { plugins.close() }
-        log.info("Saved the world")
     }
 
     // What the server list, LAN discovery and joining show of the server, as it is now.
@@ -227,7 +227,17 @@ fun main() {
     )
 
     val console = Console(sessions::runConsole)
-    Runtime.getRuntime().addShutdownHook(Thread({ closeWorld(); signaling.close(); rtc.close(); auth.close(); console.close() }, "kore-shutdown"))
+    // Stops everything, the world first, however the server stops: by `/stop`, the signaling server closing, or Ctrl+C.
+    val stopped = AtomicBoolean(false)
+    fun stopServer() {
+        closeWorld()
+        signaling.close()
+        rtc.close()
+        auth.close()
+        if (stopped.compareAndSet(false, true)) log.info("Stopped the server")
+        console.close()
+    }
+    Runtime.getRuntime().addShutdownHook(Thread(::stopServer, "kore-shutdown"))
 
     try {
         val tcp = try {
@@ -246,11 +256,7 @@ fun main() {
         tcp.closeFuture().addListener { stopping.complete(Unit) }
         stopping.join()
     } finally {
-        closeWorld()
-        signaling.close()
-        rtc.close()
-        auth.close()
-        console.close()
+        stopServer()
     }
 }
 

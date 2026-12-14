@@ -1240,11 +1240,11 @@ class CommandsTest {
     }
 
     @Test
-    fun `stop asks the server to shut down, which disconnects everyone`() {
+    fun `stop asks the server to shut down, which disconnects everyone, with no reply in the console, whose log says it`() {
         steveAndAlex()
 
         val result = commands.run(ConsoleSource(Vec3(0f, 0f, 0f)), "stop")
-        assertEquals(listOf(CommandMessage("commands.stop.start", true)), result.messages)
+        assertEquals(emptyList(), result.messages)
         assertTrue(stopped)
     }
 
