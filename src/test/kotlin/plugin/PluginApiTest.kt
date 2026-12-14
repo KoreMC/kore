@@ -349,6 +349,23 @@ class PluginApiTest {
     private fun told() = server.told.map { it.message }
 
     @Test
+    fun `a plugin hears of a movement check catching a player, and can let what they did be`() {
+        val plugins = load(
+            "pads" to """
+                import { world } from '@kore-bds/core';
+                world.beforeEvents.playerViolation.subscribe((event) => {
+                    world.sendMessage(`${'$'}{event.player.name} ${'$'}{event.check} ${'$'}{event.kicks}: ${'$'}{event.detail}`);
+                    if (event.check === 'flying') event.cancel = true;
+                });
+            """.trimIndent(),
+        )
+
+        assertTrue(plugins.violating(steve, "reach", "moved 20.0 blocks across and 0.0 up in one input", kicks = true))
+        assertFalse(plugins.violating(steve, "flying", "jumped with nothing under them", kicks = false))
+        assertEquals(listOf("Steve reach true: moved 20.0 blocks across and 0.0 up in one input", "Steve flying false: jumped with nothing under them"), told())
+    }
+
+    @Test
     fun `events give Script API's players and blocks, whose methods reach the server, and a before event's cancel stops what it's about`() {
         val plugins = load(
             "watcher" to """

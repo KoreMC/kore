@@ -481,6 +481,13 @@ interface ServerEvents {
     /** A player who started sneaking, if [started], or stopped. */
     fun sneaking(player: PluginPlayer, started: Boolean) {}
 
+    /**
+     * A player one of Kore's movement checks, [check], caught doing
+     * [detail], which [kicks] them, if it's once too often. Returns whether
+     * it stands: if not, what they did is let be, and doesn't count.
+     */
+    fun violating(player: PluginPlayer, check: String, detail: String, kicks: Boolean): Boolean = true
+
     /** A player, by their [entityId] and [name], joining the [world], from outside the server or another world. */
     fun playerJoined(entityId: Long, name: String, world: String) {}
 

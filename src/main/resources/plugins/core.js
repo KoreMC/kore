@@ -1875,7 +1875,7 @@
 
     const BEFORE = [
         "chatSend", "effectAdd", "entityHeal", "entityHurt", "itemUse", "playerBreakBlock", "playerGameModeChange", "playerInteractWithBlock",
-        "playerDimensionChange", "playerLeave", "playerPlaceBlock", "weatherChange",
+        "playerDimensionChange", "playerLeave", "playerPlaceBlock", "playerViolation", "weatherChange",
     ];
     const AFTER = [
         "buttonPush", "chatSend", "effectAdd", "entityDie", "entityHeal", "entityHealthChanged", "entityHurt", "entityItemPickup",

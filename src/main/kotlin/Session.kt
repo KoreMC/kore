@@ -440,6 +440,7 @@ import org.koremc.world.placeBoat
 import org.koremc.world.tickBoats
 import org.koremc.entity.Other
 import org.koremc.entity.EntityDefinition
+import org.koremc.entity.collisionBoxes
 import org.koremc.entity.jumpScale
 import org.koremc.entity.jumpCharge
 import org.koremc.entity.RideInput
@@ -865,8 +866,23 @@ private const val CRASH_FREE = 3f
 /** The movement effect of a firework rocket's boost to a glide. */
 private const val GLIDE_BOOST = 0
 
-/** What a player kicked for moving farther than they can is told. */
-private const val MOVED_TOO_FAR = "Kicked for moving farther than the game allows"
+/** What a player the movement checks kick is told. */
+private const val MOVED_TOO_FAR = "Kicked for moving in ways the game doesn't allow"
+
+/**
+ * How far either way of the player's feet, and how far under and over
+ * them, a block's top holds them up, for a jump: their half width and as
+ * much again, and more than a step behind the client, either way.
+ */
+private const val GROUND_SIDE = 0.6f
+private const val GROUND_BELOW = 0.6f
+private const val GROUND_ABOVE = 0.1f
+
+/** How near a boat, a cart or a mob a player's feet are to be standing on it, across, and twice that up or down. */
+private const val ENTITY_FOOTING = 2f
+
+/** What holds a player up, or slows them, besides what they climb: they may jump in it. */
+private val HOLDS_UP = setOf("minecraft:web", "minecraft:powder_snow", "minecraft:honey_block", "minecraft:slime")
 private const val DROP_LIFT = 0.1f
 
 /** How high above where an item lies the client puts it, an eighth of a block. */
@@ -1566,6 +1582,12 @@ class Session(
     /** How far the player's moves go, which the movement check holds them to. */
     private val moveCheck = MovementCheck(config.movementChecks.kickAfter)
 
+    /** Where the player last stood, and their jumps since, which the fly check holds them to. */
+    private val flightCheck = FlightCheck(config.movementChecks.kickAfter)
+
+    /** How far the vehicle the player steers goes, which the vehicle check holds it to. */
+    private val vehicleCheck = VehicleCheck(config.movementChecks.kickAfter)
+
     /** Whether [position] is being set from what the client said, not by the server moving the player itself. */
     private var takingMove = false
 
@@ -2174,6 +2196,7 @@ class Session(
         fall(fellFrom)
         tire(from)
         crash(from, packet)
+        if (putBackFromFlight(packet)) return
 
         val chunk = reported.toBlockPos().chunk
         val radius = chunkRadius ?: return
@@ -2195,27 +2218,105 @@ class Session(
      * them kicked, as kore.json's `movementChecks` says.
      */
     private fun moveAllowed(packet: PlayerAuthInput): Boolean {
-        if (!config.movementChecks.enabled) return true
+        if (!config.movementChecks.reach) return true
         val to = packet.position
         val verdict = moveCheck.judge(position, to, moveReach())
-        if (verdict == MovementCheck.Verdict.TAKEN) return true
-        if (verdict == MovementCheck.Verdict.REFUSED) return false
+        if (verdict == Verdict.TAKEN) return true
+        if (verdict == Verdict.REFUSED) return false
+        val dx = to.x - position.x
+        val dz = to.z - position.z
+        val detail = "moved %.1f blocks across and %.1f up in one input".format(sqrt(dx * dx + dz * dz), to.y - position.y)
+        if (verdict != Verdict.CORRECTED && excused(MoveCheck.REACH, detail, verdict)) {
+            moveCheck.excuse(position, to)
+            return true
+        }
         send(CorrectPlayerMovePrediction(position, delta, packet.pitch, packet.yaw, onGround, packet.tick))
-        if (verdict == MovementCheck.Verdict.CORRECTED) {
+        if (verdict == Verdict.CORRECTED) {
             log.debug("{} moved from {} to {} just after the server moved them, and was put back", name, position, to)
             return false
         }
-        val dx = to.x - position.x
-        val dz = to.z - position.z
-        log.warn(
-            "{} moved {} blocks across and {} up in one input, farther than they can, and was put back, {} times in five seconds",
-            name, "%.1f".format(sqrt(dx * dx + dz * dz)), "%.1f".format(to.y - position.y), moveCheck.count,
-        )
-        if (verdict == MovementCheck.Verdict.KICKED) {
-            log.info("{} was kicked for moving farther than they can, again and again", name)
-            disconnect(Disconnect.Reason.KICKED_FOR_EXPLOIT, MOVED_TOO_FAR)
-        }
+        caught(MoveCheck.REACH, detail, verdict, moveCheck.count)
         return false
+    }
+
+    /**
+     * Whether a plugin lets be what [check] caught the player doing,
+     * [detail], which [verdict] says would kick them or not: if so, it
+     * stands, and doesn't count against them.
+     */
+    private fun excused(check: MoveCheck, detail: String, verdict: Verdict): Boolean {
+        if (events.violating(this, check.scriptName, detail, kicks = verdict == Verdict.KICKED)) return false
+        log.debug("{} {}, which a plugin let be", name, detail)
+        return true
+    }
+
+    /**
+     * Says in the log what [check] caught the player doing, [detail], for
+     * which they were put back, the [count]th time in five seconds, and
+     * kicks them if [verdict] says it's once too often.
+     */
+    private fun caught(check: MoveCheck, detail: String, verdict: Verdict, count: Int) {
+        log.warn("{} {}, and was put back by the {} check, {} times in five seconds", name, detail, check.scriptName, count)
+        if (verdict != Verdict.KICKED) return
+        log.info("{} was kicked by the {} check, put back again and again", name, check.scriptName)
+        disconnect(Disconnect.Reason.KICKED_FOR_EXPLOIT, MOVED_TOO_FAR)
+    }
+
+    /**
+     * Whether the player jumped off nothing, as a fly hack does, and was put
+     * back on the last ground they stood on: a jump well into the air, with
+     * nothing under them, nor anything else to explain it, as
+     * [airExplained] has it. A start of a glide lets a jump be for a little
+     * while, as its flag can come a few inputs after the jump.
+     */
+    private fun putBackFromFlight(packet: PlayerAuthInput): Boolean {
+        if (!config.movementChecks.flying) return false
+        if (InputFlag.START_GLIDING in packet.inputs) flightCheck.excused()
+        val verdict = flightCheck.judge(position, standing(), airExplained(), InputFlag.START_JUMPING in packet.inputs)
+        if (verdict == Verdict.TAKEN) return false
+        val back = flightCheck.safe ?: return false
+        val detail = "jumped with nothing under them, %.1f blocks above where they last stood".format(position.y - back.y)
+        if (excused(MoveCheck.FLYING, detail, verdict)) {
+            flightCheck.excuse()
+            return false
+        }
+        flightCheck.putBack()
+        teleport(Vec3(back.x, back.y - PLAYER_EYE_HEIGHT, back.z), yaw, pitch)
+        caught(MoveCheck.FLYING, detail, verdict, flightCheck.count)
+        return true
+    }
+
+    /**
+     * Whether something is under the player's feet, a little either way, as
+     * a jump needs: the top of a block's collision box a little below them,
+     * or a chunk not loaded, which may have one.
+     */
+    private fun standing(): Boolean {
+        val at = feet
+        val region = floatArrayOf(at.x - GROUND_SIDE, at.y - GROUND_BELOW, at.z - GROUND_SIDE, at.x + GROUND_SIDE, at.y + GROUND_ABOVE, at.z + GROUND_SIDE)
+        val boxes = ArrayList<FloatArray>()
+        if (collisionBoxes(world.mobTerrain, region, boxes)) return true
+        return boxes.any { it[4] <= at.y + GROUND_ABOVE }
+    }
+
+    /**
+     * Whether something other than flying explains the player being in the
+     * air, or jumping there: flying, or being let fly, gliding, spinning on
+     * Riptide or holding a trident, Levitation, water or lava, something they
+     * climb or stick in, or a boat, cart or mob they could be standing on.
+     */
+    private fun airExplained(): Boolean {
+        if (flying || mayFly || gliding || spinning || riding != null || dead) return true
+        if (effects[Effect.LEVITATION] != null || heldStack?.item?.name == TRIDENT) return true
+        val around = world.surroundings(feet, playerHeight(), eyes())
+        if (around.water || around.lava) return true
+        val at = feet.toBlockPos()
+        for (dy in -1..1) {
+            val name = world.stateAt(BlockPos(at.x, at.y + dy, at.z))?.name
+            if (name in CLIMBABLE || name in HOLDS_UP) return true
+        }
+        fun near(there: FloatArray) = abs(there[0] - feet.x) <= ENTITY_FOOTING && abs(there[2] - feet.z) <= ENTITY_FOOTING && abs(there[1] - feet.y) <= ENTITY_FOOTING * 2
+        return world.boats.any { near(it.position) } || world.carts.any { near(it.position) } || world.mobs.any { near(it.mover.position) }
     }
 
     /**
@@ -5063,8 +5164,12 @@ class Session(
         // A boat's driver's client predicts it, sending the boat's own place, which it takes, as BDS does.
         val boat = riding?.let(world::boatWith)
         if (boat != null && packet.predictedVehicle == boat.id && boat.seats.controller?.id == entityId) {
-            boat.drive(packet.position, packet.vehicleRotation?.second ?: packet.yaw)
-            followVehicle()
+            val at = Vec3(boat.position[0], boat.position[1], boat.position[2])
+            val velocity = Vec3(boat.velocity[0], boat.velocity[1], boat.velocity[2])
+            if (driveAllowed(boat.id, at, velocity, boat.yaw, boat.onGround, packet)) {
+                boat.drive(packet.position, packet.vehicleRotation?.second ?: packet.yaw)
+                followVehicle()
+            }
         }
         // A cart's rider walking forward pushes it, the way they look.
         riding?.let(world::cartWith)?.takeIf { it.seats?.controller?.id == entityId }?.let { cart ->
@@ -5074,8 +5179,12 @@ class Session(
         val mob = riding?.let(world::mobWith)
         if (mob != null && packet.predictedVehicle == mob.id && mob.clientDriven(entityId)) {
             val vehicleYaw = packet.vehicleRotation?.second ?: packet.yaw
-            mob.drive(packet.position, vehicleYaw)
-            followVehicle()
+            val at = Vec3(mob.mover.position[0], mob.mover.position[1], mob.mover.position[2])
+            val velocity = Vec3(mob.mover.velocity[0], mob.mover.velocity[1], mob.mover.velocity[2])
+            if (driveAllowed(mob.id, at, velocity, mob.yaw, mob.mover.onGround, packet)) {
+                mob.drive(packet.position, vehicleYaw)
+                followVehicle()
+            }
         }
         if (mob != null) {
             // What they press steers a camel, and a jump let go dashes it.
@@ -5088,6 +5197,31 @@ class Session(
         headYaw = packet.headYaw
         delta = Vec3(0f, 0f, 0f)
         onInputs(packet)
+    }
+
+    /**
+     * Whether the vehicle [id] the player steers may go from [at], where it
+     * is, to where [packet] says. One driven farther than any vehicle goes in
+     * one input stays, and the client is put back to it there, going at
+     * [velocity], turned to [vehicleYaw], once a round trip, which counts
+     * against the player.
+     */
+    private fun driveAllowed(id: Long, at: Vec3, velocity: Vec3, vehicleYaw: Float, standing: Boolean, packet: PlayerAuthInput): Boolean {
+        if (!config.movementChecks.vehicles) return true
+        val to = packet.position
+        val verdict = vehicleCheck.judge(id, at, to)
+        if (verdict == Verdict.TAKEN) return true
+        if (verdict == Verdict.REFUSED) return false
+        val dx = to.x - at.x
+        val dz = to.z - at.z
+        val detail = "drove their vehicle %.1f blocks across and %.1f up in one input".format(sqrt(dx * dx + dz * dz), to.y - at.y)
+        if (excused(MoveCheck.VEHICLE, detail, verdict)) {
+            vehicleCheck.excuse()
+            return true
+        }
+        send(CorrectPlayerMovePrediction(at, velocity, 0f, vehicleYaw, standing, packet.tick, vehicle = true))
+        caught(MoveCheck.VEHICLE, detail, verdict, vehicleCheck.count)
+        return false
     }
 
     /** The paintings the client has been shown, by their entity IDs. */
@@ -8955,7 +9089,11 @@ class Session(
     /** Sends [packets] together in one batch. */
     private fun send(vararg packets: ServerPacket) {
         // A speed the server gives the player, which their moves may add for a while.
-        for (packet in packets) if (packet is SetActorMotion && packet.entityId == entityId) moveCheck.pushed(packet.motion)
+        for (packet in packets) {
+            if (packet !is SetActorMotion || packet.entityId != entityId) continue
+            moveCheck.pushed(packet.motion)
+            flightCheck.excused()
+        }
         val batch = batches.encode(packets.map { it.encode(gameVersion) })
         packetLog.debug("-> {}: {} ({} bytes)", who, names(packets), batch.size)
         send(batch)

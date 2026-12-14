@@ -86,7 +86,8 @@ Kore writes three kinds of settings file on first run:
   | `commandLimits.fill`, `commandLimits.clone` | The most blocks `/fill` and `/clone` change at once: a number, `true` for the game's own limit, or `false` for none. |
   | `logs.debug`, `logs.chat`, `logs.commands` | Whether the console shows detail, and whether chat and commands are logged at all. |
   | `koreCommands.about`, `koreCommands.reload` | Whether Kore's own commands, which the game doesn't have, are there: `false` takes one away. |
-  | `movementChecks.enabled`, `movementChecks.kickAfter` | Whether a player who moves farther in one input than any way of moving goes is put back, and how many times within five seconds gets them kicked: `0` never kicks. |
+  | `movementChecks.reach`, `movementChecks.flying`, `movementChecks.vehicles` | Whether a player is put back for moving farther in one tick than any way of moving goes, for jumping off nothing, as a fly hack does, and for steering a vehicle farther than it goes. Plugins can let a move be. |
+  | `movementChecks.kickAfter` | How many times one check puts a player back within five seconds before they're kicked: `0` never kicks. |
 
 - **`worlds/<name>/config.json`** holds each world's own settings. Kore writes it the first time it sees a world, from `server.properties` and anything a plugin registered. After that the file has the last word:
 
@@ -227,7 +228,7 @@ Packages leave out the common root, so `org.koremc.network` lives in `src/main/k
 - [x] Chunk streaming in a flat world
 - [x] Player spawning and movement, taking the client's word for its position
 - [x] World loading and saving (LevelDB)
-- [x] Movement checks: a move farther than any way of moving goes is put back
+- [x] Movement checks: moves farther than any way of moving goes, jumps off nothing and vehicles driven too far are put back
 - [ ] Movement simulation
 
 ### Phase 4: Gameplay

@@ -56,7 +56,7 @@ class SleepingTest {
     private val authority = TestAuthority()
     private val authenticator = LoginAuthenticator(MultiplayerTokenVerifier(keys = { authority.keys }), onlineMode = true)
     // Tests here move players far in one input to get them where they're wanted: the movement check is tested on its own.
-    private val config = ServerConfig(protocol = PROTOCOL, viewDistance = 4, gameMode = GameMode.SURVIVAL, movementChecks = MovementChecks(enabled = false))
+    private val config = ServerConfig(protocol = PROTOCOL, viewDistance = 4, gameMode = GameMode.SURVIVAL, movementChecks = MovementChecks(reach = false, flying = false, vehicles = false))
     private lateinit var world: FlatWorld
     private lateinit var game: GameData
     private val clients = mutableListOf<Client>()

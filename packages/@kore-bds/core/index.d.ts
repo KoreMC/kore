@@ -4141,6 +4141,50 @@ export interface PlayerLoadAfterEvent {
 }
 
 /**
+ * Kore's own: which of Kore's movement checks caught a player. `reach`
+ * moving farther in one tick than any way of moving goes, `flying`
+ * jumping off nothing, as a fly hack does, and `vehicle` steering a boat
+ * or a horse farther than it goes.
+ */
+export type MovementCheck = 'reach' | 'flying' | 'vehicle';
+
+/**
+ * Kore's own: one of Kore's movement checks caught a player, who's about
+ * to be put back, and kicked, if it's happened too often.
+ */
+export interface PlayerViolationBeforeEvent {
+    /**
+     * @remarks
+     * The player caught.
+     */
+    readonly player: Player;
+    /**
+     * @remarks
+     * The check that caught them.
+     */
+    readonly check: MovementCheck;
+    /**
+     * @remarks
+     * What they did, as the server's log says it, like
+     * `moved 20.0 blocks across and 0.0 up in one input`.
+     */
+    readonly detail: string;
+    /**
+     * @remarks
+     * Whether this time kicks them, as the check has caught them too often
+     * in the last five seconds.
+     */
+    readonly kicks: boolean;
+    /**
+     * @remarks
+     * Set to let what they did be, as a plugin that moves players itself
+     * does: they aren't put back or kicked, and it doesn't count against
+     * them.
+     */
+    cancel: boolean;
+}
+
+/**
  * A player about to leave the game.
  */
 export interface PlayerLeaveBeforeEvent {
@@ -4937,6 +4981,13 @@ export class WorldBeforeEvents {
      * Set `cancel` to keep it from being placed.
      */
     readonly playerPlaceBlock: WorldEventSignal<PlayerPlaceBlockBeforeEvent>;
+    /**
+     * @remarks
+     * Kore's own: one of Kore's movement checks, which kore.json's
+     * `movementChecks` turns on and off, caught a player. Set `cancel` to
+     * let what they did be.
+     */
+    readonly playerViolation: WorldEventSignal<PlayerViolationBeforeEvent>;
     /**
      * @remarks
      * The world's weather about to change, by its own cycle or

@@ -119,6 +119,7 @@ world.beforeEvents.playerBreakBlock.subscribe((event) => {
 | `buttonPush` | | `source`, `block`, `dimension` |
 | `leverAction` | | `player`, `block`, `dimension`, `isPowered` |
 | `weatherChange` | `previousWeather`, `newWeather`, `duration`, `cancel` | `dimension`, `previousWeather`, `newWeather` |
+| `playerViolation` | `player`, `check`, `detail`, `kicks`, `cancel` | |
 
 `playerLoad` comes last as a player joins, after `playerSpawn`, once their loading screen has closed: the moment for what they should see or feel, like a welcome or flight.
 
@@ -141,6 +142,16 @@ world.beforeEvents.entityHurt.subscribe((event) => {
 
 world.afterEvents.entityDie.subscribe(({ deadEntity, damageSource }) => {
 	damageSource.damagingEntity?.sendMessage(`You took down ${deadEntity.name}!`);
+});
+```
+
+`playerViolation` is Kore's own. It fires when one of Kore's movement checks, which `movementChecks` in `kore.json` turns on and off, catches a player about to be put back: `reach` for moving farther in one tick than anything goes, `flying` for jumping off nothing, as a fly hack does, and `vehicle` for steering a boat or a horse too far. `kicks` says whether this time kicks them. Cancelling it lets what they did be, for a plugin that moves players itself:
+
+```ts
+import { world } from '@kore-bds/core';
+
+world.beforeEvents.playerViolation.subscribe((event) => {
+	if (event.player.hasTag('launched')) event.cancel = true;
 });
 ```
 

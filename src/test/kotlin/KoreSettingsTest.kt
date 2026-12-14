@@ -49,7 +49,9 @@ class KoreSettingsTest {
                 "\t\t\"reload\": true\n" +
                 "\t},\n" +
                 "\t\"movementChecks\": {\n" +
-                "\t\t\"enabled\": true,\n" +
+                "\t\t\"reach\": true,\n" +
+                "\t\t\"flying\": true,\n" +
+                "\t\t\"vehicles\": true,\n" +
                 "\t\t\"kickAfter\": 5\n" +
                 "\t}\n" +
                 "}\n",

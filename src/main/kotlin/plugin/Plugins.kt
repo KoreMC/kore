@@ -742,6 +742,11 @@ class Plugins private constructor(
     override fun pickedUp(player: PluginPlayer, items: List<PluginItem>) =
         after(player.worldName, "entityItemPickup", JsonObject(mapOf("entity" to playerRef(player), "items" to JsonArray(items.map(::itemRef)))))
 
+    override fun violating(player: PluginPlayer, check: String, detail: String, kicks: Boolean) = before(
+        player.worldName, "playerViolation",
+        JsonObject(mapOf("player" to playerRef(player), "check" to JsonPrimitive(check), "detail" to JsonPrimitive(detail), "kicks" to JsonPrimitive(kicks))),
+    )
+
     override fun sneaking(player: PluginPlayer, started: Boolean) =
         after(player.worldName, if (started) "entityStartSneaking" else "entityStopSneaking", JsonObject(mapOf("entity" to playerRef(player))))
 

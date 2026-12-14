@@ -2,23 +2,90 @@ package org.koremc
 
 import kotlinx.serialization.Serializable
 import org.koremc.world.Vec3
+import kotlin.math.abs
 import kotlin.math.hypot
 import kotlin.math.max
 import kotlin.math.sqrt
 
 /**
  * Kore's checks on how players move, as kore.json sets them. Kore doesn't
- * run the player's physics, so it refuses only what no way of moving
- * reaches in one input, with room to spare, and a real player is never put
- * back.
+ * run the player's physics, so it refuses only what no way of moving does,
+ * with room to spare, and a real player is never put back.
  */
 @Serializable
 data class MovementChecks(
     /** Whether a move farther than the player can go in one input is refused, and they're put back where they were. */
-    val enabled: Boolean = true,
-    /** How many refused moves within five seconds get the player kicked. 0 never kicks: they're only put back. */
+    val reach: Boolean = true,
+    /** Whether a jump off nothing, as a fly hack makes, puts the player back on the last ground they stood on. */
+    val flying: Boolean = true,
+    /** Whether a vehicle the player steers going farther than any goes in one input is refused, and put back. */
+    val vehicles: Boolean = true,
+    /** How many times one check puts the player back within five seconds before they're kicked. 0 never kicks: they're only put back. */
     val kickAfter: Int = 5,
 )
+
+/** The checks, by the names plugins know them by. */
+internal enum class MoveCheck(val scriptName: String) {
+    /** A move farther than the player can go. */
+    REACH("reach"),
+
+    /** A jump off nothing. */
+    FLYING("flying"),
+
+    /** A vehicle steered farther than it goes. */
+    VEHICLE("vehicle"),
+}
+
+/** What became of what a check judged. */
+internal enum class Verdict {
+    /** Nothing wrong: what the client says stands. */
+    TAKEN,
+
+    /** Refused, but a correction is already on its way, which the client hasn't had yet. */
+    REFUSED,
+
+    /** Refused, so the client is put back, not counted against it: the server had just moved or pushed the player. */
+    CORRECTED,
+
+    /** Refused: the client is put back, and it counts. */
+    COUNTED,
+
+    /** Refused, once too often: the player is kicked. */
+    KICKED,
+}
+
+/**
+ * The times one check refused a player, which wear off after
+ * [COUNTED_INPUTS] of its inputs: [kickAfter] at once kicks them, unless
+ * it's 0.
+ */
+internal class Violations(private val kickAfter: Int) {
+    /** Inputs judged so far. */
+    private var inputs = 0L
+
+    /** The inputs of the refusals counted in the last [COUNTED_INPUTS]. */
+    private val counted = ArrayDeque<Long>()
+
+    /** How many refusals count against the player now. */
+    val count get() = counted.size
+
+    /** Another input judged, which may wear the oldest refusal off. */
+    fun input() {
+        inputs++
+        while (counted.isNotEmpty() && inputs - counted.first() >= COUNTED_INPUTS) counted.removeFirst()
+    }
+
+    /** A refusal that counts: [Verdict.KICKED] if it's one too many, else [Verdict.COUNTED]. */
+    fun count(): Verdict {
+        counted.addLast(inputs)
+        return if (kickAfter > 0 && count >= kickAfter) Verdict.KICKED else Verdict.COUNTED
+    }
+
+    /** Takes back the last refusal, which a plugin excused. */
+    fun excuse() {
+        counted.removeLastOrNull()
+    }
+}
 
 /** The farthest one input may move the player: sideways, up and down. */
 internal data class Reach(val flat: Float, val rise: Float, val fall: Float) {
@@ -52,25 +119,7 @@ internal data class Reach(val flat: Float, val rise: Float, val fall: Float) {
  * each move is held to the player's [Reach], with a speed they had carried
  * over, and one the server gave them, by a knockback or a launch, added.
  */
-internal class MovementCheck(private val kickAfter: Int = MovementChecks().kickAfter) {
-    /** What became of a move. */
-    enum class Verdict {
-        /** Within reach: the player is where the client says. */
-        TAKEN,
-
-        /** Too far, but a correction is already on its way, which the client hasn't had yet. */
-        REFUSED,
-
-        /** Too far, so the client is put back, not counted against it: the server had just moved or pushed the player. */
-        CORRECTED,
-
-        /** Too far: the client is put back, and it counts. */
-        COUNTED,
-
-        /** Too far, once too often: the player is kicked. */
-        KICKED,
-    }
-
+internal class MovementCheck(kickAfter: Int = MovementChecks().kickAfter) {
     /** Inputs left in which moves past reach aren't counted, after the server moved or pushed the player. */
     private var grace = 0
 
@@ -84,14 +133,10 @@ internal class MovementCheck(private val kickAfter: Int = MovementChecks().kickA
     /** Inputs left in which no other correction is sent: those the client sent before it had the last one still start from where it was. */
     private var quiet = 0
 
-    /** Inputs judged so far. */
-    private var inputs = 0L
-
-    /** The inputs of the refused moves counted against the player in the last [COUNTED_INPUTS]. */
-    private val counted = ArrayDeque<Long>()
+    private val violations = Violations(kickAfter)
 
     /** How many refused moves count against the player now. */
-    val count get() = counted.size
+    val count get() = violations.count
 
     /** The server moved the player itself, by a teleport, a respawn or leaving a bed or a vehicle. */
     fun moved() {
@@ -108,8 +153,7 @@ internal class MovementCheck(private val kickAfter: Int = MovementChecks().kickA
     /** Whether the player may go from [from] to [to], their eyes, in one input, going [reach] at most. */
     fun judge(from: Vec3, to: Vec3, reach: Reach): Verdict {
         quiet = max(0, quiet - 1)
-        inputs++
-        while (counted.isNotEmpty() && inputs - counted.first() >= COUNTED_INPUTS) counted.removeFirst()
+        violations.input()
         if (grace == 0) push = 0f
         val pushedNow = grace > 0
         grace = max(0, grace - 1)
@@ -119,15 +163,122 @@ internal class MovementCheck(private val kickAfter: Int = MovementChecks().kickA
         val allowedRise = max(reach.rise, -carriedFall) + push
         val allowedFall = max(reach.fall, carriedFall * FALL_DRAG + SPEED_SLACK) + push
         if (flat <= allowedFlat && rise <= allowedRise && -rise <= allowedFall) {
-            carriedFlat = flat
-            carriedFall = -rise
+            carry(from, to)
             return Verdict.TAKEN
         }
         if (quiet > 0) return Verdict.REFUSED
         quiet = QUIET_INPUTS
         if (pushedNow) return Verdict.CORRECTED
-        counted.addLast(inputs)
-        return if (kickAfter > 0 && count >= kickAfter) Verdict.KICKED else Verdict.COUNTED
+        return violations.count()
+    }
+
+    /** Takes back the last refusal, of a move from [from] to [to], which a plugin excused: the move stands. */
+    fun excuse(from: Vec3, to: Vec3) {
+        violations.excuse()
+        quiet = 0
+        carry(from, to)
+    }
+
+    private fun carry(from: Vec3, to: Vec3) {
+        carriedFlat = hypot(to.x - from.x, to.z - from.z)
+        carriedFall = from.y - to.y
+    }
+}
+
+/**
+ * Follows one player's jumps, as Basalt's fly check does: a player jumps
+ * off something, so a jump when nothing has been under them for a while,
+ * and nothing else explains being in the air, is a fly hack jumping off a
+ * block of its own making. They're put back on the last ground they stood
+ * on.
+ */
+internal class FlightCheck(kickAfter: Int = MovementChecks().kickAfter) {
+    /** Where the player's eyes last were on the ground, or anywhere the air was explained. */
+    var safe: Vec3? = null
+        private set
+
+    /** Inputs in a row with nothing under the player. */
+    private var airborne = 0
+
+    /** Inputs left in which a jump isn't judged: after a push of the server's, or a start of a glide, which can come a little after its jump. */
+    private var grace = 0
+
+    private val violations = Violations(kickAfter)
+
+    /** How many jumps off nothing count against the player now. */
+    val count get() = violations.count
+
+    /** The server pushed the player, or they started gliding: a jump isn't judged for a little while. */
+    fun excused() {
+        grace = FLIGHT_GRACE
+    }
+
+    /**
+     * The player's input, with their eyes at [eyes]: [supported] if
+     * something's under them, [explained] if something else explains being
+     * in the air, like water, a ladder or flying, and [jumped] if they
+     * jumped.
+     */
+    fun judge(eyes: Vec3, supported: Boolean, explained: Boolean, jumped: Boolean): Verdict {
+        violations.input()
+        grace = max(0, grace - 1)
+        if (supported || explained) {
+            safe = eyes
+            airborne = 0
+            return Verdict.TAKEN
+        }
+        airborne++
+        // A jump this soon off the ground is off an edge, or the ground the client went by: only one well into the air is flight.
+        if (!jumped || airborne <= GROUND_GRACE || grace > 0) return Verdict.TAKEN
+        return violations.count()
+    }
+
+    /** The player put back on [safe]: they start over there. */
+    fun putBack() {
+        airborne = 0
+    }
+
+    /** Takes back the last jump off nothing, which a plugin excused. */
+    fun excuse() {
+        violations.excuse()
+    }
+}
+
+/**
+ * Follows how far a vehicle one player steers goes, as Basalt holds it: a
+ * vehicle the client drives, a boat or a tame horse, may go far, but none
+ * goes [VEHICLE_REACH] blocks any way in one input.
+ */
+internal class VehicleCheck(kickAfter: Int = MovementChecks().kickAfter) {
+    /** The vehicle last judged, whose first move after the player gets on isn't: the client may start from where it had it. */
+    private var vehicle: Long? = null
+
+    /** Inputs left in which no other correction is sent. */
+    private var quiet = 0
+
+    private val violations = Violations(kickAfter)
+
+    /** How many refused drives count against the player now. */
+    val count get() = violations.count
+
+    /** Whether the vehicle [id] may go from [from] to [to] in one input. */
+    fun judge(id: Long, from: Vec3, to: Vec3): Verdict {
+        quiet = max(0, quiet - 1)
+        violations.input()
+        if (vehicle != id) {
+            vehicle = id
+            return Verdict.TAKEN
+        }
+        if (abs(to.x - from.x) <= VEHICLE_REACH && abs(to.y - from.y) <= VEHICLE_REACH && abs(to.z - from.z) <= VEHICLE_REACH) return Verdict.TAKEN
+        if (quiet > 0) return Verdict.REFUSED
+        quiet = QUIET_INPUTS
+        return violations.count()
+    }
+
+    /** Takes back the last refused drive, which a plugin excused. */
+    fun excuse() {
+        violations.excuse()
+        quiet = 0
     }
 }
 
@@ -162,8 +313,21 @@ private const val SPEED_SLACK = 0.1f
 /** Inputs after the server moves or pushes the player in which a move past reach isn't counted: two seconds. */
 private const val PUSH_GRACE = 40
 
+/** Inputs after a push or a glide's start in which a jump isn't judged. */
+private const val FLIGHT_GRACE = 10
+
+/**
+ * Inputs a jump stays a jump off the ground after leaving it: off an edge,
+ * a step behind the client, or bunny-hopping. A fly hack is in the air far
+ * longer, so this kills false alarms without sparing it.
+ */
+private const val GROUND_GRACE = 6
+
+/** Blocks a vehicle may go any way in one input: a boat on blue ice or a horse's jump stays far under it. */
+private const val VEHICLE_REACH = 8f
+
 /** Inputs after a correction before another is sent: the round trip of a slow connection, half a second. */
 private const val QUIET_INPUTS = 10
 
-/** Inputs a refused move counts against the player for: five seconds. */
+/** Inputs a refusal counts against the player for: five seconds. */
 private const val COUNTED_INPUTS = 100

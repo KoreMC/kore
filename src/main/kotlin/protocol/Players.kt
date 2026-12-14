@@ -328,8 +328,9 @@ internal fun decodeAnimate(buffer: ByteBuf): Animate {
 
 /**
  * Puts the client's own player back at [position], their eyes, moving at
- * [delta]: the server refusing the move the client predicted for the input
- * of [tick], which the client replays its inputs since from.
+ * [delta], or the [vehicle] they steer, at its own place: the server
+ * refusing the move the client predicted for the input of [tick], which
+ * the client replays its inputs since from.
  */
 data class CorrectPlayerMovePrediction(
     val position: Vec3,
@@ -338,22 +339,24 @@ data class CorrectPlayerMovePrediction(
     val yaw: Float,
     val onGround: Boolean,
     val tick: Long,
+    val vehicle: Boolean = false,
 ) : ServerPacket {
     override val id get() = CORRECT_PLAYER_MOVE_PREDICTION
 
     override fun encodeBody(out: ByteBuf) {
-        out.writeByte(PLAYER_PREDICTION)
+        out.writeByte(if (vehicle) VEHICLE_PREDICTION else PLAYER_PREDICTION)
         out.writeVec3(position)
         out.writeVec3(delta)
         out.writeFloatLE(pitch)
         out.writeFloatLE(yaw)
-        out.writeBoolean(false) // A vehicle's angular velocity, which a player's correction hasn't
+        out.writeBoolean(false) // A vehicle's angular velocity, which Kore leaves to the client
         out.writeBoolean(onGround)
         out.writeVarULong(tick)
     }
 
     private companion object {
-        /** The correction is of the player, not a vehicle they steer. */
+        /** Whether the correction is of the player, or a vehicle they steer. */
         const val PLAYER_PREDICTION = 0
+        const val VEHICLE_PREDICTION = 1
     }
 }

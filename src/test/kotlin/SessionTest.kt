@@ -191,6 +191,7 @@ import org.koremc.protocol.AddMob
 import org.koremc.protocol.BossEventPacket
 import org.koremc.protocol.CorrectPlayerMovePrediction
 import org.koremc.protocol.Disconnect
+import org.koremc.protocol.MovePlayer
 import org.koremc.protocol.MovementEffectPacket
 import org.koremc.protocol.MoveActorAbsolute
 import org.koremc.protocol.PermissionLevel
@@ -223,6 +224,7 @@ private const val START_SPRINTING = 25
 private const val STOP_SPRINTING = 26
 private const val START_SWIMMING = 29
 private const val STOP_SWIMMING = 30
+private const val START_JUMPING = 31
 private const val START_GLIDING = 32
 private const val STOP_GLIDING = 33
 private const val START_FLYING = 42
@@ -282,7 +284,7 @@ class SessionTest {
 
     /** Survival, unless a test switches to creative before the session starts. */
     // Tests here move players far in one input to get them where they're wanted: the movement check is tested on its own.
-    private var config = ServerConfig(protocol = PROTOCOL, viewDistance = 8, gameMode = GameMode.SURVIVAL, movementChecks = MovementChecks(enabled = false))
+    private var config = ServerConfig(protocol = PROTOCOL, viewDistance = 8, gameMode = GameMode.SURVIVAL, movementChecks = MovementChecks(reach = false, flying = false, vehicles = false))
 
     /** What plugins would hear of the player, with no plugins unless a test says. */
     private var events: ServerEvents = ServerEvents.NONE
@@ -1069,12 +1071,31 @@ class SessionTest {
             repeat(9) { clientSends(playerAuthInput(start)) }
         }
 
-        assertTrue(receivedPackets().any { it.contentEquals(Disconnect(Disconnect.Reason.KICKED_FOR_EXPLOIT, "Kicked for moving farther than the game allows").encode()) })
+        assertTrue(receivedPackets().any { it.contentEquals(Disconnect(Disconnect.Reason.KICKED_FOR_EXPLOIT, "Kicked for moving in ways the game doesn't allow").encode()) })
+    }
+
+    @Test
+    fun `a jump with nothing under the player puts them back where they were last on the ground, but one off the ground doesn't`() {
+        config = config.copy(movementChecks = MovementChecks(reach = false))
+        spawn()
+        clientSends(playerAuthInput(standing))
+        clientSends(playerAuthInput(Vec3(standing.x, standing.y + 0.42f, standing.z), inputs = listOf(START_JUMPING)))
+        assertNear(Vec3(standing.x, standing.y + 0.42f, standing.z), session.position)
+
+        // Up in the air, and jumping again there, as a fly hack does.
+        repeat(8) { clientSends(playerAuthInput(Vec3(standing.x, standing.y + 10f, standing.z))) }
+        sent.clear()
+        clientSends(playerAuthInput(Vec3(standing.x, standing.y + 10.4f, standing.z), inputs = listOf(START_JUMPING)))
+
+        // Back where they were last near the ground: at the top of their real jump's first tick, a hair over it.
+        val back = Vec3(standing.x, standing.y + 0.42f, standing.z)
+        assertNear(back, session.position)
+        assertTrue(receivedPackets().any { it.contentEquals(MovePlayer(7, session.position, 0f, 0f, 0f, onGround = false, teleport = true).encode()) })
     }
 
     @Test
     fun `with movement checks off, any move is taken`() {
-        config = config.copy(movementChecks = MovementChecks(enabled = false))
+        config = config.copy(movementChecks = MovementChecks(reach = false, flying = false, vehicles = false))
         spawn()
         val far = Vec3(session.position.x + 20f, session.position.y, session.position.z)
 

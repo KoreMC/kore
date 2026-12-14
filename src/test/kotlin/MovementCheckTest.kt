@@ -1,6 +1,5 @@
 package org.koremc
 
-import org.koremc.MovementCheck.Verdict
 import org.koremc.world.Vec3
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -83,5 +82,62 @@ class MovementCheckTest {
             assertEquals(Verdict.COUNTED, check.judgeBy(dx = 20f))
             repeat(9) { check.judgeBy() }
         }
+    }
+
+    @Test
+    fun `a plugin's excuse takes a refusal back, and the move stands`() {
+        val check = MovementCheck(kickAfter = 2)
+        assertEquals(Verdict.COUNTED, check.judgeBy(dx = 20f))
+        check.excuse(at, Vec3(at.x + 20f, at.y, at.z))
+        assertEquals(0, check.count)
+        // No correction is on its way, and the speed carries on.
+        assertEquals(Verdict.TAKEN, check.judgeBy(dx = 18f))
+    }
+
+    private val ground = Vec3(0f, 65.62f, 0f)
+    private fun FlightCheck.input(y: Float, supported: Boolean = false, explained: Boolean = false, jumped: Boolean = false) =
+        judge(Vec3(0f, y, 0f), supported, explained, jumped)
+
+    @Test
+    fun `a jump off the ground is taken, one well into the air isn't`() {
+        val check = FlightCheck()
+        assertEquals(Verdict.TAKEN, check.input(ground.y, supported = true))
+        // Bunny-hopping: off the ground, and a jump again the moment they land.
+        assertEquals(Verdict.TAKEN, check.input(ground.y + 0.42f, jumped = true))
+        repeat(4) { assertEquals(Verdict.TAKEN, check.input(ground.y + 1f)) }
+        assertEquals(Verdict.TAKEN, check.input(ground.y + 0.2f, jumped = true), "still within a few inputs of the ground")
+        repeat(10) { check.input(ground.y + 3f) }
+        assertEquals(Verdict.COUNTED, check.input(ground.y + 3f, jumped = true))
+        assertEquals(ground, check.safe)
+    }
+
+    @Test
+    fun `water, a ladder or flying explain a jump in the air, and a push or a glide's start lets one be`() {
+        val check = FlightCheck()
+        repeat(20) { check.input(70f) }
+        assertEquals(Verdict.TAKEN, check.input(70f, explained = true, jumped = true))
+        repeat(20) { check.input(70f) }
+        check.excused()
+        assertEquals(Verdict.TAKEN, check.input(70f, jumped = true))
+    }
+
+    @Test
+    fun `jumps off nothing close together kick`() {
+        val check = FlightCheck(kickAfter = 2)
+        repeat(10) { check.input(70f) }
+        assertEquals(Verdict.COUNTED, check.input(70f, jumped = true))
+        check.putBack()
+        repeat(10) { check.input(70f) }
+        assertEquals(Verdict.KICKED, check.input(70f, jumped = true))
+    }
+
+    @Test
+    fun `a vehicle may go far, but not farther than any goes, nor is its first move judged`() {
+        val check = VehicleCheck()
+        assertEquals(Verdict.TAKEN, check.judge(1, at, Vec3(at.x + 50f, at.y, at.z)), "the first move after getting on")
+        assertEquals(Verdict.TAKEN, check.judge(1, at, Vec3(at.x + 3.6f, at.y + 1f, at.z)))
+        assertEquals(Verdict.COUNTED, check.judge(1, at, Vec3(at.x + 20f, at.y, at.z)))
+        assertEquals(Verdict.REFUSED, check.judge(1, at, Vec3(at.x + 20f, at.y, at.z)))
+        assertEquals(Verdict.TAKEN, check.judge(2, at, Vec3(at.x + 20f, at.y, at.z)), "another vehicle starts over")
     }
 }
