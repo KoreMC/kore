@@ -2901,6 +2901,10 @@ export class EntityHealthComponent extends EntityAttributeComponent {
      * without Health Boost, cutting what they have down to it if it's more.
      * It lasts as long as their save does, through deaths too.
      *
+     * Bedrock's heart bar shows no more than four rows: 40 hearts, a
+     * `value` of 80. Health past that is still theirs, but they can't see
+     * it, so a hurt seems to do nothing until they're down to 80.
+     *
      * @example
      * ```ts
      * // Three rows of hearts.

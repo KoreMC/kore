@@ -221,7 +221,7 @@ player.getComponent(EntityComponentTypes.Equippable).setEquipment(EquipmentSlot.
 
 A player's inventory `container` has Script API's `getItem`, `setItem`, `addItem`, `getSlot`, `find`, `contains`, `moveItem`, `swapItems`, `transferItem` and the rest; the client sees what changes at once. Items come out as copies, and keep what Kore doesn't show plugins, like enchantments and wear, when they go back. An `ItemStack`'s amount is cut down to the most a stack of it holds, as in Script API, so a stack of 40 ender pearls is 16. Lore is plain text, at most 100 lines of 255 characters.
 
-`setMaxValue` and `resetMaxValue` on health are Kore's own: they set how many hearts a player can have without Health Boost, from 1 to 1024 half hearts. Absorption is Kore's own too, from 0 to 1024; an Absorption effect ending takes it all away.
+`setMaxValue` and `resetMaxValue` on health are Kore's own: they set how many hearts a player can have without Health Boost, from 1 to 1024 half hearts. Bedrock's heart bar shows no more than four rows, 40 hearts: health past that is still theirs, but they can't see it, so a hurt seems to do nothing until they're down to 40. Absorption is Kore's own too, from 0 to 1024; an Absorption effect ending takes it all away.
 
 Dynamic properties keep what a plugin needs between restarts, as in Script API, on the world, a player or an item: true or false, a number, text or a `Vector3`. Each plugin's are its own; it never sees another's.
 

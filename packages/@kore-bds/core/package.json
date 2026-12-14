@@ -1,7 +1,7 @@
 {
 	"name": "@kore-bds/core",
 	"description": "Typings for Kore's plugin API, shaped after Script API's @minecraft/server",
-	"version": "1.2.0",
+	"version": "1.2.1",
 	"types": "./index.d.ts",
 	"repository": {
 		"type": "git",
