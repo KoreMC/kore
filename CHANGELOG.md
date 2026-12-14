@@ -9,7 +9,7 @@ Each release, newest first, with the client version it's for. What's done since 
 - Plugins reach blocks in the Nether and the End
 - A spawn point set in the Nether or the End respawns players there, not at the same spot in the overworld
 - Plugins reach players' health, max hearts, absorption, inventory and armour, and keep dynamic properties on the world, players and items
-- update.bat checks a server's Kore against the latest release and downloads the newer one
+- update.bat and update.sh check a server's Kore against the latest release and download the newer one
 - @kore-bds/vanilla-data has the game's identifiers, and plugins look up what the server has with BiomeTypes, BlockTypes, ItemTypes and the rest
 - kore-bds installs and starts Kore, and finds and installs plugins
 - The plugin typings, @kore-bds/core and @kore-bds/admin, are in the repository

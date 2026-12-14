@@ -57,7 +57,7 @@ npx kore-bds install
 npx kore-bds start
 ```
 
-Or download the jar and the start script for your system from [Releases](https://github.com/KoreMC/kore/releases), put them in a folder of their own, and run the script. Each release says which client version it's for. On Windows, `update.bat`, from a release too, checks your jar against the latest release, and downloads the newer one if you want it, keeping the one it replaces as `.old`.
+Or download the jar and the start script for your system from [Releases](https://github.com/KoreMC/kore/releases), put them in a folder of their own, and run the script. Each release says which client version it's for. `update.bat`, or `update.sh` elsewhere, from a release too, checks your jar against the latest release, and downloads the newer one if you want it, keeping the one it replaces as `.old`. `./update.sh --yes` doesn't ask, for cron.
 
 To build it yourself instead, Gradle downloads a matching JDK if you don't have one:
 

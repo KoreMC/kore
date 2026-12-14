@@ -44,5 +44,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "build/libs/kore-$GITHUB_REF_NAME.jar" scripts/start.bat scripts/start.sh scripts/update.bat \
+          gh release create "$GITHUB_REF_NAME" "build/libs/kore-$GITHUB_REF_NAME.jar" scripts/start.bat scripts/start.sh scripts/update.bat scripts/update.sh \
             --draft --title "Kore $GITHUB_REF_NAME" --notes-file notes.md
