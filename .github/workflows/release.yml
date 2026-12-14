@@ -1,7 +1,7 @@
 name: Release
 
 # A version tag, like 0.1.0, builds and tests the jar from that commit, with the game data its submodule
-# points to, and drafts the release with it, the start scripts, and the version's part of the changelog.
+# points to, and drafts the release with it, the start and update scripts, and the version's part of the changelog.
 on:
   push:
     tags:
@@ -44,5 +44,5 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release create "$GITHUB_REF_NAME" "build/libs/kore-$GITHUB_REF_NAME.jar" scripts/start.bat scripts/start.sh \
+          gh release create "$GITHUB_REF_NAME" "build/libs/kore-$GITHUB_REF_NAME.jar" scripts/start.bat scripts/start.sh scripts/update.bat \
             --draft --title "Kore $GITHUB_REF_NAME" --notes-file notes.md
