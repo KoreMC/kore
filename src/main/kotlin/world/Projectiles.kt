@@ -97,6 +97,14 @@ private const val POTION_GRAVITY = 0.05
 /** How long a projectile that can be turned back can't be again, once thrown or turned back, in ticks: half a second. */
 private const val DEFLECT_IMMUNITY = 10
 
+/**
+ * A ghast's fireball sets off at 0.1 blocks a tick, gains 0.1 along its way
+ * each tick and keeps 95% of its speed, as Java's does: about 4 blocks in
+ * its first half second, so it can be hit back, and near 1.9 at its fastest.
+ */
+private const val FIREBALL_ACCELERATION = 0.1f
+private const val FIREBALL_DRAG = 0.05
+
 /** How big a ghast's fireball is, and a blaze's, llama spit and the dragon's, a shulker's bullet and a wither's skull, as their entity files have them. */
 private const val FIREBALL_SIZE = 1f
 private const val SMALL_FIREBALL_SIZE = 0.31f
@@ -144,7 +152,8 @@ val CLIMATE_VARIANTS = listOf("temperate", "warm", "cold")
  * one, an egg's climate variant, by its place in [CLIMATE_VARIANTS],
  * whether it sticks in a block it hits, as an arrow does, rather than
  * breaking, how wide and tall it is, how hard it hits whoever it hits, if
- * it hurts, and whether a hit turns it back, as one turns a wind charge.
+ * it hurts, whether a hit turns it back, as one turns a wind charge, and
+ * how much speed it gains along its way each tick, as a ghast's fireball.
  */
 enum class ProjectileKind(
     val item: String?,
@@ -168,6 +177,7 @@ enum class ProjectileKind(
     val homing: Boolean = false,
     val breaksWhenHit: Boolean = false,
     val mobShot: Boolean = false,
+    val acceleration: Float = 0f,
 ) {
     SNOWBALL("minecraft:snowball", "minecraft:snowball", "Snowball", drop = EYE_DROP),
     // A frostbite's, which flies as a snowball does, and does nobody harm either, but breaks into bits of ice.
@@ -194,8 +204,8 @@ enum class ProjectileKind(
     // which sets alight what it hits; a llama's spit; a shulker's bullet, which follows whoever it's shot at, and a hit
     // breaks; a wither's skulls, the blue one slower, and turned back by a hit; and a breeze's wind charge.
     FIREBALL(
-        null, "minecraft:fireball", "Fireball", gravity = 0.0, drag = 0.0, width = FIREBALL_SIZE, height = FIREBALL_SIZE, impact = FIREBALL_DAMAGE,
-        deflects = true, speed = 1.6f, deflectImmunity = 0, mobShot = true,
+        null, "minecraft:fireball", "Fireball", gravity = 0.0, drag = FIREBALL_DRAG, width = FIREBALL_SIZE, height = FIREBALL_SIZE, impact = FIREBALL_DAMAGE,
+        deflects = true, speed = FIREBALL_ACCELERATION, deflectImmunity = 0, mobShot = true, acceleration = FIREBALL_ACCELERATION,
     ),
     SMALL_FIREBALL(
         null, "minecraft:small_fireball", "Small Fireball", gravity = 0.0, drag = 0.0, width = SMALL_FIREBALL_SIZE, height = SMALL_FIREBALL_SIZE,
@@ -572,11 +582,19 @@ internal fun FlatWorld.tickProjectiles(
             val aim = aimOf(projectile, followed, eyes)
             if (projectile.axis < 0) course(projectile, aim, -1, random)
             steerBullet(projectile)
+        } else if (kind.acceleration > 0f) {
+            // A ghast's fireball gains speed along its way each tick and keeps 95% of it, from 0.1 up to near 1.9, as Java's does.
+            val length = kotlin.math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+            val gain = if (length > 0f) kind.acceleration / length else 0f
+            val keep = (1 - kind.drag).toFloat()
+            Vec3((v.x + v.x * gain) * keep, (v.y + v.y * gain) * keep, (v.z + v.z * gain) * keep)
         } else {
             Vec3((v.x * (1 - kind.drag)).toFloat(), (v.y * (1 - kind.drag) - kind.gravity).toFloat(), (v.z * (1 - kind.drag)).toFloat())
         }
         val from = projectile.position
-        val to = Vec3(from.x + velocity.x, from.y + velocity.y, from.z + velocity.z)
+        // A ghast's fireball moves at the speed it had, then gains, as Java's does: its first move is its launch.
+        val step = if (kind.acceleration > 0f) v else velocity
+        val to = Vec3(from.x + step.x, from.y + step.y, from.z + step.z)
         if (kind == ProjectileKind.FIREWORK) {
             flyRocket(projectile, velocity, hits)
             continue

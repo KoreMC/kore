@@ -7595,9 +7595,9 @@ class Session(
             return
         }
         if (!projectile.deflectable) return
-        // A wind charge flies back a block a tick; a fireball as fast as it came.
+        // A wind charge and a ghast's fireball fly back a block a tick, the fireball gaining speed again; a blaze's as fast as it came.
         val look = lookVector(yaw, pitch)
-        val speed = if (projectile.kind.windCharge) 1f else projectile.kind.speed
+        val speed = if (projectile.kind.windCharge || projectile.kind.acceleration > 0f) 1f else projectile.kind.speed
         projectile.deflect(entityId, Vec3(look.x * speed, look.y * speed, look.z * speed))
         log.debug("{} turned back a {}", name, projectile.kind.title)
     }

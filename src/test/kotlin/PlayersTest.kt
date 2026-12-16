@@ -800,12 +800,12 @@ class PlayersTest {
         assertEquals(14f, steve.session.vitals.health, "hit")
         assertTrue(alex.session.vitals.health < 20f, "hurt by the blast: ${alex.session.vitals.health}")
 
-        // Steve, facing west, hits one flying at him, which flies back west, as fast, as his.
+        // Steve, facing west, hits one flying at him, which flies back west a block a tick, as his.
         steve.moves(Vec3(0.5f, -61.38f, 0.5f), yaw = 90f)
         val fireball = world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 99, Vec3(2.5f, -61f, 0.5f), Vec3(-1.6f, 0f, 0f))
         steve.attacks(fireball.id)
         assertEquals(1L, fireball.thrower)
-        assertEquals(-1.6f, fireball.velocity.x, 1e-4f)
+        assertEquals(-1f, fireball.velocity.x, 1e-4f)
 
         val bullet = world.spawnProjectile(ProjectileKind.SHULKER_BULLET, thrower = 99, Vec3(2.5f, -61f, 0.5f), Vec3(-0.4f, 0f, 0f), target = 1)
         steve.received()
@@ -981,7 +981,7 @@ class PlayersTest {
         assertTrue(steve.received().any { it.contentEquals(shown.encode(GameVersion.OLDEST)) }, "in flames")
         clients.map { it.session }.flyProjectiles(game)
         steve.session.syncProjectiles()
-        assertTrue(steve.received().any { it.contentEquals(MotionHint(fireball.id, Vec3(1.6f, 0f, 0f)).encode()) }, "its speed")
+        assertTrue(steve.received().any { it.contentEquals(MotionHint(fireball.id, fireball.velocity).encode()) }, "its speed")
     }
 
     @Test

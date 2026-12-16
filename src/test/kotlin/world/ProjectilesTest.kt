@@ -209,11 +209,21 @@ class ProjectilesTest {
     }
 
     @Test
-    fun `a ghast's fireball flies straight on, hits from further for its size, and a hit turns it back at once`() {
+    fun `a ghast's fireball sets off slow, so it can be hit back, and speeds up to near 1,9 a tick`() {
+        val fireball = world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 1, Vec3(0.5f, -50f, 0.5f), Vec3(ProjectileKind.FIREBALL.speed, 0f, 0f))
+        repeat(10) { world.tickProjectiles(emptyMap()) }
+        assertTrue(fireball.position.x - 0.5f in 3.5f..5f, "about 4 blocks in its first half second: ${fireball.position.x - 0.5f}")
+        repeat(100) { world.tickProjectiles(emptyMap()) }
+        assertEquals(1.9f, fireball.velocity.x, 0.01f)
+    }
+
+    @Test
+    fun `a ghast's fireball flies straight on gaining speed, hits from further for its size, and a hit turns it back at once`() {
         val fireball = world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 1, Vec3(0.5f, -50f, 0.5f), Vec3(1.6f, 0f, 0f))
         assertTrue(fireball.deflectable, "at once")
         world.tickProjectiles(emptyMap())
-        assertEquals(Vec3(1.6f, 0f, 0f), fireball.velocity)
+        assertEquals(1.615f, fireball.velocity.x, 1e-4f, "it gains 0.1 and keeps 95%")
+        assertEquals(0f, fireball.velocity.y)
         // A player whose box is half a block off its line is still hit by it, a block across.
         val them = Box.player(Vec3(4.5f, -50.5f, 1.4f))
         val hit = assertIs<ProjectileHit.Entity>(world.tickProjectiles(mapOf(7L to them)).single())
