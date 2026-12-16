@@ -5,6 +5,7 @@ import ch.qos.logback.classic.pattern.ClassicConverter
 import ch.qos.logback.classic.spi.ILoggingEvent
 import ch.qos.logback.core.pattern.CompositeConverter
 import kotlinx.serialization.Serializable
+import org.slf4j.helpers.MessageFormatter
 import org.slf4j.Logger
 import org.slf4j.LoggerFactory
 
@@ -19,21 +20,25 @@ val chatLog: Logger = LoggerFactory.getLogger(CHAT)
 val commandLog: Logger = LoggerFactory.getLogger(COMMANDS)
 
 /**
- * Each tag's colour in the console, as a terminal's colour code: what's
- * happening in the game's amethyst, `§u`, and the rest as loud as they
- * matter. The time is white, what a line says the game's grey, `§7`, and
- * the words it highlights amethyst.
+ * Each tag's colour in the console, as a terminal's colour code. The time
+ * is white, the values a line names, like a plugin's name and version, the
+ * game's amethyst, `§u`, words in backticks yellow, and the rest the
+ * terminal's own.
  */
 private val TAG_COLOURS = mapOf(
-    "INF" to rgb(0x9A5CC6), "WRN" to "93", "ERR" to "1;91", "DBG" to "90",
+    "INF" to "94", "WRN" to "93", "ERR" to "1;91", "DBG" to "90",
     "CHT" to "92", "CMD" to "95",
 )
 private const val WHITE = "97"
-private val MESSAGE = rgb(0xAAAAAA)
-private val HIGHLIGHT = rgb(0x9A5CC6)
+private const val YELLOW = "93"
+private val VALUE = rgb(0x9A5CC6)
 
 /** The terminal's code for a 24-bit [colour]. */
 private fun rgb(colour: Int) = "38;2;${colour shr 16 and 0xFF};${colour shr 8 and 0xFF};${colour and 0xFF}"
+
+/** What a value is marked out by in a line, until it's drawn: characters nobody logs. */
+private const val VALUE_START = '\u0001'
+private const val VALUE_END = '\u0002'
 
 /** Words in a message to highlight in the console, in backticks, as in "Type `help` for commands". */
 private val HIGHLIGHTED = Regex("`([^`]+)`")
@@ -90,13 +95,7 @@ private fun ansi(style: String) = "\u001B[${style}m"
  * scrambled text, are left out. Anything coloured goes back to plain at
  * the end, so it doesn't run into the next line.
  */
-fun gameColoured(text: String, base: String? = null): String {
-    if (base != null) {
-        // In a colour of its own, which each `§r` goes back to, and plain once it ends.
-        val start = ansi(base)
-        val drawn = GAME_CODE.replace(text) { match -> gameCode(match.groupValues[1].lowercase().firstOrNull()).let { if (it == ansi(RESET)) it + start else it } }
-        return start + drawn + ansi(RESET)
-    }
+fun gameColoured(text: String): String {
     if ('§' !in text) return text
     var styled = false
     val drawn = GAME_CODE.replace(text) { match ->
@@ -140,15 +139,18 @@ class WhiteConverter : CompositeConverter<ILoggingEvent>() {
 }
 
 /**
- * What a line says, in the game's grey, with the words in backticks in its
- * amethyst, and the game's colours, like a renamed sword's, as the console
- * shows it: `%highlightedMessage`.
+ * What a line says, with the values it names, its `{}`, in amethyst, the
+ * words in backticks in yellow, and the game's colours, like a renamed
+ * sword's, as the console shows it: `%highlightedMessage`.
  */
 class HighlightedMessageConverter : ClassicConverter() {
-    override fun convert(event: ILoggingEvent): String = gameColoured(
-        if (typedByPlayers(event)) event.formattedMessage else HIGHLIGHTED.replace(event.formattedMessage) { "${ansi(HIGHLIGHT)}${it.groupValues[1]}${ansi(MESSAGE)}" },
-        base = MESSAGE,
-    )
+    override fun convert(event: ILoggingEvent): String {
+        val args = event.argumentArray
+        val marked = if (args.isNullOrEmpty()) event.formattedMessage
+        else MessageFormatter.basicArrayFormat(event.message, Array(args.size) { "$VALUE_START${args[it]}$VALUE_END" })
+        val highlighted = if (typedByPlayers(event)) marked else HIGHLIGHTED.replace(marked) { coloured(YELLOW, it.groupValues[1]) }
+        return gameColoured(highlighted).replace(VALUE_START.toString(), ansi(VALUE)).replace(VALUE_END.toString(), ansi(RESET))
+    }
 }
 
 /**

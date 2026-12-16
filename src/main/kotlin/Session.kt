@@ -7585,7 +7585,8 @@ class Session(
         // A shulker's bullet breaks.
         if (projectile.kind.breaksWhenHit) {
             world.removeProjectile(projectile.id)
-            showAround(projectile.position.toBlockPos(), LevelSoundEvent(BULLET_HIT, projectile.position, -1))
+            // It shows its crit sparks going, as its crit_particle_on_hurt has it.
+            showAround(projectile.position.toBlockPos(), LevelSoundEvent(BULLET_HIT, projectile.position, -1), LevelEvent(LevelEvent.PARTICLES_CRIT, projectile.position, BULLET_CRITS))
             log.debug("{} broke a {}", name, projectile.kind.title)
             return
         }
@@ -8230,8 +8231,14 @@ class Session(
         if (changed.isNotEmpty()) send(*changed.toTypedArray())
     }
 
-    /** Sets the player burning for [ticks], unless they already burn for longer, less a share for each level of Fire Protection they wear. */
+    /**
+     * Sets the player burning for [ticks], unless they already burn for
+     * longer, less a share for each level of Fire Protection they wear. A
+     * dead one doesn't catch, as the blaze's fireball that killed them
+     * would set their body burning on.
+     */
     private fun ignite(ticks: Int) {
+        if (dead) return
         val protection = inventory.armour.contents().sumOf { it?.stack?.levelOf(FIRE_PROTECTION) ?: 0 }
         vitals.fireTicks = maxOf(vitals.fireTicks, ticks - ticks * protection * FIRE_PROTECTION_SHARE / 100)
     }
@@ -9331,6 +9338,9 @@ private fun witherTicks(difficulty: Difficulty): Int? = when (difficulty) {
     Difficulty.HARD -> WITHER_SKULL_HARD_TICKS
     else -> null
 }
+
+/** The crit sparks a struck shulker bullet shows going, as BDS sends them. */
+private const val BULLET_CRITS = 15
 
 /** How long a blaze's fireball sets alight whoever it hits, in ticks, and how long a shulker's bullet lifts them. */
 private const val SHOT_FIRE_TICKS = 100

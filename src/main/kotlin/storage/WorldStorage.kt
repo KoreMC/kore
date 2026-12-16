@@ -481,7 +481,7 @@ class WorldStorage private constructor(
                     .onSuccess { read -> read.plugins.forEach { storage.world.dynamicProperties.replace(it, read[it]) }; storage.world.dynamicProperties.unsaved = false }
                     .onFailure { log.warn("Couldn't read what plugins kept on the world, so they start with nothing", it) }
             }
-            log.info("{} the world \"{}\" in {}", if (existing) "Opened" else "Made", levelDat.name, directory)
+            if (existing) log.info("Opened the world \"{}\" in {}", levelDat.name, directory) else log.info("Made the world \"{}\" in {}", levelDat.name, directory)
             if (!existing) {
                 for ((pos, state) in defaultLayers.platform) storage.world[pos] = state
                 storage.save()

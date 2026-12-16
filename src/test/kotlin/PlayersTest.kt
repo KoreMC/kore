@@ -30,6 +30,7 @@ import org.koremc.protocol.GameVersion
 import org.koremc.protocol.InventoryContent
 import org.koremc.protocol.InventorySlot
 import org.koremc.protocol.LEVEL_SOUND_EVENT
+import org.koremc.protocol.LevelEvent
 import org.koremc.protocol.LevelSoundEvent
 import org.koremc.protocol.MobEffect
 import org.koremc.protocol.MovePlayer
@@ -762,6 +763,14 @@ class PlayersTest {
         repeat(10) { players.flyProjectiles(game) }
         assertTrue(alex.received().any { it.contentEquals(MobEffect(2, MobEffect.ADD, Effect.LEVITATION, 0, 200).encode()) }, "lifted for ten seconds")
         assertTrue(world.projectiles.isEmpty())
+
+        // One that kills them doesn't set their body burning after.
+        repeat(20) { alex.session.tickHealth() }
+        alex.session.vitals.health = 3f
+        world.spawnProjectile(ProjectileKind.SMALL_FIREBALL, thrower = 99, Vec3(2.5f, -62.5f, 0.5f), Vec3(1.3f, 0f, 0f))
+        repeat(3) { players.flyProjectiles(game) }
+        assertTrue(alex.session.dead)
+        assertEquals(0, alex.session.vitals.fireTicks, "not burning")
     }
 
     @Test
@@ -798,8 +807,10 @@ class PlayersTest {
         assertEquals(-1.6f, fireball.velocity.x, 1e-4f)
 
         val bullet = world.spawnProjectile(ProjectileKind.SHULKER_BULLET, thrower = 99, Vec3(2.5f, -61f, 0.5f), Vec3(-0.4f, 0f, 0f), target = 1)
+        steve.received()
         steve.attacks(bullet.id)
         assertTrue(bullet !in world.projectiles, "broken")
+        assertTrue(steve.received().any { it.contentEquals(LevelEvent(LevelEvent.PARTICLES_CRIT, bullet.position, 15).encode()) }, "in crit sparks")
     }
 
     @Test

@@ -284,6 +284,9 @@ data class LevelEvent(val event: Int, val position: Vec3, val data: Int) : Serve
         /** The sound of a Totem of Undying saving someone. */
         const val SOUND_TOTEM_USED = 1052
 
+        /** Crit sparks, as a struck shulker bullet shows going, by the data's count of them: BDS sends 15. */
+        const val PARTICLES_CRIT = 2012
+
         /** The flash where an ender pearl lands. */
         const val PARTICLES_TELEPORT = 2013
 

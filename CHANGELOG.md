@@ -15,7 +15,7 @@ Each release, newest first, with the client version it's for. What's done since 
 - Ghasts, blazes, shulkers and breezes
 - Ghasts and endermen spawn in the Nether, and endermen in the End, in place of the overworld's monsters
 - The log ends a stop with saving the world, then the server stopped
-- The console log is coloured in the game's grey and amethyst, with the time in white
+- The console log shows the values it names in the game's amethyst, words to type in yellow, and the time in white
 - A player who dies burning no longer burns on as a small flame
 - `npx kore-bds` runs again: its command was left out of the package since 1.0.1
 

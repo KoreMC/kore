@@ -1072,7 +1072,8 @@ class Plugins private constructor(
                 }
                 try {
                     plugins.running += plugins.start(manifest, found.folder)
-                    log.info("Loaded {} {}{}", manifest.name, manifest.version, manifest.authors.takeIf { it.isNotEmpty() }?.joinToString(prefix = " by ").orEmpty())
+                    if (manifest.authors.isEmpty()) log.info("Loaded {} {}", manifest.name, manifest.version)
+                    else log.info("Loaded {} {} by {}", manifest.name, manifest.version, manifest.authors.joinToString())
                 } catch (e: PluginException) {
                     log.error(e.message)
                 }
