@@ -209,6 +209,18 @@ class ProjectilesTest {
     }
 
     @Test
+    fun `a ghast's fireball doesn't hit the ghast it leaves, however slow, but turned back at it, it does`() {
+        // A ghast's box, 4 across, with the fireball setting off from inside its edge.
+        val ghast = Box.of(Vec3(0.5f, -52f, 0.5f), 4f, 4f)
+        val fireball = world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 7, Vec3(2f, -50f, 0.5f), Vec3(ProjectileKind.FIREBALL.speed, 0f, 0f))
+        repeat(20) { assertTrue(world.tickProjectiles(mapOf(7L to ghast)).isEmpty(), "it passed out of the ghast") }
+        assertTrue(fireball in world.projectiles)
+        fireball.deflect(1, Vec3(-1f, 0f, 0f))
+        val hits = (0 until 20).flatMap { world.tickProjectiles(mapOf(7L to ghast)) }
+        assertEquals(7L, assertIs<ProjectileHit.Entity>(hits.first()).entityId)
+    }
+
+    @Test
     fun `a ghast's fireball sets off slow, so it can be hit back, and speeds up to near 1,9 a tick`() {
         val fireball = world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 1, Vec3(0.5f, -50f, 0.5f), Vec3(ProjectileKind.FIREBALL.speed, 0f, 0f))
         repeat(10) { world.tickProjectiles(emptyMap()) }

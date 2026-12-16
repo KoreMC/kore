@@ -34,8 +34,8 @@ private const val TRIDENT_HEIGHT = 0.35f
 /** How far below its thrower's eyes a snowball or an arrow leaves their hand. */
 private const val EYE_DROP = 0.1f
 
-/** How long a projectile passes through whoever threw it, in ticks, so it doesn't hit them as it leaves their hand. */
-private const val THROWER_MISSED_FOR = 5
+/** How far past a projectile's path its thrower must be before it can hit them, as BDS's look for its owner grows the path. */
+private const val LEFT_THROWER_BY = 1.0
 
 /** How much further than their box a projectile hits someone, each way. */
 private const val HIT_REACH = 0.3
@@ -321,6 +321,8 @@ class Projectile(
         private set
     var thrownAt = 0
         private set
+    /** Whether it has left whoever threw it, its path grown by a block clear of them, after which it can hit them, as BDS's HasLeftOwner. */
+    internal var leftThrower = false
 
     /** Whether a hit would turn it back now, as it does a wind charge, but in the first half second after it's thrown, or turned back. */
     val deflectable get() = kind.deflects && age - thrownAt >= kind.deflectImmunity
@@ -452,6 +454,7 @@ class Projectile(
         thrower = by
         this.velocity = velocity
         thrownAt = age
+        leftThrower = false
     }
 
     /** Has a trident fall away from someone it hurt, hurting nobody else until it lands. */
@@ -610,9 +613,15 @@ internal fun FlatWorld.tickProjectiles(
             continue
         }
         val blocked = firstBlockBetween(from, to)
+        // It can hit its thrower once its path, grown by a block, is clear of them, so a ghast's slow fireball doesn't hit the ghast; with them gone, at once.
+        if (!projectile.leftThrower) {
+            val ends = listOf(floatArrayOf(from.x, from.y, from.z), floatArrayOf(to.x, to.y, to.z))
+            val path = Box(DoubleArray(3) { minOf(ends[0][it], ends[1][it]) - LEFT_THROWER_BY }, DoubleArray(3) { maxOf(ends[0][it], ends[1][it]) + LEFT_THROWER_BY })
+            projectile.leftThrower = targets[projectile.thrower]?.overlaps(path) != true
+        }
         // Arrows hit lit TNT too, and bounce off it, as on BDS.
         val struck = (if (kind == ProjectileKind.ARROW) targets + arrowTargets else targets).asSequence()
-            .filter { (id, _) -> (id != projectile.thrower || projectile.age - projectile.thrownAt >= THROWER_MISSED_FOR) && id !in projectile.pierced && !projectile.spent }
+            .filter { (id, _) -> (id != projectile.thrower || projectile.leftThrower) && id !in projectile.pierced && !projectile.spent }
             .filter { (id, box) -> id != projectile.bouncedOff || box.grown(HIT_REACH).enteredAlong(from, from) == null }
             // Nobody shoots the boat or cart they're riding.
             .filter { (id, _) -> id != carriers[projectile.thrower] }
