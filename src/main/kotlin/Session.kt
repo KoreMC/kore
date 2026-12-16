@@ -566,6 +566,7 @@ import org.koremc.world.fireworkStars
 import org.koremc.world.furnaceKind
 import org.koremc.world.givesPower
 import org.koremc.world.goesOnLectern
+import org.koremc.world.enteredAlong
 import org.koremc.world.grown
 import org.koremc.world.harvests
 import org.koremc.world.hasCandle
@@ -735,6 +736,7 @@ import org.koremc.world.woolOf
 import org.koremc.world.writeSign
 import org.slf4j.LoggerFactory
 import java.security.interfaces.ECPublicKey
+import java.util.Locale
 import java.util.UUID
 import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
@@ -913,6 +915,7 @@ private const val KNOCK_OUT_MILLIS = 250L
 
 /** What the client says swung a player's arm as they used something on a block. */
 private const val INTERACT_SWING = "interact"
+private const val ATTACK_SWING = "attack"
 
 /** The box an ominous trial spawner's hanging item has, as BDS gives it. */
 private const val OMINOUS_ITEM_WIDTH = 0.6f
@@ -1107,6 +1110,16 @@ private const val LEFT = "\u00a7e%multiplayer.player.left"
 /** How far from a player's eyes they can hit another, in blocks, and further in creative, as the client reaches. */
 private const val ATTACK_REACH = 8f
 private const val CREATIVE_ATTACK_REACH = 14f
+
+/**
+ * How far a swing reaches a projectile it passes through, as the client
+ * reaches, 3 blocks and 5 in creative, and a little over; how much round
+ * its box it's drawn; and how near one must be to log a miss of it.
+ */
+private const val SWING_REACH = 3.5f
+private const val CREATIVE_SWING_REACH = 5.5f
+private const val SWING_SLACK = 0.5f
+private const val SWING_LOGGED = 8f
 
 /** The sounds of a hit that hurts, a critical one, and one that doesn't, as a player makes them. */
 private const val ATTACK_STRONG = "attack.strong"
@@ -1951,7 +1964,10 @@ class Session(
                 }
                 is MobEquipment -> onEquip(packet)
                 is ActorEvent -> if (packet.event == ActorEvent.EATING_ITEM) onEating()
-                is Animate -> if (packet.action == Animate.SWING_ARM) viewers().forEach { it.showSwing(entityId, packet.swingSource, packet.hand) }
+                is Animate -> if (packet.action == Animate.SWING_ARM) {
+                    viewers().forEach { it.showSwing(entityId, packet.swingSource, packet.hand) }
+                    if (packet.swingSource == ATTACK_SWING) swungAtProjectile()
+                }
                 is PlayerSkin -> onSkinChange(packet)
                 is LevelSoundEvent -> onSound(packet)
                 is LecternUpdate -> onLecternUpdate(packet)
@@ -7516,6 +7532,36 @@ class Session(
     /** Shows the client the player [entityId] saved by a totem, if it's its own player or one it can see. */
     private fun showTotem(entityId: Long) {
         if (entityId == this.entityId || entityId in shownPlayers) send(ActorEvent(entityId, ActorEvent.TALISMAN_ACTIVATE, 0))
+    }
+
+    /**
+     * A swing of the player's: if their look passes through a projectile a
+     * hit turns back or breaks, a ghast's fireball or a shulker's bullet,
+     * within their reach, as the client draws it, it's hit, though the
+     * client didn't say it hit it, as it often misses a fast one. The
+     * nearest is logged, how wide the look went, for finding out why.
+     */
+    private fun swungAtProjectile() {
+        if (dead || gameMode == GameMode.SPECTATOR || !world.features.projectiles) return
+        val reach = if (gameMode == GameMode.CREATIVE) CREATIVE_SWING_REACH else SWING_REACH
+        val eye = eyes()
+        val look = lookVector(yaw, pitch)
+        val end = Vec3(eye.x + look.x * reach, eye.y + look.y * reach, eye.z + look.z * reach)
+        val hittable = world.projectiles.filter { (it.kind.deflects || it.kind.breaksWhenHit) && it.stuckIn == null && eye.distanceTo(it.position) <= SWING_LOGGED }
+        if (hittable.isEmpty()) return
+        // What the client draws, its box from where it is up, and as far again round it, as a fireball's picture is twice its box.
+        fun drawn(p: Projectile) = Box.of(Vec3(p.position.x, p.position.y - SWING_SLACK, p.position.z), p.kind.width + 2 * SWING_SLACK, p.kind.height + 2 * SWING_SLACK)
+        val struck = hittable.mapNotNull { p -> drawn(p).enteredAlong(eye, end)?.let { p to it } }.minByOrNull { it.second }?.first
+        if (struck != null) {
+            log.debug("{} swung through a {}", name, struck.kind.title)
+            deflect(struck, reach + struck.kind.width + SWING_SLACK * 2)
+            return
+        }
+        val nearest = hittable.minBy { eye.distanceTo(it.position) }
+        val to = Vec3(nearest.position.x - eye.x, nearest.position.y + nearest.kind.height / 2 - eye.y, nearest.position.z - eye.z)
+        val ahead = to.x * look.x + to.y * look.y + to.z * look.z
+        val wide = kotlin.math.sqrt(maxOf(0f, to.x * to.x + to.y * to.y + to.z * to.z - ahead * ahead))
+        log.debug("{} swung {} wide of a {} {} away", name, String.format(Locale.ROOT, "%.2f", wide), nearest.kind.title, String.format(Locale.ROOT, "%.2f", eye.distanceTo(nearest.position)))
     }
 
     /**

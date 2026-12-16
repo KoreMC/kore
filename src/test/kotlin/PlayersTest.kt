@@ -815,6 +815,24 @@ class PlayersTest {
     }
 
     @Test
+    fun `a swing through a ghast's fireball turns it back though the client didn't say it hit it, and one well off it doesn't`() {
+        val steve = Client(1, "Steve", "1111")
+        tick()
+        // Facing west, at a fireball two blocks off, coming at him.
+        steve.moves(Vec3(0.5f, -61.38f, 0.5f), yaw = 90f)
+        val fireball = world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 99, Vec3(-1.5f, -61.6f, 0.5f), Vec3(1f, 0f, 0f))
+        steve.sends(Animate(Animate.SWING_ARM, 1, swingSource = "attack").encode())
+        assertEquals(1L, fireball.thrower, "turned back")
+        assertEquals(-1f, fireball.velocity.x, 1e-4f)
+
+        // Facing east, away from one coming at him from the west, it isn't.
+        steve.moves(Vec3(0.5f, -61.38f, 0.5f), yaw = -90f)
+        val other = world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 99, Vec3(-1.5f, -61.6f, 3.5f), Vec3(1f, 0f, 0f))
+        steve.sends(Animate(Animate.SWING_ARM, 1, swingSource = "attack").encode())
+        assertEquals(99L, other.thrower)
+    }
+
+    @Test
     fun `a thrown bottle o' enchanting breaks into three to eleven experience`() {
         val steve = Client(1, "Steve", "1111")
         tick()
