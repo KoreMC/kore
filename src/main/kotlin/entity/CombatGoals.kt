@@ -360,7 +360,7 @@ class RangedAttackGoal(v: JsonElement?) : Goal(MOVE or LOOK) {
         val was = burstTimer--
         if (!visible || d2 > radius * radius || d2 < radiusMin * radiusMin || was >= 2) return
         val toward = Math.toDegrees(atan2(-(them.feet[0] - m.position[0]).toDouble(), (them.feet[2] - m.position[2]).toDouble())).toFloat()
-        if (abs(wrapDegrees(toward - m.yaw)) > fov / 2f + FOV_SLACK) return
+        if (abs(wrapDegrees(toward - m.facing)) > fov / 2f + FOV_SLACK) return
         cx.acts += GoalAct.Shoot(floatArrayOf(them.feet[0], them.feet[1] + them.height / 2f, them.feet[2]), them.id)
         if (shootTrigger <= 0) timer = wait(d2)
         if (burst-- >= 2) burstTimer = burstInterval
@@ -439,7 +439,7 @@ class FireAtTargetGoal(v: JsonElement?) : Goal(LOOK) {
         wound = false
         timer = after + cooldown
         val toward = Math.toDegrees(atan2(-(them.feet[0] - m.position[0]).toDouble(), (them.feet[2] - m.position[2]).toDouble())).toFloat()
-        if (!mob.canSee(cx, them) || abs(wrapDegrees(toward - m.yaw)) > fov / 2f + FOV_SLACK) return
+        if (!mob.canSee(cx, them) || abs(wrapDegrees(toward - m.facing)) > fov / 2f + FOV_SLACK) return
         cx.acts += GoalAct.Shoot(floatArrayOf(them.feet[0], them.feet[1] + lift, them.feet[2]), them.id, def)
     }
 

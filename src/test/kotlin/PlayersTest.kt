@@ -31,6 +31,7 @@ import org.koremc.protocol.InventoryContent
 import org.koremc.protocol.InventorySlot
 import org.koremc.protocol.LEVEL_SOUND_EVENT
 import org.koremc.protocol.LevelEvent
+import org.koremc.protocol.MotionHint
 import org.koremc.protocol.LevelSoundEvent
 import org.koremc.protocol.MobEffect
 import org.koremc.protocol.MovePlayer
@@ -967,6 +968,20 @@ class PlayersTest {
         assertEquals(mapOf(Effect.SPEED to 3600), effectsGiven(toAlex, 2), "all of it, on whoever it hit")
         val steveGot = effectsGiven(steve.received(), 1).getValue(Effect.SPEED)
         assertTrue(steveGot in 1000..2500, "a couple of blocks off, about half: $steveGot")
+    }
+
+    @Test
+    fun `a ghast's fireball is shown in flames, and its moves tell the client how fast it goes`() {
+        val steve = Client(1, "Steve", "1111")
+        tick()
+        val fireball = world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 99, Vec3(20.5f, -55f, 0.5f), Vec3(1.6f, 0f, 0f))
+        steve.received()
+        steve.session.syncProjectiles()
+        val shown = AddProjectile(fireball.id, "minecraft:fireball", 99, fireball.position, fireball.velocity, fireball.pitch, fireball.yaw, setOf(ActorFlag.ON_FIRE), width = 1f, height = 1f)
+        assertTrue(steve.received().any { it.contentEquals(shown.encode(GameVersion.OLDEST)) }, "in flames")
+        clients.map { it.session }.flyProjectiles(game)
+        steve.session.syncProjectiles()
+        assertTrue(steve.received().any { it.contentEquals(MotionHint(fireball.id, Vec3(1.6f, 0f, 0f)).encode()) }, "its speed")
     }
 
     @Test

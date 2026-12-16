@@ -13,6 +13,7 @@ private const val TAKE_ITEM_ACTOR = 17
 private const val MOVE_ACTOR_ABSOLUTE = 18
 internal const val ACTOR_EVENT = 27
 private const val SET_ACTOR_MOTION = 40
+private const val MOTION_PREDICTION_HINTS = 157
 private const val SYNC_ACTOR_PROPERTY = 165
 private const val COMPLETED_USING_ITEM = 142
 private const val INVENTORY_SLOT = 50
@@ -528,6 +529,21 @@ data class SetActorMotion(val entityId: Long, val motion: Vec3) : ServerPacket {
         out.writeVarULong(entityId)
         out.writeVec3(motion)
         out.writeVarULong(0) // The server's tick, which only matters to corrections of where the client's player is
+    }
+}
+
+/**
+ * Tells the client the entity [entityId] goes on at [motion] a tick, so it
+ * carries it on itself between moves rather than trailing behind them, as
+ * every projectile's use_motion_prediction_hints asks.
+ */
+data class MotionHint(val entityId: Long, val motion: Vec3, val onGround: Boolean = false) : ServerPacket {
+    override val id get() = MOTION_PREDICTION_HINTS
+
+    override fun encodeBody(out: ByteBuf) {
+        out.writeVarULong(entityId)
+        out.writeVec3(motion)
+        out.writeBoolean(onGround)
     }
 }
 

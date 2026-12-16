@@ -141,6 +141,10 @@ class Mover(traits: Traits, x: Float, y: Float, z: Float, val kind: String = "")
     private val eyeShare = 0.9f
     internal val breath: FloatArray = breathOf(kind)
     private val wingFlap = kind == "minecraft:chicken" || kind == "minecraft:parrot"
+    /** Whether its head turns all the way round its body, as a shulker's does from its shell, which never turns. */
+    internal val freeHead = kind == "minecraft:shulker"
+    /** The way it faces to shoot: a shulker's head, as its body never turns, else its body's turn. */
+    internal val facing get() = if (freeHead) headYaw else yaw
 
     val width get() = traits.scaledWidth * (boxScale ?: 1f)
     val height get() = traits.scaledHeight * (boxScale ?: 1f)

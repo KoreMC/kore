@@ -112,7 +112,7 @@ class NetherMobsTest {
     }
 
     @Test
-    fun `a shulker opens wide for a target and shoots bullets at it`() {
+    fun `a shulker opens wide for a target and shoots bullets at it, on any side`() {
         val shulker = world.spawnMob(MobKind.SHULKER, Vec3(0.5f, ground, 0.5f))
         val player = Seen(1000, floatArrayOf(0.5f, ground, 8.5f))
         var widest = 0
@@ -123,6 +123,17 @@ class NetherMobsTest {
         assertEquals(100, widest)
         assertTrue(world.projectiles.any { it.kind == ProjectileKind.SHULKER_BULLET && it.thrower == shulker.id }, "it shot")
         assertEquals(0f, shulker.mover.yaw, "its body never turns")
+
+        // It shoots whichever side they're on, though its body faces one way.
+        for ((x, z) in listOf(0.5f to -7.5f, 8.5f to 0.5f, -7.5f to 0.5f)) {
+            world.projectiles.toList().forEach { world.removeProjectile(it.id) }
+            val there = Seen(1000, floatArrayOf(x, ground, z))
+            for (t in 0 until 200) {
+                tick(listOf(there), from = t)
+                if (world.projectiles.any { it.thrower == shulker.id }) break
+            }
+            assertTrue(world.projectiles.any { it.thrower == shulker.id }, "it shot at them at $x, $z")
+        }
     }
 
     @Test

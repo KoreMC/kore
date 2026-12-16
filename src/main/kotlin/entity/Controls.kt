@@ -628,6 +628,7 @@ fun Mover.lookControl() {
         pitch = approach(pitch, 0f, HEAD_RETURN)
         headYaw = approach(headYaw, bodyYaw, HEAD_RETURN)
     }
+    if (freeHead) return
     val offset = wrap(headYaw - bodyYaw)
     if (offset > MAX_HEAD_TURN) headYaw = bodyYaw + MAX_HEAD_TURN else if (offset < -MAX_HEAD_TURN) headYaw = bodyYaw - MAX_HEAD_TURN
 }

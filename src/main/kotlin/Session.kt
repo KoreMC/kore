@@ -157,6 +157,7 @@ import org.koremc.protocol.MapInfoRequest
 import org.koremc.protocol.MapPatch
 import org.koremc.protocol.MobEffect
 import org.koremc.protocol.MobEquipment
+import org.koremc.protocol.MotionHint
 import org.koremc.protocol.MoveActorAbsolute
 import org.koremc.protocol.MovePlayer
 import org.koremc.protocol.NetworkChunkPublisherUpdate
@@ -5894,6 +5895,8 @@ class Session(
             if (!projectile.moved) continue
             val landed = projectile.stuckIn != null
             packets += MoveActorAbsolute(projectile.id, projectile.position, onGround = false, teleport = landed || projectile.snapped, pitch = projectile.pitch, yaw = projectile.yaw)
+            // The client carries it on at its speed until the next move, rather than trailing behind a fast one.
+            if (!landed) packets += MotionHint(projectile.id, projectile.velocity)
             // An arrow that's landed trails no sparks, and a trident setting off back shows it.
             if ((landed && projectile.arrow?.critical == true) || projectile.setOffBack || projectile.fireChanged) {
                 packets += SetActorData(projectile.id, listOf(flagsItem(setOf(ActorFlag.HAS_GRAVITY, ActorFlag.CAN_CLIMB) + flagsOf(projectile))))
@@ -5904,10 +5907,11 @@ class Session(
         if (packets.isNotEmpty()) send(*packets.toTypedArray())
     }
 
-    /** The flags of [projectile]'s own: an arrow's sparks, while it flies, and its fire, a trident's shine, and flying back, and a lingering potion's look. */
+    /** The flags of [projectile]'s own: an arrow's sparks, while it flies, and its fire, a ghast fireball's flames, a trident's shine, and flying back, and a lingering potion's look. */
     private fun flagsOf(projectile: Projectile) = setOfNotNull(
         ActorFlag.CRITICAL.takeIf { projectile.arrow?.critical == true && projectile.stuckIn == null },
-        ActorFlag.ON_FIRE.takeIf { projectile.burning },
+        // A ghast's fireball is drawn in flames, as the game shows it.
+        ActorFlag.ON_FIRE.takeIf { projectile.burning || projectile.kind == ProjectileKind.FIREBALL },
         ActorFlag.ENCHANTED.takeIf { projectile.item?.enchantments?.isNotEmpty() == true },
         ActorFlag.RETURN_TRIDENT.takeIf { projectile.returning },
         ActorFlag.LINGERING.takeIf { projectile.kind == ProjectileKind.LINGERING_POTION },

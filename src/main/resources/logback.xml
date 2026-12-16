@@ -2,10 +2,10 @@
     <!-- Names each run's log file after the moment the server started. -->
     <timestamp key="started" datePattern="yyyy-MM-dd_HH-mm-ss"/>
 
-    <!-- Each line's tag, INF, WRN, ERR, DBG, CHT or CMD, and its colour, the white of its time, and words in backticks highlighted. -->
+    <!-- Each line's tag, INF, WRN, ERR, DBG, CHT or CMD, and its colour, the dark grey of its time, the values it names in amethyst, and words in backticks in yellow. -->
     <conversionRule conversionWord="tag" converterClass="org.koremc.TagConverter"/>
     <conversionRule conversionWord="colouredTag" converterClass="org.koremc.ColouredTagConverter"/>
-    <conversionRule conversionWord="white" converterClass="org.koremc.WhiteConverter"/>
+    <conversionRule conversionWord="grey" converterClass="org.koremc.GreyConverter"/>
     <conversionRule conversionWord="highlightedMessage" converterClass="org.koremc.HighlightedMessageConverter"/>
     <conversionRule conversionWord="plainMessage" converterClass="org.koremc.PlainMessageConverter"/>
 
@@ -15,7 +15,7 @@
     -->
     <appender name="CONSOLE" class="org.koremc.command.ConsoleLogAppender">
         <encoder>
-            <pattern>%colouredTag %white([%d{dd-MM-yy HH:mm:ss}]) %highlightedMessage%n</pattern>
+            <pattern>%colouredTag %grey([%d{dd-MM-yy HH:mm:ss}]) %highlightedMessage%n</pattern>
         </encoder>
     </appender>
 

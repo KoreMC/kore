@@ -21,7 +21,7 @@ val commandLog: Logger = LoggerFactory.getLogger(COMMANDS)
 
 /**
  * Each tag's colour in the console, as a terminal's colour code. The time
- * is white, the values a line names, like a plugin's name and version, the
+ * is dark grey, the values a line names, like a plugin's name and version, the
  * game's amethyst, `§u`, words in backticks yellow, and the rest the
  * terminal's own.
  */
@@ -29,7 +29,7 @@ private val TAG_COLOURS = mapOf(
     "INF" to "94", "WRN" to "93", "ERR" to "1;91", "DBG" to "90",
     "CHT" to "92", "CMD" to "95",
 )
-private const val WHITE = "97"
+private const val GREY = "90"
 private const val YELLOW = "93"
 private val VALUE = rgb(0x9A5CC6)
 
@@ -133,9 +133,9 @@ class ColouredTagConverter : ClassicConverter() {
     override fun convert(event: ILoggingEvent): String = tagOf(event).let { coloured(TAG_COLOURS.getValue(it), it) }
 }
 
-/** What it wraps in white, as the console shows a line's time: `%white(...)`. */
-class WhiteConverter : CompositeConverter<ILoggingEvent>() {
-    override fun transform(event: ILoggingEvent, text: String): String = coloured(WHITE, text)
+/** What it wraps in dark grey, as the console shows a line's time: `%grey(...)`. */
+class GreyConverter : CompositeConverter<ILoggingEvent>() {
+    override fun transform(event: ILoggingEvent, text: String): String = coloured(GREY, text)
 }
 
 /**
