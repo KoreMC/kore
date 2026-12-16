@@ -119,7 +119,8 @@ private fun FlatWorld.surface(mob: Mob, at: IntArray): Int? = (0 until 6).firstO
 }
 
 /**
- * The shulker's tick, as Shulker's: its block set once, then its hold
+ * The shulker's tick, as Shulker's: its block set once, and again where
+ * it's moved to, then its hold
  * checked, another face found or a teleport tried, and it put in the middle
  * of its block's floor, still; then its peek; and a bad hurt or a bullet's
  * hit sends it away.
@@ -133,8 +134,10 @@ internal fun FlatWorld.shulkerTick(mob: Mob, random: Random, news: MutableList<M
         }
         return
     }
-    if (!shell.attached) {
-        shell.attach = blockOf(mob.position)
+    // Set once, and again wherever it was moved to, as by a teleport, which it then holds to if it can, else it goes off where it can.
+    val now = blockOf(mob.position)
+    if (!shell.attached || !now.contentEquals(shell.attach)) {
+        shell.attach = now
         shell.attached = true
         mob.reshaped = true
     }

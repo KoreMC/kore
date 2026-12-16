@@ -9834,7 +9834,8 @@ internal fun Collection<Session>.tickHooks(game: GameData) {
             find { it.entityId == news.target }?.hookedFrom(news.from)
             continue
         }
-        val mob = world.mobWith(news.target) ?: continue
+        // A shulker's closed shell shrugs it off, as it does anything shot at it.
+        val mob = world.mobWith(news.target)?.takeUnless { it.shellClosed } ?: continue
         mob.knockBack(news.from)
         showAround(listOf(mob.position.toBlockPos() to ActorEvent(mob.id, ActorEvent.HURT, 0)))
     }

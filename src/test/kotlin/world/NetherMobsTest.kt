@@ -97,6 +97,23 @@ class NetherMobsTest {
     }
 
     @Test
+    fun `a shulker teleported into the air goes where it can, and one teleported beside a wall holds there`() {
+        val shulker = world.spawnMob(MobKind.SHULKER, Vec3(0.5f, ground, 0.5f))
+        tick()
+        shulker.teleport(Vec3(3.5f, ground + 6, 3.5f))
+        tick()
+        assertEquals(listOf(3, ground.toInt() + 6, 3), shulker.shell!!.attach.toList(), "it took to where it was put")
+        tick(times = 40)
+        assertEquals(ground, shulker.position.y, "it went down onto the ground")
+
+        world.set(BlockPos(10, ground.toInt() + 3, 0), block("minecraft:stone"))
+        shulker.teleport(Vec3(10.5f, ground + 3, 1.5f))
+        tick(times = 5)
+        assertEquals(Vec3(10.5f, ground + 3, 1.5f), shulker.position, "it holds the wall where it was put")
+        assertEquals(2, shulker.shell!!.face, "by its north face")
+    }
+
+    @Test
     fun `a shut shell shrugs off shots and is armoured, an open one isn't`() {
         val shulker = world.spawnMob(MobKind.SHULKER, Vec3(0.5f, ground, 0.5f))
         val news = mutableListOf<MobNews>()
