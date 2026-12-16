@@ -46,6 +46,8 @@ enum class ActorDataId(val id: Int) {
     OWNER(5),
     /** Who an actor's after, by their entity ID, which a skeleton raises its bow at. */
     TARGET(6),
+    /** How far a ghast has charged its shot, as a byte: 1 shows its mouth open to fire. */
+    CHARGE_AMOUNT(22),
     /** The block an enderman carries, by its network ID: air's when it carries none. */
     CARRY_BLOCK(23),
     /** A slime's jump state: 0 until it first leaves the ground, then 2 in the air and 1 landed, which its squish and splat show by. */

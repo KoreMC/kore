@@ -40,8 +40,20 @@ class NetherMobsTest {
     fun `a ghast floats with gravity off and shoots fireballs at a player`() {
         val ghast = world.spawnMob(MobKind.GHAST, Vec3(0.5f, ground + 6, 0.5f))
         assertFalse(ghast.mover.hasGravity())
-        tick(listOf(Seen(1000, floatArrayOf(0.5f, ground, 10.5f))), 300)
+        val yaws = mutableSetOf<Int>()
+        var charged = 0
+        for (t in 0 until 300) {
+            tick(listOf(Seen(1000, floatArrayOf(0.5f, ground, 10.5f))), from = t)
+            if (ghast.charged) charged++
+            yaws += ghast.mover.yaw.toInt()
+        }
         assertFalse(ghast.onGround, "it never came down")
+        assertTrue(charged > 0, "its mouth opened to shoot")
+        assertTrue(yaws.size > 1, "it turned")
+        // It faces its target.
+        val dx = 0.5f - ghast.position.x
+        val dz = 10.5f - ghast.position.z
+        assertEquals(-Math.toDegrees(kotlin.math.atan2(dx, dz).toDouble()).toFloat(), ghast.mover.yaw, 2f)
         assertTrue(world.projectiles.any { it.kind == ProjectileKind.FIREBALL && it.thrower == ghast.id }, "it shot")
     }
 
@@ -110,6 +122,34 @@ class NetherMobsTest {
         }
         assertEquals(100, widest)
         assertTrue(world.projectiles.any { it.kind == ProjectileKind.SHULKER_BULLET && it.thrower == shulker.id }, "it shot")
+        assertEquals(0f, shulker.mover.yaw, "its body never turns")
+    }
+
+    @Test
+    fun `a shulker's bullet goes a block at a time along one axis, and comes at its target`() {
+        val shulker = world.spawnMob(MobKind.SHULKER, Vec3(0.5f, ground, 0.5f))
+        val player = Seen(1000, floatArrayOf(6.5f, ground, 9.5f))
+        val target = mapOf(1000L to Box.of(Vec3(6.5f, ground, 9.5f), 0.6f, 1.8f))
+        var nearest = Float.MAX_VALUE
+        var flying = 0
+        var alongOne = 0
+        for (t in 0 until 300) {
+            tick(listOf(player), from = t)
+            world.tickProjectiles(target, mapOf(1000L to Vec3(6.5f, ground + 1.62f, 9.5f)), random = Random(t))
+            for (bullet in world.projectiles.filter { it.kind == ProjectileKind.SHULKER_BULLET }) {
+                val v = bullet.velocity
+                val axes = listOf(kotlin.math.abs(v.x), kotlin.math.abs(v.y), kotlin.math.abs(v.z)).sorted()
+                if (axes[2] > 0.05f) {
+                    flying++
+                    if (axes[1] < axes[2] * 0.5f) alongOne++
+                }
+                val p = bullet.position
+                nearest = minOf(nearest, kotlin.math.hypot(p.x - 6.5f, p.z - 9.5f))
+            }
+            if (nearest < 1f) break
+        }
+        assertTrue(nearest < 1.5f, "it came within $nearest")
+        assertTrue(alongOne * 2 > flying, "mostly along one axis: $alongOne of $flying")
     }
 
     @Test

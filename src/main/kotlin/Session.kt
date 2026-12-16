@@ -5885,6 +5885,7 @@ class Session(
                     projectile.id, projectile.kind.entity, projectile.thrower, projectile.position, projectile.velocity, projectile.pitch, projectile.yaw,
                     flagsOf(projectile), properties, projectile.arrow?.potion, projectile.potion,
                     projectile.item?.takeIf { projectile.kind == ProjectileKind.FIREWORK }?.let(::fireworkDisplay),
+                    projectile.kind.width, projectile.kind.height,
                 )
                 continue
             }
@@ -6006,7 +6007,8 @@ class Session(
             val fireball = kind == ProjectileKind.FIREBALL || kind == ProjectileKind.SMALL_FIREBALL
             if (!hurt(kind.impact, if (fireball) DamageCause.FIREBALL else DamageCause.PROJECTILE, by = thrower, killer = killer)) return false
             val flew = shot.velocity
-            if (fresh && kind != ProjectileKind.LLAMA_SPIT) knockBack(Vec3(feet.x - flew.x, feet.y, feet.z - flew.z))
+            // A ghast's fireball pushes by its blast alone, as its impact_damage has no knockback.
+            if (fresh && kind != ProjectileKind.LLAMA_SPIT && kind != ProjectileKind.FIREBALL) knockBack(Vec3(feet.x - flew.x, feet.y, feet.z - flew.z))
         }
         when {
             kind == ProjectileKind.SMALL_FIREBALL -> setOnFire(SHOT_FIRE_TICKS)
@@ -8518,7 +8520,10 @@ class Session(
         stopBreaking()
         closeWindow(reply = true, byServer = true, why = VirtualContainerListener.PLAYER_DIED)
         vitals.health = 0f
+        // Their fire goes out, which they're shown, or their body burns on as it falls.
+        val burning = vitals.fireTicks > 0
         vitals.fireTicks = 0
+        if (burning) send(SetActorData(entityId, listOf(flagsItem(playerFlags()))))
         sendHealth()
         viewers().filter { it.isInGame }.forEach { it.showDeath(entityId) }
         if (world.rules.showDeathMessages) tellEveryone(Text(Text.TRANSLATION, "%$message", parameters = parameters, needsTranslation = true))
@@ -9555,6 +9560,8 @@ internal fun mobExtra(mob: Mob): List<DataItem> {
         IntItem(ActorDataId.MAX_TRADE_TIER, mob.trading.maxTier),
         IntItem(ActorDataId.TRADE_EXPERIENCE, mob.trading.experience),
     ) else emptyList()
+    // A ghast's mouth opens as it charges its shot.
+    val charge = ByteItem(ActorDataId.CHARGE_AMOUNT, (if (mob.charged) 1 else 0).toByte()).takeIf { mob.kind == MobKind.GHAST }
     // A shulker's shell: how far it's open, the face it holds, and the block it's in.
     val shell = mob.shell?.let {
         listOf(
@@ -9564,7 +9571,7 @@ internal fun mobExtra(mob: Mob): List<DataItem> {
             BlockPosItem(ActorDataId.SHULKER_ATTACH_POS, BlockPos(it.attach[0], it.attach[1], it.attach[2])),
         )
     }.orEmpty()
-    return listOfNotNull(horse, target, effects, carried, slime, colour2, owner, horns, name, skin) + container + strength + trading + shell
+    return listOfNotNull(horse, target, effects, carried, slime, colour2, owner, horns, name, skin, charge) + container + strength + trading + shell
 }
 
 /** What those around see and hear of [news]: each sound as the mob's kind makes it, from its eyes, and its flinch, fall or hearts. */

@@ -108,6 +108,8 @@ private const val BAT_LIFT_KEEP = 0.6f
  * to there, holding within 0.05 of it; without one, it keeps 0.6 of a fall.
  * One tick in 24 its fire crackles.
  */
+/** How near a ghast's target must be for it to face them. */
+private const val GHAST_LOOK = 64f
 private const val BLAZE_OFFSET_TICKS = 100
 private const val BLAZE_OFFSET_SPREAD = 3f
 private const val BLAZE_OFFSET_BASE = 0.5f
@@ -320,7 +322,8 @@ private fun FlatWorld.shootStraight(mob: Mob, kind: ProjectileKind, eye: Vec3, a
     val aim = Vec3(dx, dy + lift, dz).let { v -> val l = kotlin.math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z); Vec3(v.x / l, v.y / l, v.z / l) }
     val spread = maxOf(0f, kind.uncertainty - kind.uncertaintyPerDifficulty * difficulty.ordinal) * 0.0075f
     fun off() = (java.util.Random(random.nextLong()).nextGaussian() * spread).toFloat()
-    val velocity = Vec3((aim.x + off()) * speed, (aim.y + off()) * speed, (aim.z + off()) * speed)
+    // A homing one, a shulker's bullet, sets off still and keeps to its course, as the game's homing makes its launch power 0.
+    val velocity = if (kind.homing) Vec3(0f, 0f, 0f) else Vec3((aim.x + off()) * speed, (aim.y + off()) * speed, (aim.z + off()) * speed)
     val out = maxOf(1f, mob.mover.width / 2f + kind.width / 2f + OUT_PAST)
     val start = Vec3(eye.x + dx / length * out, eye.y + dy / length * out - kind.height / 2, eye.z + dz / length * out)
     spawnProjectile(kind, mob.id, start, velocity, fromCreative = true, target = target.takeIf { kind.homing })
@@ -1590,7 +1593,8 @@ class Mob(
     }
 
     /** Whether it's charged to shoot, a ghast's mouth open, a blaze's flames up. */
-    private var charged = false
+    internal var charged = false
+        private set
 
     override fun charge(on: Boolean) {
         if (charged == on) return
@@ -1608,11 +1612,28 @@ class Mob(
     internal var shellAway = false
     internal var bulletStruck = false
 
+    /**
+     * A ghast's look, as the game's: it faces its target within 64 blocks,
+     * else the way it drifts, its whole body turning, as it has no head of
+     * its own.
+     */
+    private fun ghastTurn(cx: org.koremc.entity.GoalContext) {
+        val m = mover
+        val target = brain.target?.let(cx.world::find)?.takeIf { dist2(it.feet, m.position) < GHAST_LOOK * GHAST_LOOK }
+        val (dx, dz) = if (target != null) target.feet[0] - m.position[0] to target.feet[2] - m.position[2] else m.velocity[0] to m.velocity[2]
+        if (dx * dx + dz * dz < 1e-6f) return
+        val yaw = -Math.toDegrees(kotlin.math.atan2(dx, dz).toDouble()).toFloat()
+        m.yaw = yaw
+        m.headYaw = yaw
+        m.bodyYaw = yaw
+    }
+
     /** A blaze's height over its target's head, and the ticks until it's picked again. */
     private var blazeOffset = 0f
     private var blazeChange = 0
 
     override fun preTravel(cx: org.koremc.entity.GoalContext) {
+        if (kind == MobKind.GHAST) ghastTurn(cx)
         if (kind != MobKind.BLAZE) return
         if (--blazeChange <= 0) {
             blazeChange = BLAZE_OFFSET_TICKS

@@ -197,11 +197,11 @@ class ProjectilesTest {
 
     @Test
     fun `a shulker's bullet turns after whoever it's shot at, and with nobody to follow, falls`() {
+        // Level with them but for z, its course is along z alone, which it steers a fifth of the way to each tick.
         val them = Box.player(Vec3(0.5f, -50f, 10.5f))
         val bullet = world.spawnProjectile(ProjectileKind.SHULKER_BULLET, thrower = 1, Vec3(0.5f, -50f, 0.5f), Vec3(0.4f, 0f, 0f), target = 7)
         repeat(10) { world.tickProjectiles(mapOf(7L to them)) }
-        assertTrue(bullet.velocity.z > 0.3f && bullet.position.z > 2f, "it turned toward them: ${bullet.velocity}")
-        assertEquals(0.4f, kotlin.math.sqrt(bullet.velocity.x * bullet.velocity.x + bullet.velocity.y * bullet.velocity.y + bullet.velocity.z * bullet.velocity.z), 1e-3f)
+        assertTrue(bullet.velocity.z > 0.1f && bullet.velocity.z > 3 * kotlin.math.abs(bullet.velocity.x) && bullet.position.z > 1f, "it turned toward them: ${bullet.velocity}")
 
         val lost = world.spawnProjectile(ProjectileKind.SHULKER_BULLET, thrower = 1, Vec3(20.5f, -50f, 0.5f), Vec3(0.4f, 0f, 0f), target = 8)
         world.tickProjectiles(emptyMap())

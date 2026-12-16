@@ -375,6 +375,9 @@ data class AddProjectile(
     val potion: Int? = null,
     val bottle: Int? = null,
     val firework: NbtMap? = null,
+    /** Its box, which the client aims at it by: a ghast's fireball is a block across, a shulker's bullet over half one. */
+    val width: Float = ITEM_SIZE,
+    val height: Float = ITEM_SIZE,
 ) : ServerPacket {
     override val id get() = ADD_ACTOR
 
@@ -392,8 +395,8 @@ data class AddProjectile(
             listOfNotNull(
                 flagsItem(setOf(ActorFlag.HAS_GRAVITY, ActorFlag.CAN_CLIMB) + flags),
                 LongItem(ActorDataId.OWNER, thrower),
-                FloatItem(ActorDataId.WIDTH, ITEM_SIZE),
-                FloatItem(ActorDataId.HEIGHT, ITEM_SIZE),
+                FloatItem(ActorDataId.WIDTH, width),
+                FloatItem(ActorDataId.HEIGHT, height),
                 potion?.let { ShortItem(ActorDataId.AUX_VALUE_DATA, it.toShort()) },
                 potion?.takeIf { it > LAST_PLAIN_POTION }?.let { ByteItem(ActorDataId.CUSTOM_DISPLAY, (it + 1).toByte()) },
                 bottle?.let { ShortItem(ActorDataId.AUX_VALUE_DATA, it.toShort()) },

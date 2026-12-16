@@ -116,7 +116,19 @@ private const val SHULKER_BULLET_GRAVITY = 0.05
 
 /** How fast a shulker's bullet flies after whoever it follows, in blocks a tick, and how much of the way toward them it turns each tick. */
 private const val SHULKER_BULLET_SPEED = 0.4f
-private const val SHULKER_BULLET_TURN = 0.25f
+/**
+ * A shulker bullet's course, as Basalt ports BDS's ProjectileComponent: it
+ * steers a fifth of the way to its course's speed each tick, that speed
+ * growing by 1.025 a tick up to 1 an axis; it heads straight at its target
+ * within this squared distance of it, else a block at a time, each course
+ * lasting 10 to 50 ticks at 0.15 a tick.
+ */
+private const val STEER_GROWTH = 1.025f
+private const val STEER_SHARE = 0.2f
+private const val BULLET_NEAR = 4f
+private const val BULLET_STEP = 0.15f
+private const val COURSE_TICKS = 10
+private const val COURSE_SPREAD = 5
 
 /** The game's egg, and its climate variant, which its look goes by, as the game's own egg entity has them. */
 const val EGG_ENTITY = "minecraft:egg"
@@ -326,6 +338,11 @@ class Projectile(
 
     /** Those a piercing arrow's passed through, which it doesn't hit again. */
     val pierced = mutableSetOf<Long>()
+
+    /** A shulker bullet's course: the speed it steers towards, the ticks until it picks a new course, and its axis, 0 x to 2 z, -1 before its first. */
+    internal var steer = FloatArray(3)
+    internal var steps = 0
+    internal var axis = -1
 
     /** Whether a trident's hurt someone, and hurts nobody else until it lands. */
     var spent = false
@@ -552,7 +569,9 @@ internal fun FlatWorld.tickProjectiles(
         val velocity = if (projectile.climbs) {
             Vec3(v.x * ROCKET_SPREAD, v.y + ROCKET_CLIMB, v.z * ROCKET_SPREAD)
         } else if (followed != null) {
-            follow(projectile, followed)
+            val aim = aimOf(projectile, followed, eyes)
+            if (projectile.axis < 0) course(projectile, aim, -1, random)
+            steerBullet(projectile)
         } else {
             Vec3((v.x * (1 - kind.drag)).toFloat(), (v.y * (1 - kind.drag) - kind.gravity).toFloat(), (v.z * (1 - kind.drag)).toFloat())
         }
@@ -590,6 +609,7 @@ internal fun FlatWorld.tickProjectiles(
         if (hit is ProjectileHit.Entity && reflected(projectile, hit, velocity, random)) continue
         if (hit is ProjectileHit.Block && kind.sticks && !lightsTnt(projectile, hit.pos)) projectile.stick(hit.at, hit.pos) else projectile.flown(hit?.at ?: to, velocity)
         douseOrLight(projectile)
+        if (followed != null && hit == null) bulletMoved(projectile, aimOf(projectile, followed, eyes), random)
         if (hit != null) hits += hit
         val fallenOut = to.y < MIN_Y - VOID_DEPTH
         if (fallenOut && projectile.loyalty > 0 && home != null) projectile.setOffBack()
@@ -636,24 +656,92 @@ private fun FlatWorld.flyRocket(rocket: Projectile, velocity: Vec3, hits: Mutabl
     rocket.flown(moved.box.bottom(), Vec3(held(moved.stoppedX, velocity.x), held(moved.stoppedY, velocity.y), held(moved.stoppedZ, velocity.z)))
 }
 
-/**
- * How a shulker's [bullet] flies a tick after whoever it follows, in their
- * [box]: toward their middle, turning a share of the way there each tick,
- * as fast as it goes, which nothing pulls down while it follows.
- */
-private fun follow(bullet: Projectile, box: Box): Vec3 {
-    val p = bullet.position
-    val dx = (box.min[0] + box.max[0]) / 2 - p.x
-    val dy = (box.min[1] + box.max[1]) / 2 - (p.y + bullet.kind.height / 2)
-    val dz = (box.min[2] + box.max[2]) / 2 - p.z
-    val length = sqrt(dx * dx + dy * dy + dz * dz).takeIf { it > 1e-6 } ?: return bullet.velocity
-    val speed = bullet.kind.speed
+/** What a bullet aims at: its target's feet, a player's eyes as their place, and its box's width and height. */
+private class Aim(val at: FloatArray, val width: Float, val height: Float)
+
+private fun aimOf(bullet: Projectile, box: Box, eyes: Map<Long, Vec3>): Aim {
+    val feet = box.bottom()
+    val at = bullet.target?.let(eyes::get) ?: feet
+    return Aim(floatArrayOf(at.x, at.y, at.z), (box.max[0] - box.min[0]).toFloat(), (box.max[1] - box.min[1]).toFloat())
+}
+
+/** The way to the block a face holds: 0 down, 1 up, 2 north, 3 south, 4 west, 5 east. */
+private val FACE_DIRS = arrayOf(intArrayOf(0, -1, 0), intArrayOf(0, 1, 0), intArrayOf(0, 0, -1), intArrayOf(0, 0, 1), intArrayOf(-1, 0, 0), intArrayOf(1, 0, 0))
+
+private fun FlatWorld.airAt(x: Int, y: Int, z: Int) = mobTerrain.block(x, y, z)?.isAir == true
+
+/** The bullet's turn before it moves: towards its course's speed, which grows. */
+private fun steerBullet(bullet: Projectile): Vec3 {
+    val steer = bullet.steer
+    for (i in 0..2) steer[i] = (steer[i] * STEER_GROWTH).coerceIn(-1f, 1f)
     val v = bullet.velocity
-    val x = v.x + (dx / length * speed - v.x) * SHULKER_BULLET_TURN
-    val y = v.y + (dy / length * speed - v.y) * SHULKER_BULLET_TURN
-    val z = v.z + (dz / length * speed - v.z) * SHULKER_BULLET_TURN
-    val now = sqrt(x * x + y * y + z * z).takeIf { it > 1e-6 } ?: return bullet.velocity
-    return Vec3((x / now * speed).toFloat(), (y / now * speed).toFloat(), (z / now * speed).toFloat())
+    return Vec3(v.x + (steer[0] - v.x) * STEER_SHARE, v.y + (steer[1] - v.y) * STEER_SHARE, v.z + (steer[2] - v.z) * STEER_SHARE)
+}
+
+/**
+ * After its move: a new course once this one's ticks run out, the next
+ * block along its axis is solid, or it's level with its target along that
+ * axis. BDS reads the axis as a face there, 0 down to 2 north.
+ */
+private fun FlatWorld.bulletMoved(bullet: Projectile, aim: Aim, random: kotlin.random.Random) {
+    if (bullet.steps > 0 && --bullet.steps == 0) course(bullet, aim, bullet.axis, random)
+    val axis = bullet.axis.takeIf { it >= 0 } ?: return
+    val p = bullet.position
+    val at = intArrayOf(floor(p.x).toInt(), floor(p.y).toInt(), floor(p.z).toInt())
+    val d = FACE_DIRS[axis]
+    if (mobTerrain.block(at[0] + d[0], at[1] + d[1], at[2] + d[2])?.solid != false) {
+        course(bullet, aim, axis, random)
+        return
+    }
+    if (at[axis] == floor(aim.at[axis]).toInt()) course(bullet, aim, axis, random)
+}
+
+/**
+ * ProjectileComponent's choice of course: the middle of the target's block
+ * at half its box's diagonal over it. Further than two blocks off, a step
+ * along an axis other than the last, towards the target into air, one of
+ * those at random, else a random face with air; nearer, straight at it.
+ */
+private fun FlatWorld.course(bullet: Projectile, aim: Aim, last: Int, random: kotlin.random.Random) {
+    val p = floatArrayOf(bullet.position.x, bullet.position.y, bullet.position.z)
+    val half = hypot(aim.width, aim.height) * 0.5f
+    val goal = intArrayOf(floor(aim.at[0]).toInt(), floor(aim.at[1] + half).toInt(), floor(aim.at[2]).toInt())
+    val point = floatArrayOf(goal[0] + 0.5f, goal[1] + half, goal[2] + 0.5f)
+    var face = random.nextInt(6)
+    val far = (0..2).sumOf { ((point[it] - p[it]) * (point[it] - p[it])).toDouble() } >= BULLET_NEAR
+    val heading = if (far) {
+        val at = IntArray(3) { floor(p[it]).toInt() }
+        val picks = mutableListOf<Int>()
+        // Each axis' faces, towards then away from the far end: east and west, up and down, south and north.
+        for ((axis, ahead, back) in listOf(Triple(0, 5, 4), Triple(1, 1, 0), Triple(2, 3, 2))) {
+            if (last == axis || at[axis] == goal[axis]) continue
+            val toward = if (at[axis] < goal[axis]) ahead else back
+            val d = FACE_DIRS[toward]
+            if (airAt(at[0] + d[0], at[1] + d[1], at[2] + d[2])) picks += toward
+        }
+        if (picks.isEmpty()) {
+            for (reroll in 5 downTo 0) {
+                val d = FACE_DIRS[face]
+                if (airAt(at[0] + d[0], at[1] + d[1], at[2] + d[2]) || reroll == 0) break
+                face = random.nextInt(6)
+            }
+        } else {
+            face = picks[random.nextInt(picks.size)]
+        }
+        val d = FACE_DIRS[face]
+        FloatArray(3) { p[it] + d[it] }
+    } else {
+        point
+    }
+    bullet.axis = when (face) {
+        4, 5 -> 0
+        0, 1 -> 1
+        else -> 2
+    }
+    val way = FloatArray(3) { heading[it] - p[it] }
+    val length = sqrt(way.sumOf { (it * it).toDouble() }).toFloat()
+    bullet.steer = if (length == 0f) FloatArray(3) else FloatArray(3) { way[it] / length * BULLET_STEP }
+    bullet.steps = COURSE_TICKS * random.nextInt(COURSE_SPREAD) + COURSE_TICKS
 }
 
 /** Flies a returning [trident] a tick toward [eyes], whoever threw it: it rises toward them, and is drawn their way, the harder for each level of Loyalty. */

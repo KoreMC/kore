@@ -166,9 +166,11 @@ internal fun FlatWorld.shulkerTick(mob: Mob, random: Random, news: MutableList<M
     peek(mob, random, news)
 }
 
-/** It sits in the middle of its block's floor, still. */
+/** It sits in the middle of its block's floor, still, its body never turning, as the game's shulker body control does nothing: only its head looks round. */
 private fun snapShulker(mob: Mob) {
     val shell = mob.shell ?: return
+    mob.mover.yaw = 0f
+    mob.mover.bodyYaw = 0f
     val at = shell.attach
     val to = Vec3(at[0] + 0.5f, at[1].toFloat(), at[2] + 0.5f)
     val v = mob.mover.velocity

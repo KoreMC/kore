@@ -18,13 +18,22 @@ private const val COMMANDS = "Commands"
 val chatLog: Logger = LoggerFactory.getLogger(CHAT)
 val commandLog: Logger = LoggerFactory.getLogger(COMMANDS)
 
-/** Each tag's colour in the console, as a terminal's colour code: the time is grey, highlighted words yellow, and the rest the terminal's own. */
+/**
+ * Each tag's colour in the console, as a terminal's colour code: what's
+ * happening in the game's amethyst, `§u`, and the rest as loud as they
+ * matter. The time is white, what a line says the game's grey, `§7`, and
+ * the words it highlights amethyst.
+ */
 private val TAG_COLOURS = mapOf(
-    "INF" to "94", "WRN" to "93", "ERR" to "1;91", "DBG" to "90",
+    "INF" to rgb(0x9A5CC6), "WRN" to "93", "ERR" to "1;91", "DBG" to "90",
     "CHT" to "92", "CMD" to "95",
 )
-private const val GREY = "90"
-private const val YELLOW = "93"
+private const val WHITE = "97"
+private val MESSAGE = rgb(0xAAAAAA)
+private val HIGHLIGHT = rgb(0x9A5CC6)
+
+/** The terminal's code for a 24-bit [colour]. */
+private fun rgb(colour: Int) = "38;2;${colour shr 16 and 0xFF};${colour shr 8 and 0xFF};${colour and 0xFF}"
 
 /** Words in a message to highlight in the console, in backticks, as in "Type `help` for commands". */
 private val HIGHLIGHTED = Regex("`([^`]+)`")
@@ -81,21 +90,32 @@ private fun ansi(style: String) = "\u001B[${style}m"
  * scrambled text, are left out. Anything coloured goes back to plain at
  * the end, so it doesn't run into the next line.
  */
-fun gameColoured(text: String): String {
+fun gameColoured(text: String, base: String? = null): String {
+    if (base != null) {
+        // In a colour of its own, which each `§r` goes back to, and plain once it ends.
+        val start = ansi(base)
+        val drawn = GAME_CODE.replace(text) { match -> gameCode(match.groupValues[1].lowercase().firstOrNull()).let { if (it == ansi(RESET)) it + start else it } }
+        return start + drawn + ansi(RESET)
+    }
     if ('§' !in text) return text
     var styled = false
     val drawn = GAME_CODE.replace(text) { match ->
         val code = match.groupValues[1].lowercase().firstOrNull()
-        val colour = GAME_COLOURS[code]
-        when {
-            colour != null -> ansi("38;2;${colour shr 16 and 0xFF};${colour shr 8 and 0xFF};${colour and 0xFF}")
-            code == GAME_BOLD -> ansi(BOLD)
-            code == GAME_ITALIC -> ansi(ITALIC)
-            code == GAME_RESET -> ansi(RESET)
-            else -> ""
-        }.also { if (it.isNotEmpty() && code != GAME_RESET) styled = true }
+        gameCode(code).also { if (it.isNotEmpty() && code != GAME_RESET) styled = true }
     }
     return if (styled) drawn + ansi(RESET) else drawn
+}
+
+/** The terminal's code for the game's [code], or nothing for one it has nothing for. */
+private fun gameCode(code: Char?): String {
+    val colour = GAME_COLOURS[code]
+    return when {
+        colour != null -> ansi(rgb(colour))
+        code == GAME_BOLD -> ansi(BOLD)
+        code == GAME_ITALIC -> ansi(ITALIC)
+        code == GAME_RESET -> ansi(RESET)
+        else -> ""
+    }
 }
 
 /** [text] without the game's colour and style codes, as the log file has it. */
@@ -114,19 +134,20 @@ class ColouredTagConverter : ClassicConverter() {
     override fun convert(event: ILoggingEvent): String = tagOf(event).let { coloured(TAG_COLOURS.getValue(it), it) }
 }
 
-/** What it wraps in grey, as the console shows a line's time: `%grey(...)`. */
-class GreyConverter : CompositeConverter<ILoggingEvent>() {
-    override fun transform(event: ILoggingEvent, text: String): String = coloured(GREY, text)
+/** What it wraps in white, as the console shows a line's time: `%white(...)`. */
+class WhiteConverter : CompositeConverter<ILoggingEvent>() {
+    override fun transform(event: ILoggingEvent, text: String): String = coloured(WHITE, text)
 }
 
 /**
- * What a line says, with the words in backticks in yellow, and the game's
- * colours, like a renamed sword's, as the console shows it:
- * `%highlightedMessage`.
+ * What a line says, in the game's grey, with the words in backticks in its
+ * amethyst, and the game's colours, like a renamed sword's, as the console
+ * shows it: `%highlightedMessage`.
  */
 class HighlightedMessageConverter : ClassicConverter() {
     override fun convert(event: ILoggingEvent): String = gameColoured(
-        if (typedByPlayers(event)) event.formattedMessage else HIGHLIGHTED.replace(event.formattedMessage) { coloured(YELLOW, it.groupValues[1]) },
+        if (typedByPlayers(event)) event.formattedMessage else HIGHLIGHTED.replace(event.formattedMessage) { "${ansi(HIGHLIGHT)}${it.groupValues[1]}${ansi(MESSAGE)}" },
+        base = MESSAGE,
     )
 }
 

@@ -777,6 +777,9 @@ class PlayersTest {
         world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 99, Vec3(3.5f, -62.5f, 0.5f), Vec3(1.6f, 0f, 0f))
         repeat(3) { players.flyProjectiles(game) }
         assertEquals(14f, alex.session.vitals.health)
+        // Its blast throws him back, the last push he's given, as its impact has none of its own.
+        val pushed = motionsOf(alex.received(), 2).last()
+        assertTrue(pushed.x > 0.2f, "blown east: $pushed")
         // One that hits Steve, beside him, blows up, which hurts him too.
         repeat(20) { alex.session.tickHealth() }
         alex.session.vitals.health = 20f
