@@ -3524,7 +3524,7 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen:
     tickLeads(players, Minds(mobTerrain, mobFinder, GoalWorld(players), random), items, random)
     val darkness = skyDarkening()
     flockTick(random)
-    val minds = Minds(mobTerrain, mobFinder, GoalWorld(players, mobs.map { it.kin() }, ++mobTicks, skyDarkness = darkness, mobGriefing = rules.mobGriefing, thundering = weather.thundering, raining = weather.raining), random)
+    val minds = Minds(mobTerrain, mobFinder, GoalWorld(players, mobs.map { it.kin() }, ++mobTicks, skyDarkness = darkness, mobGriefing = rules.mobGriefing, thundering = weather.thundering, raining = weather.raining, peaceful = difficulty == Difficulty.PEACEFUL), random)
     val day = (time % DAY_TICKS) !in NIGHT
     val others: (Long) -> Mob? = ::mobWith
     for (mob in mobs.toList()) {

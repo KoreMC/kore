@@ -324,6 +324,25 @@ class NetherMobsTest {
     }
 
     @Test
+    fun `on peaceful a hoglin leaves a player be, even one who hurts it`() {
+        val nether = FlatWorld(vanillaData.blocks, listOf(block("minecraft:netherrack")), dimension = Dimension.NETHER)
+        nether.entities = vanillaData.entities
+        nether.loot = vanillaData.loot
+        nether.difficulty = org.koremc.protocol.Difficulty.PEACEFUL
+        val floor = MIN_Y + 1f
+        val hoglin = nether.spawnMob(MobKind.HOGLIN, Vec3(0.5f, floor, 0.5f), random = Random(1))
+        hoglin.runEvent("spawn_adult")
+        val player = Seen(1001, floatArrayOf(3.5f, floor, 0.5f))
+        hoglin.hurt(1f, mutableListOf(), byPlayer = true, attacker = 1001)
+        for (t in 0 until 200) {
+            val news = nether.tickMobs(items, Random(t), listOf(player))
+            assertTrue(news.none { it.hit == 1001L }, "it went for them")
+            assertEquals(null, hoglin.brain.target, "it took them as its target")
+        }
+        assertTrue(hoglin in nether.mobs, "peaceful leaves it")
+    }
+
+    @Test
     fun `a zoglin attacks a player`() {
         val zoglin = world.spawnMob(MobKind.ZOGLIN, Vec3(0.5f, ground, 0.5f), random = Random(1))
         val player = Seen(1001, floatArrayOf(4.5f, ground, 0.5f))

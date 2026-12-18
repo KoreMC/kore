@@ -224,6 +224,8 @@ class GoalWorld(
     val thundering: Boolean = false,
     /** It's raining, which keeps villagers from working out in it. */
     val raining: Boolean = false,
+    /** The world's on peaceful, where a hoglin leaves players be. */
+    val peaceful: Boolean = false,
 ) {
     fun find(id: Long): Seen? = players.firstOrNull { it.id == id } ?: kin.firstOrNull { it.id == id }?.seen()
     fun kin(id: Long): Kin? = kin.firstOrNull { it.id == id }

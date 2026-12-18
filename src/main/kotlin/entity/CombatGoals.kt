@@ -14,8 +14,14 @@ private fun targetTypes(v: JsonElement?) = v.at("entity_types").objects().map { 
 /** Whether [seen] may be a mob's target at all: alive, seen, and not in creative. */
 internal fun targetable(seen: Seen) = seen.visible && seen.health > 0 && !seen.creative
 
+/** The mobs that leave players be on peaceful, though their files would have them attack: a hoglin, as the game fixed (MCPE-71939). */
+private val SPARE_ON_PEACEFUL = setOf("minecraft:hoglin")
+
+/** Whether [seen] is a player this mob leaves be, it being one that spares them on peaceful, and the world peaceful. */
+internal fun GoalMob.spares(cx: GoalContext, seen: Seen) = cx.world.peaceful && identifier in SPARE_ON_PEACEFUL && cx.world.players.any { it.id == seen.id }
+
 /** Who a mob's target is now, as the world sees them, if they're still there to target. */
-internal fun GoalMob.targetSeen(cx: GoalContext) = brain.target?.let(cx.world::find)?.takeIf(::targetable)
+internal fun GoalMob.targetSeen(cx: GoalContext) = brain.target?.let(cx.world::find)?.takeIf { targetable(it) && !spares(cx, it) }
 
 /**
  * `behavior.nearest_attackable_target`, after Basalt and the game's: now
@@ -40,7 +46,7 @@ class NearestAttackableTargetGoal(v: JsonElement?) : Goal(0) {
         val at = mob.mover.position
         // Players and the other mobs alike, as Basalt's candidates: a golem's monsters, a zombie's golems.
         val mobs = cx.world.kin.asSequence().filter { it.alive && it.id != mob.id }.map { it.seen() }
-        return (cx.world.players.asSequence().filter(::targetable) + mobs).mapNotNull { seen ->
+        return (cx.world.players.asSequence().filter { targetable(it) && !mob.spares(cx, it) } + mobs).mapNotNull { seen ->
             val type = types.firstOrNull { type -> type.filters?.let { mob.passesWith(it, seen) } != false } ?: return@mapNotNull null
             val r = reach(type)
             if (dist2(at, seen.feet) > r * r) return@mapNotNull null
@@ -95,7 +101,7 @@ class HurtByTargetGoal(v: JsonElement?) : Goal(0) {
     override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
         val (by, at) = mob.brain.hurtBy ?: return false
         if (at == answered) return false
-        val seen = (cx.world.players.find { it.id == by }?.takeIf(::targetable) ?: cx.world.kin(by)?.takeIf { it.alive }?.seen()) ?: return false
+        val seen = (cx.world.players.find { it.id == by }?.takeIf { targetable(it) && !mob.spares(cx, it) } ?: cx.world.kin(by)?.takeIf { it.alive }?.seen()) ?: return false
         if (types.isNotEmpty() && types.none { type -> type.filters?.let { mob.passesWith(it, seen) } != false }) return false
         answered = at
         mob.brain.target = seen.id
