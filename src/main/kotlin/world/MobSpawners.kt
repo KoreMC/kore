@@ -227,11 +227,11 @@ private fun FlatWorld.spawnerSpot(pos: BlockPos, range: Int, random: Random): Ve
  */
 private fun FlatWorld.spawnerCheck(kind: MobKind, at: Vec3, random: Random): Boolean {
     val bare = kind.entity.removePrefix("minecraft:")
-    if (bare in ALWAYS_SPAWN) return true
-    if (kind == MobKind.SLIME && random.nextInt(4) != 1) return false
     val definition = mobDefinition(kind)
     val monster = definition.spawnCategory == "monster"
-    if (monster && difficulty == Difficulty.PEACEFUL) return false
+    if ((monster || definition.hostile) && difficulty == Difficulty.PEACEFUL) return false
+    if (bare in ALWAYS_SPAWN) return true
+    if (kind == MobKind.SLIME && random.nextInt(4) != 1) return false
     val feet = at.toBlockPos()
     if (monster && bare !in ALWAYS_DARK && (blockLightAt(feet) != 0 || internalLightAt(feet) > SPAWNER_MONSTER_LIGHT)) return false
     val fireImmune = definition.traits(EntityState(definition)).fireImmune

@@ -122,6 +122,17 @@ data class EntityDefinition(
     /** `description.scripts.animate`: the animations an entity of the kind plays, by short name, each with its condition. */
     val animate: List<Pair<String, Molang?>> = emptyList(),
 ) {
+    /**
+     * Whether it's a monster, which peaceful keeps out: `monster` is among
+     * its families, those every entity of the kind has or those a group
+     * gives, as a zombie villager's come with its age.
+     */
+    val hostile: Boolean by lazy {
+        (listOf(components) + groups.map { it.second }).any { group ->
+            group.any { (name, value) -> name == "minecraft:type_family" && "monster" in value.obj?.get("family").strings() }
+        }
+    }
+
     private val groupIndex = groups.withIndex().associate { (i, group) -> group.first to i }
     private val eventIndex = events.toMap()
     private val propertyIndex = properties.withIndex().associate { (i, property) -> property.name to i }

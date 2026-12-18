@@ -2411,6 +2411,19 @@ class Mob(
     /** Where it can be hit. */
     internal val box get() = Box.of(position, width, height)
 
+    /**
+     * What a projectile hits of it: its file's custom hit box, which the
+     * client hits it by too, as a hoglin's wider and taller one, or else its
+     * own box. The game's mobs have one hit box at most.
+     */
+    internal val hitBox: Box get() {
+        val hit = traits.hitBoxes.firstOrNull() ?: return box
+        return Box(
+            doubleArrayOf((position.x + hit.min[0]).toDouble(), (position.y + hit.min[1]).toDouble(), (position.z + hit.min[2]).toDouble()),
+            doubleArrayOf((position.x + hit.max[0]).toDouble(), (position.y + hit.max[1]).toDouble(), (position.z + hit.max[2]).toDouble()),
+        )
+    }
+
     /** Whether the sheep's wool can be sheared, the cow milked, or it bred: only grown ones. */
     val grown get() = !baby
 
@@ -3527,6 +3540,11 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen:
         if (!mob.picksUpRolled && mob.traits.behaviors.any { it.name == "pickup_items" }) {
             mob.picksUpLoot = org.koremc.entity.regional(difficulty.ordinal, time) * PICKUP_LOOT_CHANCE > random.nextFloat()
             mob.picksUpRolled = true
+        }
+        // Peaceful takes monsters away at once, however they came: a hoglin turned zoglin, or one there before.
+        if (difficulty == Difficulty.PEACEFUL && "monster" in mob.traits.families && !mob.dead) {
+            removeMob(mob.id)
+            continue
         }
         if (despawned(mob, players, random)) {
             removeMob(mob.id)

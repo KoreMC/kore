@@ -267,6 +267,9 @@ data class Peek(val onOpen: Trigger?, val onClose: Trigger?, val onTargetOpen: T
 /** `minecraft:area_attack`: how far past its box it reaches, the ticks before it hurts the same one again, and whom. */
 data class AreaAttack(val range: Float, val cooldown: Int, val filter: Filter?)
 
+/** One of `minecraft:custom_hit_test`'s boxes: its low and high corners and its pivot, about the mob's position. */
+class HitBox(val min: FloatArray, val max: FloatArray, val pivot: FloatArray)
+
 /** One of `minecraft:shooter`'s `projectiles`: what it shoots when its [chance] comes up and its filters pass with the target as the other, and whether it forgets the target after, as a witch healing a raider does. */
 data class ShooterChoice(val def: String, val aux: Int, val chance: Float, val filters: Filter?, val loseTarget: Boolean)
 
@@ -504,6 +507,8 @@ data class Traits(
     val lookedAt: LookedAt? = null,
     /** `minecraft:area_attack`: who it hurts by touching them, as a slime does. */
     val areaAttack: AreaAttack? = null,
+    /** `minecraft:custom_hit_test`: the boxes it's hit by in place of its own, about its position, as a hoglin's. */
+    val hitBoxes: List<HitBox> = emptyList(),
     /** `minecraft:reflect_projectiles`: what it turns back when shot, as a breeze does. */
     val reflect: Reflect? = null,
     /** `minecraft:peek`: the events of a shulker's shell opening, closing, and opening wide for a target. */
@@ -704,6 +709,16 @@ data class Traits(
                         l["search_radius"].float(10f), (l["min_looked_at_duration"].float(0f) * 20).toInt(), l["looked_at_cooldown"].range(0f to 0f),
                         l["field_of_view"].float(26f), l["scale_fov_by_distance"].boolean(true), l["set_target"].text ?: "once_and_stop_scanning",
                         Filter.of(l["filters"]), Trigger.parse(l["looked_at_event"]), Trigger.parse(l["not_looked_at_event"]),
+                    )
+                },
+                hitBoxes = get("minecraft:custom_hit_test")?.obj?.get("hitboxes").objects().map { h ->
+                    val half = maxOf(h["width"].float(0f), 0f) / 2
+                    val up = maxOf(h["height"].float(0f), 0f) / 2
+                    val pivot = (h["pivot"] as? kotlinx.serialization.json.JsonArray)?.takeIf { it.size == 3 }?.map { it.float(0f) } ?: listOf(0f, 0f, 0f)
+                    HitBox(
+                        floatArrayOf(pivot[0] - half, pivot[1] - up, pivot[2] - half),
+                        floatArrayOf(pivot[0] + half, pivot[1] + up, pivot[2] + half),
+                        pivot.toFloatArray(),
                     )
                 },
                 areaAttack = get("minecraft:area_attack")?.obj?.let { a ->

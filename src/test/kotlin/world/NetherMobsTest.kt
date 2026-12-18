@@ -290,6 +290,40 @@ class NetherMobsTest {
     }
 
     @Test
+    fun `peaceful takes monsters away and leaves the rest`() {
+        val zoglin = world.spawnMob(MobKind.ZOGLIN, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        val cube = world.spawnMob(MobKind.MAGMA_CUBE, Vec3(5.5f, ground, 0.5f), random = Random(1))
+        val hoglin = world.spawnMob(MobKind.HOGLIN, Vec3(10.5f, ground, 0.5f), random = Random(1))
+        assertTrue(world.mobDefinition(MobKind.ZOGLIN).hostile && world.mobDefinition(MobKind.ZOMBIE_VILLAGER).hostile)
+        assertFalse(world.mobDefinition(MobKind.HOGLIN).hostile || world.mobDefinition(MobKind.STRIDER).hostile)
+        world.difficulty = org.koremc.protocol.Difficulty.PEACEFUL
+        tick()
+        assertEquals(listOf(hoglin), world.mobs.toList(), "${zoglin.kind} and ${cube.kind} went")
+    }
+
+    @Test
+    fun `a hoglin is hit by its wider, taller hit box, which its client is told of`() {
+        val hoglin = world.spawnMob(MobKind.HOGLIN, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        hoglin.runEvent("spawn_adult")
+        val box = hoglin.hitBox
+        assertEquals(-0.5, box.min[0], 1e-4)
+        assertEquals((ground + 0.125).toDouble(), box.min[1], 1e-4)
+        assertEquals(1.5, box.max[0], 1e-4)
+        assertEquals((ground + 1.875).toDouble(), box.max[1], 1e-4)
+        val data = org.koremc.hitBoxesOf(hoglin)
+        assertNotNull(data)
+        val boxes = data.value.getList("Hitboxes", org.cloudburstmc.nbt.NbtType.COMPOUND)
+        assertEquals(1, boxes.size)
+        assertEquals(2f, boxes[0].getFloat("MaxX") - boxes[0].getFloat("MinX"), 1e-4f)
+        assertEquals(1f, boxes[0].getFloat("PivotY"), 1e-4f)
+        // An arrow passing just over its body box, but through its hit box, hits it.
+        world.spawnProjectile(ProjectileKind.ARROW, thrower = 99, Vec3(-3.5f, ground + 1.6f, 0.5f), Vec3(1f, 0f, 0f), ArrowShot(2f))
+        val hits = (0 until 10).flatMap { world.tickProjectiles(mapOf(hoglin.id to hoglin.hitBox)) }
+        assertTrue(hits.any { it is ProjectileHit.Entity && it.entityId == hoglin.id }, "$hits")
+        assertTrue(hoglin.box.max[1] < ground + 1.6f, "over its own box")
+    }
+
+    @Test
     fun `a zoglin attacks a player`() {
         val zoglin = world.spawnMob(MobKind.ZOGLIN, Vec3(0.5f, ground, 0.5f), random = Random(1))
         val player = Seen(1001, floatArrayOf(4.5f, ground, 0.5f))

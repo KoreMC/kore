@@ -1368,6 +1368,24 @@ class CommandsTest {
     }
 
     @Test
+    fun `summon makes no monster on peaceful, but other mobs, and monsters on any other difficulty`() {
+        org.koremc.registry.assumeGameData()
+        world.entities = org.koremc.registry.vanillaData.entities
+        val (steve, _) = steveAndAlex()
+        world.difficulty = Difficulty.PEACEFUL
+        steve.runs("/summon zoglin")
+        assertEquals(listOf(CommandMessage("commands.summon.failed", false, emptyList())), steve.output())
+        steve.runs("/summon zombie_villager")
+        assertEquals(listOf(CommandMessage("commands.summon.failed", false, emptyList())), steve.output())
+        assertTrue(world.mobs.isEmpty())
+        steve.runs("/summon pig")
+        assertEquals(listOf(CommandMessage("commands.summon.success", true, emptyList())), steve.output())
+        world.difficulty = Difficulty.EASY
+        steve.runs("/summon zoglin")
+        assertEquals(listOf(CommandMessage("commands.summon.success", true, emptyList())), steve.output())
+    }
+
+    @Test
     fun `setworldspawn moves the world's spawn, and spawnpoint sets where players respawn, which clearspawnpoint takes away`() {
         val (steve, alex) = steveAndAlex()
         alex.received()

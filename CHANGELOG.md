@@ -17,6 +17,9 @@ Each release, newest first, with the client version it's for. What's done since 
 - Hoglins, zoglins, striders and magma cubes
 - The Nether spawns by its biome: magma cubes, hoglins in the crimson forest, and striders on lava
 - Fire immune mobs no longer burn in fire or lava
+- Hoglins and zoglins are hit by their own wider, taller hit boxes
+- Saddling a strider no longer gets the player on it in the same click
+- Monsters can't be summoned or hatched from eggs on peaceful, and peaceful takes away those already there
 - The log ends a stop with saving the world, then the server stopped
 - The console log shows the values it names in the game's amethyst and words to type in yellow
 - A player who dies burning no longer burns on as a small flame

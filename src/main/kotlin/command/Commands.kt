@@ -38,6 +38,7 @@ import org.koremc.registry.englishName
 import org.koremc.registry.translatedName
 import org.koremc.registry.withEnchantments
 import org.koremc.showAround
+import org.koremc.world.mobDefinition
 import org.koremc.world.ARMOR_STAND
 import org.koremc.world.STAND_HALF_WIDTH
 import org.koremc.world.STAND_HEIGHT
@@ -1077,12 +1078,14 @@ class Commands(
         success("commands.difficulty.success", "%options.difficulty.${difficulty.name.lowercase()}")
     }
 
-    /** Makes a mob of a kind Kore has at a point, or where the command runs, unless mobs are switched off. */
+    /** Makes a mob of a kind Kore has at a point, or where the command runs, unless mobs are switched off or it's a monster on peaceful. */
     private fun summon() = command("summon", GAME_DIRECTORS, cheat = true) {
         // A spawn event, as `minecraft:become_brown_adult` for a mooshroom, runs from its entity file once it's spawned.
         overload(required("entityType", entityTypes), optional("spawnPos", PositionType), optional("spawnEvent", StringType)) {
             val kind = MobKind.named("minecraft:" + string("entityType").removePrefix("minecraft:"))
             if (kind == null || !world.features.mobs) fail("commands.summon.failed")
+            // Peaceful keeps monsters out, as the game's summon does.
+            if (world.difficulty == Difficulty.PEACEFUL && world.mobDefinition(kind).hostile) fail("commands.summon.failed")
             val at = if (has("spawnPos")) point("spawnPos") else source.origin
             if (at.y < MIN_Y || at.y > MAX_Y + 1) fail("commands.summon.outOfWorld")
             val mob = world.spawnMob(kind, at, random = game.random)

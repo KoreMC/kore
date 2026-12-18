@@ -1,5 +1,6 @@
 package org.koremc
 
+import org.koremc.world.mobDefinition
 import org.koremc.world.anchorRespawn
 import org.koremc.world.AnchorRespawn
 import org.koremc.protocol.PlayerActionAck
@@ -7780,6 +7781,7 @@ class Session(
                 viewers().forEach { it.showSwing(entityId, INTERACT_SWING) }
             }
             interactByFile(mob, sounds) -> {
+                usedOn = mob.id to world.mobTicks
                 // The client leaves a use its file gives to Kore, and doesn't swing for it, so Kore swings the player's arm, for them and everyone around.
                 send(Animate(Animate.SWING_ARM, entityId, swingSource = INTERACT_SWING))
                 viewers().forEach { it.showSwing(entityId, INTERACT_SWING) }
@@ -7841,6 +7843,8 @@ class Session(
             } == true -> {}
             // A trader opens its window to one not crouching.
             openTrade(mob) -> return
+            // A use straight after its file's, as the client sends holding the button, doesn't also get on: a strider's saddled, then ridden by another click.
+            usedOn?.takeIf { it.first == mob.id && world.mobTicks - it.second < MOUNT_AFTER_USE }?.let { usedOn = mob.id to world.mobTicks } != null -> return
             mount(mob) -> sounds += MOUNT
             // Its owner sits it down, or stands it up.
             mob.sitFor(entityId) -> {}
@@ -7888,6 +7892,9 @@ class Session(
      * reach of it are tied there, to a knot, one already there or a new one.
      * Returns whether any were.
      */
+    /** The mob the player last used something on by its file, as a saddle, and when, by the mobs' tick. */
+    private var usedOn: Pair<Long, Long>? = null
+
     /** When the player last took leads off a knot, by the mobs' tick. */
     private var untiedAt = Long.MIN_VALUE / 2
 
@@ -8023,6 +8030,8 @@ class Session(
     private fun useSpawnEgg(use: ItemUse, face: Face, kind: MobKind) {
         // Only the first click: the client tries again every frame the button's held.
         if (use.repeated || !world.features.mobs || !inReach(use.position)) return
+        // A monster's egg makes nothing on peaceful, as the game's, and isn't used up.
+        if (world.difficulty == Difficulty.PEACEFUL && world.mobDefinition(kind).hostile && world.stateAt(use.position)?.name != MOB_SPAWNER) return
         // Only survival and creative players hatch eggs, as in BDS, whatever CanPlaceOn says.
         if (gameMode != GameMode.SURVIVAL && gameMode != GameMode.CREATIVE) return
         // A monster spawner clicked spawns that mob from now on, as BDS's does, in survival too.
@@ -9227,7 +9236,7 @@ internal fun Collection<Session>.flyProjectiles(game: GameData) {
     val players = filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }
     val mobs = if (game.world.features.mobs) game.world.mobs.filter { !it.dead } else emptyList()
     // Boats and minecarts are hit too, as anything pickable is on BDS.
-    val targets = players.associate { it.entityId to it.hitbox } + mobs.associate { it.id to it.box } + game.world.vehicleBoxes()
+    val targets = players.associate { it.entityId to it.hitbox } + mobs.associate { it.id to it.hitBox } + game.world.vehicleBoxes()
     val hits = game.world.tickProjectiles(targets, players.associate { it.entityId to it.position }, game.world.primedTnt.associate { it.id to it.box }, game.world.carriers(), game.random)
     // A trident setting off back to whoever threw it calls out.
     for (trident in game.world.projectiles.filter { it.setOffBack }) showAround(listOf(trident.position.toBlockPos() to LevelSoundEvent(LevelSoundEvent.TRIDENT_RETURN, trident.position, -1)))
@@ -9636,7 +9645,20 @@ internal fun mobExtra(mob: Mob): List<DataItem> {
             BlockPosItem(ActorDataId.SHULKER_ATTACH_POS, BlockPos(it.attach[0], it.attach[1], it.attach[2])),
         )
     }.orEmpty()
-    return listOfNotNull(horse, target, effects, carried, slime, colour2, owner, horns, name, skin, charge) + container + strength + trading + shell
+    return listOfNotNull(horse, target, effects, carried, slime, colour2, owner, horns, name, skin, charge, hitBoxesOf(mob)) + container + strength + trading + shell
+}
+
+/** [mob]'s custom hit boxes, as the client hits it by them, if its file gives any. */
+internal fun hitBoxesOf(mob: Mob): NbtItem? {
+    if (mob.traits.hitBoxes.isEmpty()) return null
+    val boxes = mob.traits.hitBoxes.map { box ->
+        NbtMap.builder()
+            .putFloat("MinX", box.min[0]).putFloat("MinY", box.min[1]).putFloat("MinZ", box.min[2])
+            .putFloat("MaxX", box.max[0]).putFloat("MaxY", box.max[1]).putFloat("MaxZ", box.max[2])
+            .putFloat("PivotX", box.pivot[0]).putFloat("PivotY", box.pivot[1]).putFloat("PivotZ", box.pivot[2])
+            .build()
+    }
+    return NbtItem(ActorDataId.HITBOX, NbtMap.builder().putList("Hitboxes", NbtType.COMPOUND, boxes).build())
 }
 
 /** What those around see and hear of [news]: each sound as the mob's kind makes it, from its eyes, and its flinch, fall or hearts. */
@@ -10171,6 +10193,9 @@ private const val KNOT_REACH = 6f
 
 /** How long after taking leads off a knot a fence click doesn't tie them back, in ticks. */
 private const val RETIE_WAIT = 10
+
+/** How long after a use its file gives a mob, as a saddle, another doesn't get on it, in ticks: the client sends uses again while the button's held. */
+private const val MOUNT_AFTER_USE = 10
 
 /** One in this many places a blast that sets fires empties catches fire. */
 private const val EXPLOSION_FIRE_ODDS = 3

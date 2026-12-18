@@ -142,6 +142,7 @@ private const val MACE = 6
 /** The network IDs of the snowball and ender pearl the tests throw, and the bow and arrows they shoot. */
 private const val SNOWBALL = 7
 private const val FISHING_ROD_ID = 41
+private const val SADDLE = 42
 private const val ENDER_PEARL = 8
 private const val BOW = 9
 private const val ARROW = 10
@@ -193,6 +194,7 @@ class PlayersTest {
     private val bucket = ItemDefinition("minecraft:bucket", BUCKET, componentBased = false, ItemVersion.NONE, maxStackSize = 16)
     private val milkBucket = ItemDefinition("minecraft:milk_bucket", MILK_BUCKET, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
     private val wheat = ItemDefinition("minecraft:wheat", WHEAT, componentBased = false, ItemVersion.NONE)
+    private val saddle = ItemDefinition("minecraft:saddle", SADDLE, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
 
     /** Chance that always rolls the most it can: rockets fly their longest before they burst, so tests know where. */
     private val longestRolls = object : Random() {
@@ -208,7 +210,7 @@ class PlayersTest {
     private var lastSave: NbtMap? = null
     private val game = GameData(
         world, emptyList(), org.koremc.protocol.BlockDefinitions(emptyList()), creative, emptyMap(), Drops(emptyList(), creative, palette),
-        items = ItemStacks(listOf(helmet, chestplate, shield, sword, axe, mace, snowball, rod, enderPearl, bow, arrow, crossbow, trident, windCharge, splashPotion, lingeringPotion, firework, bucket, milkBucket, wheat),
+        items = ItemStacks(listOf(helmet, chestplate, shield, sword, axe, mace, snowball, rod, enderPearl, bow, arrow, crossbow, trident, windCharge, splashPotion, lingeringPotion, firework, bucket, milkBucket, wheat, saddle),
             creative, palette,
         ),
         players = object : PlayerSaves {
@@ -410,6 +412,26 @@ class PlayersTest {
         // Fed again, it's still in love, and eats nothing.
         steve.usesOn(cow.id, held = WHEAT, slot = 2)
         assertEquals(1, steve.session.heldStack?.count)
+    }
+
+    @Test
+    fun `a saddle put on a strider doesn't also get the player on it, but another use does`() {
+        world.entities = vanillaData.entities
+        val steve = Client(1, "Steve", "1111")
+        val strider = world.spawnMob(MobKind.STRIDER, Vec3(1.5f, -63f, 0.5f), random = game.random)
+        strider.runEvent("spawn_adult")
+        tick()
+        clients.forEach { it.session.syncMobs() }
+        steve.session.give(ItemStack(saddle))
+        steve.usesOn(strider.id, held = SADDLE)
+        assertTrue(strider.traits.flag(8), "saddled")
+        assertNull(steve.session.riding, "not on it yet")
+        // Held, the client sends the use again: still not on it.
+        steve.usesOn(strider.id, held = 0)
+        assertNull(steve.session.riding)
+        repeat(20) { clients.map { it.session }.tickMobs(game) }
+        steve.usesOn(strider.id, held = 0)
+        assertEquals(strider.id, steve.session.riding, "a fresh use gets on")
     }
 
     @Test

@@ -52,6 +52,8 @@ enum class ActorDataId(val id: Int) {
     CARRY_BLOCK(23),
     /** A slime's jump state: 0 until it first leaves the ground, then 2 in the air and 1 landed, which its squish and splat show by. */
     SLIME_JUMP(24),
+    /** A mob's custom hit boxes, which the client hits it by: a compound of `Hitboxes`, each box's corners and pivot about the mob. */
+    HITBOX(118),
     /** Who holds an actor's lead, by their entity ID, -1 for nobody. */
     LEASH_HOLDER(37),
     /** The colour of the particles an area effect cloud gives off, as ARGB, and whether they're as faint as a beacon's, as a byte. */
