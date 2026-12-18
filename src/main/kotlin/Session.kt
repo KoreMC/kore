@@ -7640,7 +7640,7 @@ class Session(
             return
         }
         if (!projectile.deflectable) return
-        // A wind charge and a ghast's fireball fly back a block a tick, the fireball gaining speed again; a blaze's as fast as it came.
+        // A wind charge and a ghast's fireball fly back a block a tick, the fireball no faster after; a blaze's as fast as it came.
         val look = lookVector(yaw, pitch)
         val speed = if (projectile.kind.windCharge || projectile.kind.acceleration > 0f) 1f else projectile.kind.speed
         projectile.deflect(entityId, Vec3(look.x * speed, look.y * speed, look.z * speed))
@@ -9354,7 +9354,8 @@ private fun Collection<Session>.landShot(hit: ProjectileHit, target: Session?, m
 
 /**
  * [mob] hit by what a mob, [shooter], shot, [shot], or a player turned
- * back, [thrower]: it hurts it as hard as it hits, and knocks it back,
+ * back, [thrower]: it hurts it as hard as it hits, a ghast its own
+ * fireball turned back by a player to death, and knocks it back,
  * but for llama spit, unless it shrugs it off; a blaze's fireball sets it
  * alight, unless fire can't hurt it, a shulker's bullet lifts it, and a
  * wither's skull withers it. Whoever's to blame is the one it turns on.
@@ -9365,8 +9366,10 @@ private fun Collection<Session>.shotMob(shot: Projectile, mob: Mob, thrower: Ses
     val news = mutableListOf<MobNews>()
     val flew = shot.velocity
     val fresh = !mob.inGrace
-    if (kind.impact > 0f) {
-        if (!mob.hurt(kind.impact, news, byPlayer = thrower != null, attacker = thrower?.entityId ?: shooter?.id, cause = "projectile")) return showMobNews(news)
+    // A ghast's own fireball, turned back at it by a player, kills it outright.
+    val impact = if (kind == ProjectileKind.FIREBALL && mob.kind == MobKind.GHAST && thrower != null) RETURNED_FIREBALL_DAMAGE else kind.impact
+    if (impact > 0f) {
+        if (!mob.hurt(impact, news, byPlayer = thrower != null, attacker = thrower?.entityId ?: shooter?.id, cause = "projectile")) return showMobNews(news)
         if (fresh && kind != ProjectileKind.LLAMA_SPIT) mob.knockBack(Vec3(mob.position.x - flew.x, mob.position.y, mob.position.z - flew.z))
     }
     when {
@@ -9390,6 +9393,9 @@ private fun witherTicks(difficulty: Difficulty): Int? = when (difficulty) {
 
 /** The crit sparks a struck shulker bullet shows going, as BDS sends them. */
 private const val BULLET_CRITS = 15
+
+/** What a ghast's fireball a player turned back does to a ghast it hits: enough to kill it outright, as the game's Return to Sender has it. */
+private const val RETURNED_FIREBALL_DAMAGE = 1000f
 
 /** How long a blaze's fireball sets alight whoever it hits, in ticks, and how long a shulker's bullet lifts them. */
 private const val SHOT_FIRE_TICKS = 100

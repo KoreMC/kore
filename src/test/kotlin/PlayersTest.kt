@@ -815,6 +815,21 @@ class PlayersTest {
     }
 
     @Test
+    fun `a ghast's fireball a player turned back kills a ghast outright, but a ghast's own doesn't`() {
+        Client(1, "Steve", "1111")
+        tick()
+        val players = clients.map { it.session }
+        val ghast = world.spawnMob(MobKind.GHAST, Vec3(10.5f, -55f, 0.5f))
+        world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 99, Vec3(6.5f, -53f, 0.5f), Vec3(1f, 0f, 0f))
+        repeat(5) { players.flyProjectiles(game) }
+        assertFalse(ghast.dead, "another ghast's doesn't")
+        val other = world.spawnMob(MobKind.GHAST, Vec3(10.5f, -55f, 20.5f))
+        world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 1, Vec3(6.5f, -53f, 20.5f), Vec3(1f, 0f, 0f))
+        repeat(5) { players.flyProjectiles(game) }
+        assertTrue(other.dead, "one turned back by a player does")
+    }
+
+    @Test
     fun `a swing through a ghast's fireball turns it back though the client didn't say it hit it, and one well off it doesn't`() {
         val steve = Client(1, "Steve", "1111")
         tick()

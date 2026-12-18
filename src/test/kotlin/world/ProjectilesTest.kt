@@ -216,6 +216,8 @@ class ProjectilesTest {
         repeat(20) { assertTrue(world.tickProjectiles(mapOf(7L to ghast)).isEmpty(), "it passed out of the ghast") }
         assertTrue(fireball in world.projectiles)
         fireball.deflect(1, Vec3(-1f, 0f, 0f))
+        world.tickProjectiles(emptyMap())
+        assertEquals(Vec3(-1f, 0f, 0f), fireball.velocity, "turned back, it gains no speed")
         val hits = (0 until 20).flatMap { world.tickProjectiles(mapOf(7L to ghast)) }
         assertEquals(7L, assertIs<ProjectileHit.Entity>(hits.first()).entityId)
     }

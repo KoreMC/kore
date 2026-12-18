@@ -327,6 +327,13 @@ class Projectile(
         private set
     var thrownAt = 0
         private set
+    /** Whether it keeps the speed it has, as a ghast's fireball does once it's turned back, rather than gaining. */
+    internal var steady = false
+        private set
+
+    /** Whether it gains speed along its way now: a ghast's fireball, till it's turned back. */
+    internal val accelerates get() = kind.acceleration > 0f && !steady
+
     /** Whether it has left whoever threw it, its path grown by a block clear of them, after which it can hit them, as BDS's HasLeftOwner. */
     internal var leftThrower = false
 
@@ -467,6 +474,7 @@ class Projectile(
         var v = velocity
         repeat(ticks) {
             x += v.x; y += v.y; z += v.z
+            if (steady) return@repeat
             val length = kotlin.math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
             val gain = if (length > 0f) kind.acceleration / length else 0f
             val keep = (1 - kind.drag).toFloat()
@@ -478,6 +486,7 @@ class Projectile(
     fun deflect(by: Long, velocity: Vec3) {
         thrower = by
         this.velocity = velocity
+        steady = true
         thrownAt = age
         leftThrower = false
     }
@@ -610,6 +619,9 @@ internal fun FlatWorld.tickProjectiles(
             val aim = aimOf(projectile, followed, eyes)
             if (projectile.axis < 0) course(projectile, aim, -1, random)
             steerBullet(projectile)
+        } else if (projectile.steady) {
+            // Turned back, it keeps along at the speed it was hit to, as Bedrock's does.
+            v
         } else if (kind.acceleration > 0f) {
             // A ghast's fireball gains speed along its way each tick and keeps 95% of it, from 0.1 up to near 1.9, as Java's does.
             val length = kotlin.math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
@@ -621,7 +633,7 @@ internal fun FlatWorld.tickProjectiles(
         }
         val from = projectile.position
         // A ghast's fireball moves at the speed it had, then gains, as Java's does: its first move is its launch.
-        val step = if (kind.acceleration > 0f) v else velocity
+        val step = if (projectile.accelerates) v else velocity
         val to = Vec3(from.x + step.x, from.y + step.y, from.z + step.z)
         if (kind == ProjectileKind.FIREWORK) {
             flyRocket(projectile, velocity, hits)
