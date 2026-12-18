@@ -111,6 +111,21 @@ internal fun FlatWorld.mobHitsMob(attacker: Mob, victim: Mob, random: kotlin.ran
     if (rules != null) victim.pushed(attacker.position, HitPush(rules.first, rules.second)) else victim.knockBack(attacker.position)
 }
 
+/** [attacker]'s spear charge hitting [victim]: thrown off what it rides if fast enough, then its attack and the closing speed's damage, and its push, as the charge's conditions held. */
+internal fun FlatWorld.mobSpearsMob(attacker: Mob, victim: Mob, hit: org.koremc.entity.KineticOutcome, news: MutableList<MobNews>) {
+    if (victim.dead) return
+    if (hit.dismount) victim.vehicleId?.let(::mobWith)?.seats?.remove(victim.id)
+    val fresh = !victim.inGrace
+    val bonus = hit.damage
+    if (bonus != null) {
+        val damage = (attacker.traits.attack?.damage?.first ?: 1f) + bonus
+        if (!victim.hurt(damage, news, false, attacker.id, "entity_attack") && !hit.knockback) return
+    }
+    if (!hit.knockback || !fresh) return
+    val rules = attacker.traits.knockback
+    if (rules != null) victim.pushed(attacker.position, HitPush(rules.first, rules.second)) else victim.knockBack(attacker.position)
+}
+
 private const val TRAP_HORSES = 4
 private const val TRAP_EVENT = "minecraft:spring_trap"
 private const val TRAP_PUSH = 0.5f

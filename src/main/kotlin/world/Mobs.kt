@@ -654,6 +654,8 @@ class MobNews(
     val aura: Pair<Long, org.koremc.entity.MobEffectAura>? = null,
     /** The player, by entity ID, who killed what it fought, and the ticks of Regeneration they get for it, as an axolotl's `combat_regeneration` gives. */
     val regenerates: Pair<Long, Int>? = null,
+    /** A spear charge's hit on [hit]: the damage the closing speed adds, if any, and whether it pushes or dismounts. */
+    val speared: org.koremc.entity.KineticOutcome? = null,
     /** A sound a block it used made, as a door it opened: where, the sound, and the block's network ID. */
     val blockSound: Triple<BlockPos, String, Int>? = null,
 )
@@ -1160,7 +1162,7 @@ class Mob(
     }
 
     /** The marker flags it shows: its file's, and its sitting and its dash cooling down. */
-    val shownMarkers get() = traits.flags + bodyFlags + listOfNotNull(USING_ITEM_FLAG.takeIf { drinking != null || handGiven || loadingCrossbow }, ADMIRING_FLAG.takeIf { offhand != null && ownHands.admiring }, celebrating.takeIf { it > 0 }, ANGRY_FLAG.takeIf { angryShown }, SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming }, CHARGED_FLAG.takeIf { charged }, IGNITED_FLAG.takeIf { fuse > 0 }, LEASHED_FLAG.takeIf { shownHolder != null })
+    val shownMarkers get() = traits.flags + bodyFlags + listOfNotNull(USING_ITEM_FLAG.takeIf { drinking != null || handGiven || loadingCrossbow || spear != null }, ADMIRING_FLAG.takeIf { offhand != null && ownHands.admiring }, celebrating.takeIf { it > 0 }, ANGRY_FLAG.takeIf { angryShown }, SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming }, CHARGED_FLAG.takeIf { charged }, IGNITED_FLAG.takeIf { fuse > 0 }, LEASHED_FLAG.takeIf { shownHolder != null })
 
     /** How bright it is where it stands, 0 to 1, as its file's `is_brightness` tests. */
     private var light = 1f
@@ -1726,6 +1728,19 @@ class Mob(
             if (item != null && storesPickup(item, toHand = false)) store(item, item.count)
         }
         gearChanged = true
+        reshaped = true
+    }
+
+    /** Its spear's charge, while it runs. */
+    internal var spear: org.koremc.entity.KineticCharge? = null
+        private set
+
+    override val kineticWeapon get() = mainhand?.item?.components?.let(org.koremc.entity.KineticWeapon::of)
+    override val charging get() = spear != null
+
+    override fun spearCharge(speedScale: Float?) {
+        val weapon = kineticWeapon
+        spear = if (speedScale == null || weapon == null) null else spear ?: org.koremc.entity.KineticCharge(weapon, speedScale)
         reshaped = true
     }
 
@@ -3670,6 +3685,7 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen:
             continue
         }
         for (act in acts) carryOut(mob, act, news, random, items, players)
+        chargeTick(mob, players, news)
         seatMobRiders(mob)
         leaveTrail(mob, news)
         // A silverfish that hid in a block is gone into it.
@@ -4142,6 +4158,53 @@ private fun FlatWorld.barter(mob: Mob, players: List<Seen>, items: ItemStacks, r
         val stack = items.stackOf(drop, enchantments, random) ?: continue
         spawnItem(stack, Vec3(p.x, p.y + 1f, p.z), velocity, pickupDelay = 40)
     }
+}
+
+/**
+ * A mob's spear charge for the tick, as Basalt ports the game's
+ * DealKineticDamageSystem: past its delay, everyone its look's segment
+ * from the near to the far reach passes through, boxes grown by the
+ * margin and short of the first block, may be hit, pushed or dismounted by
+ * how fast it closes on them along its look; then its count goes up, and
+ * it's lowered once every condition has run out.
+ */
+private fun FlatWorld.chargeTick(mob: Mob, players: List<Seen>, news: MutableList<MobNews>) {
+    val charge = mob.spear ?: return
+    if (mob.dead) return mob.spearCharge(null)
+    val p = mob.mover.position
+    val moved = charge.last?.let { last -> FloatArray(3) { p[it] - last[it] } } ?: FloatArray(3)
+    charge.last = p.copyOf()
+    if (charge.active) {
+        val eye = mob.mover.eye()
+        val look = org.koremc.entity.lookOf(mob.mover.pitch, mob.mover.headYaw)
+        val (near, far) = charge.weapon.reach
+        val from = FloatArray(3) { eye[it] + look[it] * near }
+        val to = FloatArray(3) { eye[it] + look[it] * far }
+        val speed = org.koremc.entity.speedAlong(moved, look)
+        val margin = charge.weapon.margin
+        class Target(val id: Long, val low: FloatArray, val high: FloatArray, val moved: FloatArray, val rides: Boolean)
+        val targets = mobs.filter { it !== mob && !it.dead }.map { other ->
+            val b = other.mover.bounds()
+            Target(other.id, floatArrayOf(b[0], b[1], b[2]), floatArrayOf(b[3], b[4], b[5]), other.mover.velocity.copyOf(), other.vehicleId != null)
+        } + players.filter { !it.spectator && it.health > 0f }.map { seen ->
+            val half = seen.width / 2f
+            Target(seen.id, floatArrayOf(seen.feet[0] - half, seen.feet[1], seen.feet[2] - half),
+                floatArrayOf(seen.feet[0] + half, seen.feet[1] + seen.height, seen.feet[2] + half), seen.motion, seen.riding)
+        }
+        for (target in targets) {
+            if (!charge.mayHit(target.id)) continue
+            val t = org.koremc.entity.segmentEnters(from, to, FloatArray(3) { target.low[it] - margin }, FloatArray(3) { target.high[it] + margin }) ?: continue
+            val outcome = charge.outcome(speed, speed - org.koremc.entity.speedAlong(target.moved, look), target.rides)
+            if (!outcome.any) continue
+            // Those past the first block its look meets are left out.
+            val entry = FloatArray(3) { from[it] + (to[it] - from[it]) * t }
+            if (!clearBetween(Vec3(eye[0], eye[1], eye[2]), Vec3(entry[0], entry[1], entry[2]))) continue
+            news += MobNews(mob, hit = target.id, speared = outcome)
+            charge.hit(target.id)
+        }
+    }
+    charge.ticks++
+    if (charge.done) mob.spearCharge(null)
 }
 
 /** How often a mob counts its group, in ticks. */

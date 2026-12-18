@@ -678,6 +678,7 @@ import org.koremc.world.INSOMNIA_TICKS
 import org.koremc.world.releaseSilverfish
 import org.koremc.world.golemBuilt
 import org.koremc.world.mobHitsMob
+import org.koremc.world.mobSpearsMob
 import org.koremc.world.tickOrbs
 import org.koremc.world.tickProjectiles
 import org.koremc.world.tickRandomly
@@ -6204,6 +6205,30 @@ class Session(
         if (attack.effectSeconds > 0f) giveEffect(EffectLevel(effect.id), (attack.effectSeconds * TICKS_PER_SECOND).toInt(), ambient = false)
     }
 
+    /**
+     * A mob's spear charge hitting the player, as Basalt ports the game's:
+     * thrown off what they ride if it was fast enough; then its attack and
+     * the damage the closing speed adds, scaled by the difficulty, and its
+     * push, each only if the charge's conditions held.
+     */
+    internal fun spearedByMob(mob: Mob, hit: org.koremc.entity.KineticOutcome) {
+        if (hit.dismount && riding != null) leaveVehicle(land = true)
+        val bonus = hit.damage
+        val fresh = !vitals.inGrace
+        if (bonus != null) {
+            val base = (mob.traits.attack?.damage?.first ?: 1f) + bonus
+            val damage = when (world.difficulty) {
+                Difficulty.PEACEFUL -> 0f
+                Difficulty.EASY -> minOf(base / 2f + 1f, base)
+                Difficulty.NORMAL -> base
+                Difficulty.HARD -> base * 1.5f
+            }
+            if (damage > 0f && hurt(damage, DamageCause.MOB, killer = "%entity.${mob.kind.entity.removePrefix("minecraft:")}.name")) hurtByMob = mob.id
+            else if (!hit.knockback) return
+        }
+        if (hit.knockback && fresh) knockBack(mob.position, mob.traits.knockback?.let { (force, lift) -> HitPush(force, lift) } ?: HitPush.PLAIN)
+    }
+
     /** A mob, [by], hit by [guardian]'s spikes. */
     internal fun spikeMob(by: Long, guardian: Mob) {
         val attacker = world.mobWith(by) ?: return
@@ -9783,7 +9808,10 @@ internal fun Collection<Session>.tickMobs(game: GameData) {
         if (hit.mob.dead) continue
         val player = find { it.entityId == target }
         val ram = hit.ram
+        val speared = hit.speared
         when {
+            speared != null && player != null -> player.spearedByMob(hit.mob, speared)
+            speared != null -> world.mobWith(target)?.let { world.mobSpearsMob(hit.mob, it, speared, struck) }
             ram != null && player != null -> player.rammedBy(hit.mob, ram, game.random)
             ram != null -> world.mobWith(target)?.let { world.ramMob(hit.mob, it, ram, game.random, struck) }
             player != null -> {

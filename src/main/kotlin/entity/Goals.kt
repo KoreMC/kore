@@ -382,6 +382,12 @@ interface GoalMob {
     val hands: Hands? get() = null
     /** The crossbow in its hand is loaded. */
     val crossbowLoaded: Boolean get() = false
+    /** The spear in its hand, as a `minecraft:kinetic_weapon`. */
+    val kineticWeapon: KineticWeapon? get() = null
+    /** Its spear's charge is running. */
+    val charging: Boolean get() = false
+    /** Raises its spear to charge, its least speeds scaled by [speedScale], or lowers it, for null. */
+    fun spearCharge(speedScale: Float?) {}
     /** It's drawing what it holds, a crossbow it loads. */
     fun loadingItem(on: Boolean) {}
     /** How many of its kind its `minecraft:group_size` counts about it, itself too. */

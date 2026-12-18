@@ -1,5 +1,8 @@
 package org.koremc.world
 
+import org.koremc.entity.KineticCharge
+import org.koremc.entity.KineticOutcome
+import org.koremc.entity.KineticWeapon
 import org.koremc.entity.Seen
 import org.koremc.registry.BlockState
 import org.koremc.registry.ItemStacks
@@ -403,6 +406,74 @@ class NetherMobsTest {
         assertTrue(loaded, "it loaded it")
         assertTrue(loadedBeforeShot)
         assertTrue(world.projectiles.any { it.thrower == piglin.id }, "it shot")
+    }
+
+    @Test
+    fun `a golden spear's charge is read from its item data`() {
+        val spear = KineticWeapon.of(items.of("minecraft:golden_spear")!!.item.components)!!
+        assertEquals(14, spear.delay)
+        assertEquals(2f to 4.5f, spear.reach)
+        assertEquals(0.25f, spear.margin)
+        assertEquals(0.7f, spear.multiplier, 1e-5f)
+        assertEquals(4.6f, spear.damage!!.minRelativeSpeed, 1e-5f)
+        assertEquals(275, spear.damage!!.maxDuration)
+        assertEquals(null, KineticWeapon.of(items.of("minecraft:golden_sword")!!.item.components))
+    }
+
+    @Test
+    fun `a charge hits by how fast it closes, once every ten ticks, and runs out`() {
+        val charge = KineticCharge(KineticWeapon.of(items.of("minecraft:iron_spear")!!.item.components)!!, 1f)
+        assertFalse(charge.active)
+        charge.ticks = charge.weapon.delay
+        val fast = charge.outcome(12f, 10f, rides = true)
+        assertEquals(kotlin.math.floor(charge.weapon.multiplier * 10f), fast.damage)
+        assertTrue(fast.knockback && fast.dismount)
+        assertFalse(charge.outcome(3f, 3f, rides = true).any, "too slow for any")
+        charge.hit(7)
+        charge.ticks += 10
+        assertFalse(charge.mayHit(7))
+        charge.ticks++
+        assertTrue(charge.mayHit(7))
+        charge.ticks = 10_000
+        assertTrue(charge.done)
+    }
+
+    @Test
+    fun `a piglin with a spear raises it, charges a player and runs past them`() {
+        val world = nether()
+        val piglin = world.spawnMob(MobKind.PIGLIN, Vec3(0.5f, netherFloor, 0.5f), random = Random(1), spawnEvent = "spawn_adult_melee_no_hunting")
+        world.tickMobs(items, Random(0))
+        piglin.hold(items.of("minecraft:golden_spear")!!)
+        val player = Seen(1001, floatArrayOf(0.5f, netherFloor, 14.5f))
+        var raised = false
+        var speared: KineticOutcome? = null
+        var hitAt = Float.NaN
+        for (t in 1 until 400) {
+            val news = world.tickMobs(items, Random(t), listOf(player))
+            if (4 in piglin.shownMarkers) raised = true
+            news.firstOrNull { it.mob === piglin && it.hit == 1001L }?.let {
+                speared = it.speared
+                hitAt = piglin.position.z
+            }
+            if (speared != null) break
+        }
+        assertTrue(raised, "it raised its spear")
+        assertTrue(speared != null, "the charge hit")
+        assertTrue(speared!!.damage != null, "fast enough to hurt: $speared")
+        assertTrue(hitAt in 9f..13f, "from the spear's reach: $hitAt")
+        for (t in 400 until 440) world.tickMobs(items, Random(t), listOf(player))
+        assertTrue(piglin.position.z > player.feet[2] || piglin.mover.nav.done.not(), "it ran on past: ${piglin.position}")
+    }
+
+    @Test
+    fun `piglins turn on a player in gold who breaks gold near them`() {
+        val world = nether()
+        val piglin = world.spawnMob(MobKind.PIGLIN, Vec3(0.5f, netherFloor, 0.5f), random = Random(1), spawnEvent = "spawn_adult_melee_no_hunting")
+        piglin.hold(items.of("minecraft:golden_sword")!!)
+        val player = Seen(1001, floatArrayOf(3.5f, netherFloor, 0.5f), armour = listOf("minecraft:golden_helmet", "minecraft:air", "minecraft:air", "minecraft:air"))
+        for (t in 0 until 60) assertTrue(world.tickMobs(items, Random(t), listOf(player)).none { it.hit == 1001L }, "left be at first")
+        piglin.heardBreak(Vec3(4.5f, netherFloor, 2.5f), player, "minecraft:nether_gold_ore")
+        assertTrue((60 until 260).any { t -> world.tickMobs(items, Random(t), listOf(player)).any { it.mob === piglin && it.hit == 1001L } }, "it went for them")
     }
 
     @Test
