@@ -39,6 +39,10 @@ class LoggingTest {
         val u = "\u001B[38;2;154;92;198m"
         assertEquals("Loaded ${u}My Plugin\u001B[0m ${u}1.0.0\u001B[0m by ${u}Wimziicals\u001B[0m", HighlightedMessageConverter().convert(loaded))
         assertEquals("Loaded My Plugin 1.0.0 by Wimziicals", PlainMessageConverter().convert(loaded))
+        // A list of them, each on its own, the commas between them not.
+        val join = event("Kore", message = "Players can join at {}").apply { argumentArray = arrayOf(Listed(listOf("192.168.4.57", "::1"))) }
+        assertEquals("Players can join at ${u}192.168.4.57\u001B[0m, ${u}::1\u001B[0m", HighlightedMessageConverter().convert(join))
+        assertEquals("Players can join at 192.168.4.57, ::1", PlainMessageConverter().convert(join))
     }
 
     @Test

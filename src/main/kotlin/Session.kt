@@ -157,7 +157,6 @@ import org.koremc.protocol.MapInfoRequest
 import org.koremc.protocol.MapPatch
 import org.koremc.protocol.MobEffect
 import org.koremc.protocol.MobEquipment
-import org.koremc.protocol.MotionHint
 import org.koremc.protocol.MoveActorAbsolute
 import org.koremc.protocol.MovePlayer
 import org.koremc.protocol.NetworkChunkPublisherUpdate
@@ -5910,9 +5909,9 @@ class Session(
             if (projectile.fireChanged && !projectile.moved) packets += SetActorData(projectile.id, listOf(flagsItem(setOf(ActorFlag.HAS_GRAVITY, ActorFlag.CAN_CLIMB) + flagsOf(projectile))))
             if (!projectile.moved) continue
             val landed = projectile.stuckIn != null
-            packets += MoveActorAbsolute(projectile.id, projectile.position, onGround = false, teleport = landed || projectile.snapped, pitch = projectile.pitch, yaw = projectile.yaw)
-            // The client carries it on at its speed until the next move, rather than trailing behind a fast one.
-            if (!landed) packets += MotionHint(projectile.id, projectile.velocity)
+            // A fireball's shown a few ticks ahead, so the client, gliding it there, draws it where it is.
+            val shownAt = if (projectile.kind.shownAhead && !landed) projectile.ahead() else projectile.position
+            packets += MoveActorAbsolute(projectile.id, shownAt, onGround = false, teleport = landed || projectile.snapped, pitch = projectile.pitch, yaw = projectile.yaw)
             // An arrow that's landed trails no sparks, and a trident setting off back shows it.
             if ((landed && projectile.arrow?.critical == true) || projectile.setOffBack || projectile.fireChanged) {
                 packets += SetActorData(projectile.id, listOf(flagsItem(setOf(ActorFlag.HAS_GRAVITY, ActorFlag.CAN_CLIMB) + flagsOf(projectile))))

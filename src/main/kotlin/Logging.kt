@@ -139,6 +139,20 @@ class GreyConverter : CompositeConverter<ILoggingEvent>() {
 }
 
 /**
+ * Values a line names as a list, as the addresses players can join at:
+ * each coloured on its own in the console, the commas between them not,
+ * and plainly "a, b" in the log file.
+ */
+class Listed(private val items: List<Any?>) {
+    internal fun marked() = items.joinToString { "$VALUE_START$it$VALUE_END" }
+
+    override fun toString() = items.joinToString()
+}
+
+/** A value of a line, marked out to be coloured, or each of a [Listed]. */
+private fun marked(arg: Any?) = if (arg is Listed) arg.marked() else "$VALUE_START$arg$VALUE_END"
+
+/**
  * What a line says, with the values it names, its `{}`, in amethyst, the
  * words in backticks in yellow, and the game's colours, like a renamed
  * sword's, as the console shows it: `%highlightedMessage`.
@@ -147,7 +161,7 @@ class HighlightedMessageConverter : ClassicConverter() {
     override fun convert(event: ILoggingEvent): String {
         val args = event.argumentArray
         val marked = if (args.isNullOrEmpty()) event.formattedMessage
-        else MessageFormatter.basicArrayFormat(event.message, Array(args.size) { "$VALUE_START${args[it]}$VALUE_END" })
+        else MessageFormatter.basicArrayFormat(event.message, Array(args.size) { marked(args[it]) })
         val highlighted = if (typedByPlayers(event)) marked else HIGHLIGHTED.replace(marked) { coloured(YELLOW, it.groupValues[1]) }
         return gameColoured(highlighted).replace(VALUE_START.toString(), ansi(VALUE)).replace(VALUE_END.toString(), ansi(RESET))
     }

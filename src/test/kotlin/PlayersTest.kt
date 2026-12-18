@@ -31,8 +31,8 @@ import org.koremc.protocol.InventoryContent
 import org.koremc.protocol.InventorySlot
 import org.koremc.protocol.LEVEL_SOUND_EVENT
 import org.koremc.protocol.LevelEvent
-import org.koremc.protocol.MotionHint
 import org.koremc.protocol.LevelSoundEvent
+import org.koremc.protocol.MoveActorAbsolute
 import org.koremc.protocol.MobEffect
 import org.koremc.protocol.MovePlayer
 import org.koremc.protocol.OFFHAND_WINDOW
@@ -989,7 +989,7 @@ class PlayersTest {
     }
 
     @Test
-    fun `a ghast's fireball is shown in flames, and its moves tell the client how fast it goes`() {
+    fun `a ghast's fireball is shown in flames, and three ticks ahead, so the client draws it where it is`() {
         val steve = Client(1, "Steve", "1111")
         tick()
         val fireball = world.spawnProjectile(ProjectileKind.FIREBALL, thrower = 99, Vec3(20.5f, -55f, 0.5f), Vec3(1.6f, 0f, 0f))
@@ -999,7 +999,9 @@ class PlayersTest {
         assertTrue(steve.received().any { it.contentEquals(shown.encode(GameVersion.OLDEST)) }, "in flames")
         clients.map { it.session }.flyProjectiles(game)
         steve.session.syncProjectiles()
-        assertTrue(steve.received().any { it.contentEquals(MotionHint(fireball.id, fireball.velocity).encode()) }, "its speed")
+        // Three ticks on, gaining speed: from 22.1, 1.615, 1.6293 and 1.6428 further.
+        assertEquals(26.987f, fireball.ahead().x, 1e-3f)
+        assertTrue(steve.received().any { it.contentEquals(MoveActorAbsolute(fireball.id, fireball.ahead(), onGround = false, pitch = fireball.pitch, yaw = fireball.yaw).encode()) }, "shown three ticks ahead")
     }
 
     @Test

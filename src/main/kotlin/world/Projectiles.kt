@@ -97,6 +97,9 @@ private const val POTION_GRAVITY = 0.05
 /** How long a projectile that can be turned back can't be again, once thrown or turned back, in ticks: half a second. */
 private const val DEFLECT_IMMUNITY = 10
 
+/** How many ticks ahead clients are shown a fireball or a wither's skull, as Geyser shows them. */
+internal const val SHOWN_AHEAD = 3
+
 /**
  * A ghast's fireball sets off at 0.1 blocks a tick, gains 0.1 along its way
  * each tick and keeps 95% of its speed, as Java's does: about 4 blocks in
@@ -153,7 +156,9 @@ val CLIMATE_VARIANTS = listOf("temperate", "warm", "cold")
  * whether it sticks in a block it hits, as an arrow does, rather than
  * breaking, how wide and tall it is, how hard it hits whoever it hits, if
  * it hurts, whether a hit turns it back, as one turns a wind charge, and
- * how much speed it gains along its way each tick, as a ghast's fireball.
+ * how much speed it gains along its way each tick, as a ghast's fireball,
+ * and whether clients are shown where it'll be a few ticks on, as a
+ * fireball or a wither's skull is, so they draw it where it is.
  */
 enum class ProjectileKind(
     val item: String?,
@@ -178,6 +183,7 @@ enum class ProjectileKind(
     val breaksWhenHit: Boolean = false,
     val mobShot: Boolean = false,
     val acceleration: Float = 0f,
+    val shownAhead: Boolean = false,
 ) {
     SNOWBALL("minecraft:snowball", "minecraft:snowball", "Snowball", drop = EYE_DROP),
     // A frostbite's, which flies as a snowball does, and does nobody harm either, but breaks into bits of ice.
@@ -205,11 +211,11 @@ enum class ProjectileKind(
     // breaks; a wither's skulls, the blue one slower, and turned back by a hit; and a breeze's wind charge.
     FIREBALL(
         null, "minecraft:fireball", "Fireball", gravity = 0.0, drag = FIREBALL_DRAG, width = FIREBALL_SIZE, height = FIREBALL_SIZE, impact = FIREBALL_DAMAGE,
-        deflects = true, speed = FIREBALL_ACCELERATION, deflectImmunity = 0, mobShot = true, acceleration = FIREBALL_ACCELERATION,
+        deflects = true, speed = FIREBALL_ACCELERATION, deflectImmunity = 0, mobShot = true, acceleration = FIREBALL_ACCELERATION, shownAhead = true,
     ),
     SMALL_FIREBALL(
         null, "minecraft:small_fireball", "Small Fireball", gravity = 0.0, drag = 0.0, width = SMALL_FIREBALL_SIZE, height = SMALL_FIREBALL_SIZE,
-        impact = SMALL_FIREBALL_DAMAGE, deflects = true, speed = 1.3f, uncertainty = 10f, deflectImmunity = 0, mobShot = true,
+        impact = SMALL_FIREBALL_DAMAGE, deflects = true, speed = 1.3f, uncertainty = 10f, deflectImmunity = 0, mobShot = true, shownAhead = true,
     ),
     LLAMA_SPIT(
         null, "minecraft:llama_spit", "Llama Spit", LLAMA_SPIT_GRAVITY, drag = 0.0, width = SMALL_FIREBALL_SIZE, height = SMALL_FIREBALL_SIZE,
@@ -221,11 +227,11 @@ enum class ProjectileKind(
     ),
     WITHER_SKULL(
         null, "minecraft:wither_skull", "Wither Skull", gravity = 0.0, drag = 0.0, width = WITHER_SKULL_SIZE, height = WITHER_SKULL_SIZE,
-        speed = 1.2f, uncertainty = 7.5f, uncertaintyPerDifficulty = 1f, mobShot = true,
+        speed = 1.2f, uncertainty = 7.5f, uncertaintyPerDifficulty = 1f, mobShot = true, shownAhead = true,
     ),
     WITHER_SKULL_DANGEROUS(
         null, "minecraft:wither_skull_dangerous", "Wither Skull", gravity = 0.0, drag = 0.0, width = WITHER_SKULL_SIZE, height = WITHER_SKULL_SIZE,
-        deflects = true, speed = 0.6f, uncertainty = 7.5f, uncertaintyPerDifficulty = 1f, deflectImmunity = 0, mobShot = true,
+        deflects = true, speed = 0.6f, uncertainty = 7.5f, uncertaintyPerDifficulty = 1f, deflectImmunity = 0, mobShot = true, shownAhead = true,
     ),
     BREEZE_WIND_CHARGE(
         null, "minecraft:breeze_wind_charge_projectile", "Wind Charge", gravity = 0.0, drag = 0.0, width = WIND_CHARGE_SIZE, height = WIND_CHARGE_SIZE,
@@ -450,6 +456,25 @@ class Projectile(
     }
 
     /** Turns it back, as the entity [by] hits it, flying [velocity] now, as theirs. */
+    /**
+     * Where it'll be [ticks] on, flying on as it does, through anything, as
+     * Geyser shows Bedrock clients a fireball: they glide what they see to
+     * where they're told over a few ticks, so one told where it is now draws
+     * it behind, where nobody can hit it.
+     */
+    fun ahead(ticks: Int = SHOWN_AHEAD): Vec3 {
+        var (x, y, z) = position
+        var v = velocity
+        repeat(ticks) {
+            x += v.x; y += v.y; z += v.z
+            val length = kotlin.math.sqrt(v.x * v.x + v.y * v.y + v.z * v.z)
+            val gain = if (length > 0f) kind.acceleration / length else 0f
+            val keep = (1 - kind.drag).toFloat()
+            v = Vec3((v.x + v.x * gain) * keep, (v.y + v.y * gain) * keep, (v.z + v.z * gain) * keep)
+        }
+        return Vec3(x, y, z)
+    }
+
     fun deflect(by: Long, velocity: Vec3) {
         thrower = by
         this.velocity = velocity

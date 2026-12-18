@@ -248,7 +248,7 @@ fun main() {
             exitProcess(1)
         }
         log.debug("Listening for NetherNet on {} (TCP signaling, UDP gameplay)", tcp.localAddress())
-        if (candidates.isNotEmpty()) log.info("Players can join on port {}, at {}", config.port, addresses.joinToString { it.hostAddress })
+        if (candidates.isNotEmpty()) log.info("Players can join on port {}, at {}", config.port, Listed(addresses.map { it.hostAddress }))
         if (config.portV6 != config.port) bindServerListV6(loop, config.portV6, serverList)
         if (config.lanVisibility) bindLanDiscovery(loop, LanDiscovery(Random.nextLong(), config.onlineMode, status, answerOffer))
         console.start()
