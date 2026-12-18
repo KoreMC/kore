@@ -21,6 +21,9 @@ Each release, newest first, with the client version it's for. What's done since 
 - Saddling a strider no longer gets the player on it in the same click
 - Monsters can't be summoned or hatched from eggs on peaceful, and peaceful takes away those already there
 - Hoglins leave players be on peaceful
+- Piglins, piglin brutes, zombified piglins and wither skeletons
+- Piglins admire gold, barter it, go after players wearing none, load their crossbows before shooting, and dance after a hunt
+- Piglins and zombified piglins spawn in the Nether
 - The log ends a stop with saving the world, then the server stopped
 - The console log shows the values it names in the game's amethyst and words to type in yellow
 - A player who dies burning no longer burns on as a small flame

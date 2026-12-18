@@ -1,5 +1,7 @@
 package org.koremc.world
 
+import org.koremc.entity.Hands
+import org.koremc.entity.recentlyHurt
 import org.koremc.storage.BIOME_IDS
 import org.koremc.entity.Dweller
 import org.koremc.entity.ShareOffer
@@ -96,6 +98,12 @@ private const val GEAR_DROP_CHANCE = 0.085f
 private const val IGNITED_FLAG = 10
 private const val LEASHED_FLAG = 30
 private const val USING_ITEM_FLAG = 4
+/** The actor flags of a piglin admiring gold, and dancing after a hunt, the one in ten special. */
+private const val ADMIRING_FLAG = 94
+private const val CELEBRATING_FLAG = 93
+private const val CELEBRATING_SPECIAL_FLAG = 95
+/** A loaded crossbow's tag naming what it's loaded with. */
+internal const val CHARGED_ITEM_TAG = "chargedItem"
 private const val ANGRY_FLAG = 25
 private const val TEMPTED_FLAG = 6
 /** A polar bear reared up to stomp. */
@@ -573,6 +581,10 @@ enum class MobKind(
     ZOGLIN("minecraft:zoglin", "Zoglin", 40f, 1.4f, 1.4f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     STRIDER("minecraft:strider", "Strider", 20f, 0.9f, 1.7f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     MAGMA_CUBE("minecraft:magma_cube", "Magma Cube", 16f, 2.08f, 2.08f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    PIGLIN("minecraft:piglin", "Piglin", 16f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    PIGLIN_BRUTE("minecraft:piglin_brute", "Piglin Brute", 50f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    ZOMBIE_PIGMAN("minecraft:zombie_pigman", "Zombified Piglin", 20f, 0.6f, 1.9f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    WITHER_SKELETON("minecraft:wither_skeleton", "Wither Skeleton", 20f, 0.72f, 2.01f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ;
 
     /** Whether Kore had it before mobs ran their files, so it starts as Kore's always did, grown or a baby, never by chance. */
@@ -1148,7 +1160,7 @@ class Mob(
     }
 
     /** The marker flags it shows: its file's, and its sitting and its dash cooling down. */
-    val shownMarkers get() = traits.flags + bodyFlags + listOfNotNull(USING_ITEM_FLAG.takeIf { drinking != null || handGiven }, ANGRY_FLAG.takeIf { angryShown }, SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming }, CHARGED_FLAG.takeIf { charged }, IGNITED_FLAG.takeIf { fuse > 0 }, LEASHED_FLAG.takeIf { shownHolder != null })
+    val shownMarkers get() = traits.flags + bodyFlags + listOfNotNull(USING_ITEM_FLAG.takeIf { drinking != null || handGiven || loadingCrossbow }, ADMIRING_FLAG.takeIf { offhand != null && ownHands.admiring }, celebrating.takeIf { it > 0 }, ANGRY_FLAG.takeIf { angryShown }, SITTING_FLAG.takeIf { sitting }, DASH_COOLDOWN_FLAG.takeIf { dashCooling }, AIMING_FLAG.takeIf { aiming }, CHARGED_FLAG.takeIf { charged }, IGNITED_FLAG.takeIf { fuse > 0 }, LEASHED_FLAG.takeIf { shownHolder != null })
 
     /** How bright it is where it stands, 0 to 1, as its file's `is_brightness` tests. */
     private var light = 1f
@@ -1666,6 +1678,90 @@ class Mob(
     /** What it holds, as a skeleton its bow, and wears, head to feet, from its file's `minecraft:equipment` or as saved. */
     var mainhand: ItemStack? = null
         private set
+
+    /** What it holds in its other hand: the gold a piglin admires. */
+    var offhand: ItemStack? = null
+        internal set
+
+    /** A piglin's admiring and bartering, after Basalt's port of the game's, and what it was handed to admire. */
+    private val ownHands = Hands()
+    override val hands get() = ownHands.takeIf { traits.admire != null || traits.barter != null }
+    private var admired: ItemStack? = null
+
+    /**
+     * [stack] given to it to admire, by a player's hand or picked up, as
+     * the game's AdmireItemComponent: not while it's just been hurt. Returns
+     * whether it took it.
+     */
+    internal fun startAdmiring(stack: ItemStack): Boolean {
+        val admire = traits.admire ?: return false
+        if (recentlyHurt(admire.cooldown, now)) return false
+        ownHands.admiring = true
+        ownHands.end = now + admire.duration
+        admired = stack
+        return true
+    }
+
+    /** What it was given handed over to barter for, unless it's just been hurt: at once, or once it's done admiring. Returns whether it took it. */
+    internal fun handOver(): Boolean {
+        val barter = traits.barter ?: return false
+        if (recentlyHurt(barter.cooldown, now)) return false
+        if (ownHands.admiring) ownHands.barterAfter = true else ownHands.barter = true
+        return true
+    }
+
+    /** Its admiring starting, holding up what it was given, or stopping: put away, stored if it keeps it, and a barter that waited begins. */
+    internal fun admire(on: Boolean) {
+        if (on) {
+            offhand = admired
+        } else {
+            val item = admired
+            offhand = null
+            admired = null
+            ownHands.admiring = false
+            if (ownHands.barterAfter) {
+                ownHands.barterAfter = false
+                if (traits.barter != null && !recentlyHurt(traits.barter!!.cooldown, now)) ownHands.barter = true
+            }
+            if (item != null && storesPickup(item, toHand = false)) store(item, item.count)
+        }
+        gearChanged = true
+        reshaped = true
+    }
+
+    /** Drawing its crossbow to load it. */
+    private var loadingCrossbow = false
+
+    override fun loadingItem(on: Boolean) {
+        if (loadingCrossbow == on) return
+        loadingCrossbow = on
+        reshaped = true
+    }
+
+    override val crossbowLoaded get() = mainhand?.takeIf { it.item.name == org.koremc.entity.CROSSBOW }?.nbt?.containsKey(CHARGED_ITEM_TAG) == true
+
+    /** The crossbow in its hand loaded with [ammo], as the game marks a loaded one, or emptied, for null. */
+    internal fun loadCrossbow(ammo: String?) {
+        val bow = mainhand?.takeIf { it.item.name == org.koremc.entity.CROSSBOW } ?: return
+        val tag = bow.nbt.toBuilder().apply {
+            if (ammo == null) remove(CHARGED_ITEM_TAG)
+            else putCompound(CHARGED_ITEM_TAG, org.cloudburstmc.nbt.NbtMap.builder().putString("Name", ammo).putByte("Count", 1).putShort("Damage", 0).putByte("WasPickedUp", 0).build())
+        }.build()
+        mainhand = bow.copy(nbt = tag)
+        charge(ammo != null)
+        gearChanged = true
+    }
+
+    /** How many of its kind its `minecraft:group_size` counted about it, itself too, and the tick it counts again. */
+    internal var groupCount = 1
+    internal var groupDue = 0L
+    override val group get() = groupCount
+
+    /** A piglin's dance after a hunt: the flag it shows, 0 for none, till when, and when its sound's next. */
+    internal var celebrating = 0
+    internal var celebrateEnd = 0L
+    internal var celebrateSound = 0L
+
     val worn = arrayOfNulls<ItemStack>(4)
 
     /** Whether it's been given its gear yet: once, the first tick it's in the world, or as it was saved. */
@@ -1714,7 +1810,7 @@ class Mob(
         takeUpTraits()
     }
 
-    private fun entryOf(shareables: org.koremc.entity.Shareables, name: String, aux: Int) = shareables.items.firstOrNull { itemMatches(it.item, name, aux) }
+    internal fun entryOf(shareables: org.koremc.entity.Shareables, name: String, aux: Int) = shareables.items.firstOrNull { itemMatches(it.item, name, aux) }
     private fun priorityOf(shareables: org.koremc.entity.Shareables, stack: ItemStack?) =
         stack?.let { entryOf(shareables, it.item.name, it.aux)?.priority } ?: Int.MAX_VALUE
 
@@ -2543,7 +2639,7 @@ class Mob(
         id, identifier, mover.position.copyOf(), mover.width, mover.height, baby, inLove > 0, !dead, traits.families,
         alive = !dead, rideable = traits.rideable.takeIf { seats != null }, riders = seated.size, inWater = mover.inWater, target = brain.target, health = health,
         flock = flock?.peer(looks), vehicle = vehicleId, leashed = leashHolder != null,
-        wants = traits.shareables?.let { { name: String -> wantAmount(name) - (mainhand?.count ?: 0) } }, chasing = chasing,
+        wants = traits.shareables?.let { { name: String -> wantAmount(name) - (mainhand?.count ?: 0) } }, chasing = chasing, group = groupCount,
     )
 
     override fun passesWith(filter: Filter, seen: Seen): Boolean {
@@ -2566,6 +2662,8 @@ class Mob(
             override val silkTouch get() = seen.silkTouch
             override val abilities get() = if (seen.creative) org.koremc.entity.CREATIVE_ABILITIES else emptySet()
             override val offhandItem get() = seen.offhand
+            override val armour get() = seen.armour
+            override val containerOpen get() = seen.containerOpen
         })
     }
 
@@ -3553,7 +3651,12 @@ fun FlatWorld.tickMobs(items: ItemStacks, random: Random = Random.Default, seen:
             continue
         }
         // Just dead: what fought it thanks its killer, as an axolotl does.
-        if (mob.dying == 0) combatRegeneration(mob, news)
+        if (mob.dying == 0) {
+            combatRegeneration(mob, news)
+            celebrateKill(mob, random)
+        }
+        countGroup(mob)
+        celebrateTick(mob, random, news)
         if (mob.traits.tradeTable != null || mob.trading.offers != null) tradeTick(mob, items, random)
         // A dweller checks in with its village every few seconds.
         mob.traits.dweller?.let { config -> if (mob.dwelling.due(config, random)) villages.dwellerTick(mob, mobTicks) }
@@ -3838,6 +3941,10 @@ private fun FlatWorld.carryOut(mob: Mob, act: GoalAct, news: MutableList<MobNews
             news += MobNews(mob, sound = ATTACK, doing = MobDoing.SWING, hit = act.target)
         }
         is GoalAct.Shoot -> mobShoot(mob, act.at, act.target, items, random, players, news, act.def)
+        is GoalAct.Admire -> mob.admire(act.on)
+        GoalAct.Barter -> barter(mob, players, items, random)
+        is GoalAct.LoadCrossbow -> mob.loadCrossbow(act.ammo)
+        is GoalAct.LevelSound -> news += MobNews(mob, blockSound = Triple(mob.position.toBlockPos(), act.name, -1))
         is GoalAct.Event -> mob.runEvent(act.name)
         is GoalAct.Raid -> raid(mob, BlockPos(act.x, act.y, act.z), news)
         is GoalAct.StompEgg -> stompEgg(mob, act, news)
@@ -3958,6 +4065,19 @@ private fun FlatWorld.takeOff(mob: Mob, ground: ItemEntity, n: Int, news: Mutabl
 private fun FlatWorld.takeItem(mob: Mob, id: Long, news: MutableList<MobNews>, store: Boolean = false, toHand: Boolean = true) {
     val ground = itemWith(id) ?: return
     val stack = ground.stack
+    // A piglin holds up the gold it picks up to admire, and barters what it barters once it's done, as Basalt's pick-up.
+    val entry = mob.traits.shareables?.let { mob.entryOf(it, stack.item.name, stack.aux) }
+    if (entry != null && (entry.admire && mob.traits.admire != null || entry.barter && mob.traits.barter != null)) {
+        if (mob.hands?.admiring == true) return
+        val n = minOf(maxOf(mob.pickupCount(stack), 0), stack.count)
+        if (n <= 0) return
+        val admiring = entry.admire && mob.startAdmiring(stack.copy(count = n))
+        val bartered = entry.barter && mob.handOver()
+        if (!admiring && !bartered) return
+        mob.despawns = false
+        takeOff(mob, ground, n, news)
+        return
+    }
     // pickup_same_items_as_in_hand takes the stack into the inventory, what doesn't fit left on the ground, as does a mob that keeps it there.
     if (store || mob.storesPickup(stack, toHand)) {
         val n = mob.store(stack, if (mob.traits.shareables != null) mob.pickupCount(stack) else stack.count)
@@ -3990,6 +4110,97 @@ private fun FlatWorld.throwAll(mob: Mob, act: GoalAct.ThrowAll, random: Random, 
         spawnItem(stack.copy(count = 1), mob.mover.eye().let { Vec3(it[0], it[1], it[2]) }, Vec3(n[0] * act.force, n[1] * act.up * act.force, n[2] * act.force), pickupDelay = 10)
         if (mobTicks % 7 == 0L && random.nextFloat() < 0.9f) news += MobNews(mob, sound = act.sound)
     }
+}
+
+/** How far about a piglin a player its barter's thrown to may be, beyond its box; and how hard and how high it's thrown, or pushed about with no one near. */
+private const val BARTER_REACH = 10f
+private const val BARTER_SPEED = 0.2f
+private const val BARTER_UP = 0.3f
+private const val BARTER_SPREAD = 0.4f
+
+/**
+ * [mob]'s barter, as Basalt ports the game's BarterGoal: its barter table
+ * rolled, each stack thrown from a block over it towards the nearest
+ * player within reach, or pushed a random way with none.
+ */
+private fun FlatWorld.barter(mob: Mob, players: List<Seen>, items: ItemStacks, random: Random) {
+    val table = mob.traits.barter?.table?.takeIf { loot[it] != null } ?: return
+    val drops = loot.roll(table, mob.death(byPlayer = false), random)
+    val box = mob.mover.bounds()
+    val p = mob.position
+    val near = players.filter { seen -> (0..2).all { seen.feet[it] >= box[it] - BARTER_REACH && seen.feet[it] <= box[it + 3] + BARTER_REACH } }
+        .minByOrNull { dist2(floatArrayOf(p.x, p.y, p.z), it.feet) }
+    val velocity = if (near == null) {
+        Vec3(random.nextFloat() * BARTER_SPREAD - BARTER_SPREAD / 2, BARTER_UP, random.nextFloat() * BARTER_SPREAD - BARTER_SPREAD / 2)
+    } else {
+        val d = floatArrayOf(near.feet[0] - p.x, near.feet[1] - p.y, near.feet[2] - p.z)
+        val l = kotlin.math.sqrt(d[0] * d[0] + d[1] * d[1] + d[2] * d[2])
+        if (l < 1e-4f) Vec3(0f, BARTER_UP, 0f) else Vec3(d[0] / l * BARTER_SPEED, BARTER_UP, d[2] / l * BARTER_SPEED)
+    }
+    for (drop in drops) {
+        if (drop.count <= 0) continue
+        val stack = items.stackOf(drop, enchantments, random) ?: continue
+        spawnItem(stack, Vec3(p.x, p.y + 1f, p.z), velocity, pickupDelay = 40)
+    }
+}
+
+/** How often a mob counts its group, in ticks. */
+private const val GROUP_EVERY = 10
+
+/** [mob]'s `minecraft:group_size` count, every half second: itself and each of its kind whose box is within the radius, passing its filters. */
+private fun FlatWorld.countGroup(mob: Mob) {
+    val config = mob.traits.groupSize ?: return
+    if (mob.groupDue > mobTicks) return
+    val r = config.radius
+    val p = mob.position
+    mob.groupCount = 1 + mobs.count { other ->
+        if (other === mob || other.kind != mob.kind || other.dead) return@count false
+        val b = other.mover.bounds()
+        b[3] > p.x - r && b[0] < p.x + r && b[4] > p.y - r && b[1] < p.y + r && b[5] > p.z - r && b[2] < p.z + r &&
+            config.filters?.let(other::passesAlone) != false
+    }
+    mob.groupDue = mobTicks + GROUP_EVERY
+}
+
+/**
+ * A kill [dead]'s killer celebrates, with `minecraft:celebrate_hunt`, if
+ * [dead] is what it hunts: a dance for the duration, one in ten special,
+ * and with broadcast, those of its kind whose box is within its radius
+ * join in, as a piglin's after a hoglin.
+ */
+private fun FlatWorld.celebrateKill(dead: Mob, random: Random) {
+    val killer = dead.lastHurtBy?.let(::mobWith)?.takeIf { !it.dead } ?: return
+    val config = killer.traits.celebrate ?: return
+    if (config.targets?.let(dead::passesAlone) == false) return
+    val flag = if (random.nextInt(10) == 1) CELEBRATING_SPECIAL_FLAG else CELEBRATING_FLAG
+    val b = killer.mover.bounds()
+    val r = config.radius
+    val joined = listOf(killer) + if (config.broadcast) mobs.filter { other ->
+        if (other === killer || other.kind != killer.kind || other.dead) return@filter false
+        val o = other.mover.bounds()
+        o[3] > b[0] - r && o[0] < b[3] + r && o[4] > b[1] - r && o[1] < b[4] + r && o[5] > b[2] - r && o[2] < b[5] + r
+    } else emptyList()
+    for (mob in joined) {
+        if (mob.traits.celebrate == null) continue
+        mob.celebrating = flag
+        mob.celebrateEnd = mobTicks + config.duration
+        mob.reshaped = true
+    }
+}
+
+/** [mob]'s dance going on, its sound now and then, until it's over or it has a target. */
+private fun FlatWorld.celebrateTick(mob: Mob, random: Random, news: MutableList<MobNews>) {
+    if (mob.celebrating == 0) return
+    val config = mob.traits.celebrate
+    if (config == null || mobTicks > mob.celebrateEnd || mob.brain.target != null) {
+        mob.celebrating = 0
+        mob.reshaped = true
+        return
+    }
+    if (mob.celebrateSound >= mobTicks) return
+    val (low, high) = config.interval
+    mob.celebrateSound = mobTicks + ((low + (high - low) * random.nextFloat()) * 20f).toLong()
+    news += MobNews(mob, sound = config.sound)
 }
 
 /** [stack] dropped by [mob], as what it let go of. */
@@ -4193,7 +4404,9 @@ private val PACKS = mapOf(
  * biomes, by the tags the game gives them: ghasts in any light, no more
  * than two near; an enderman in the dark, or the warped forest's in any
  * light; magma cubes, many in the basalt deltas; hoglins in fours in the
- * crimson forest; and striders on lava. The End's are endermen in fours
+ * crimson forest; striders on lava; zombified piglins where it's no
+ * brighter than 11, and piglins, most in the crimson forest. Brutes and
+ * wither skeletons come only with bastions and fortresses. The End's are endermen in fours
  * in any light.
  */
 private class NetherSpawn(val kind: MobKind, val weight: Int, val pack: IntRange, val tag: String?)
@@ -4206,18 +4419,25 @@ private val NETHER_SPAWNS = listOf(
     NetherSpawn(MobKind.MAGMA_CUBE, 100, 2..5, "spawn_many_magma_cubes"),
     NetherSpawn(MobKind.HOGLIN, 20, 4..4, "crimson_forest"),
     NetherSpawn(MobKind.STRIDER, 20, 2..4, null),
+    NetherSpawn(MobKind.ZOMBIE_PIGMAN, 100, 2..4, "spawn_zombified_piglin"),
+    NetherSpawn(MobKind.ZOMBIE_PIGMAN, 1, 2..4, "spawn_few_zombified_piglins"),
+    NetherSpawn(MobKind.PIGLIN, 5, 2..4, "spawn_piglin"),
+    NetherSpawn(MobKind.PIGLIN, 15, 4..4, "spawn_few_piglins"),
 )
 
 /** The tags the game gives each Nether biome that its spawn rules ask for. */
 private val NETHER_TAGS = mapOf(
-    "hell" to setOf("spawn_ghast", "spawn_endermen", "spawn_magma_cubes"),
-    "crimson_forest" to setOf("crimson_forest"),
+    "hell" to setOf("spawn_ghast", "spawn_endermen", "spawn_magma_cubes", "spawn_zombified_piglin", "spawn_few_piglins"),
+    "crimson_forest" to setOf("crimson_forest", "spawn_piglin", "spawn_few_zombified_piglins"),
     "warped_forest" to setOf("warped_forest", "spawn_endermen"),
     "soulsand_valley" to setOf("spawn_ghast"),
     "basalt_deltas" to setOf("spawn_ghast", "spawn_many_magma_cubes"),
 )
 
-/** Blocks the Nether's hoglins and magma cubes won't appear on. */
+/** How bright it may be where a zombified piglin appears: the Nether has no sky light, so block light alone. */
+private const val ZOMBIFIED_PIGLIN_LIGHT = 11
+
+/** Blocks the Nether's hoglins, magma cubes, piglins and zombified piglins won't appear on. */
 private val NETHER_SPAWN_BARRED = setOf("minecraft:nether_wart_block", "minecraft:shroomlight")
 
 private val END_WEIGHTS = listOf(MobKind.ENDERMAN to 10)
@@ -4381,7 +4601,9 @@ private fun FlatWorld.otherMonsters(player: Vec3, players: List<Vec3>, random: R
         } else {
             val (ground, wet) = darkGround(x, kotlin.math.floor(player.y).toInt(), z, dark = dark) ?: return@repeat
             if (wet) return@repeat
-            if ((kind == MobKind.HOGLIN || kind == MobKind.MAGMA_CUBE) && stateAt(BlockPos(x, ground, z))?.name in NETHER_SPAWN_BARRED) return@repeat
+            if (kind != MobKind.GHAST && kind != MobKind.ENDERMAN && stateAt(BlockPos(x, ground, z))?.name in NETHER_SPAWN_BARRED) return@repeat
+            val above = BlockPos(x, ground + 1, z)
+            if (kind == MobKind.ZOMBIE_PIGMAN && blockLightAt(above) > ZOMBIFIED_PIGLIN_LIGHT) return@repeat
             Vec3(x + 0.5f, ground + 1f, z + 0.5f)
         }
         if (!isClear(at, kind.width, kind.height) || players.any { it.distanceTo(at) < MONSTER_NEAREST }) return@repeat

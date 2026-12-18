@@ -143,6 +143,7 @@ private const val MACE = 6
 private const val SNOWBALL = 7
 private const val FISHING_ROD_ID = 41
 private const val SADDLE = 42
+private const val GOLD_INGOT = 43
 private const val ENDER_PEARL = 8
 private const val BOW = 9
 private const val ARROW = 10
@@ -195,6 +196,7 @@ class PlayersTest {
     private val milkBucket = ItemDefinition("minecraft:milk_bucket", MILK_BUCKET, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
     private val wheat = ItemDefinition("minecraft:wheat", WHEAT, componentBased = false, ItemVersion.NONE)
     private val saddle = ItemDefinition("minecraft:saddle", SADDLE, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
+    private val goldIngot = ItemDefinition("minecraft:gold_ingot", GOLD_INGOT, componentBased = false, ItemVersion.NONE)
 
     /** Chance that always rolls the most it can: rockets fly their longest before they burst, so tests know where. */
     private val longestRolls = object : Random() {
@@ -210,7 +212,7 @@ class PlayersTest {
     private var lastSave: NbtMap? = null
     private val game = GameData(
         world, emptyList(), org.koremc.protocol.BlockDefinitions(emptyList()), creative, emptyMap(), Drops(emptyList(), creative, palette),
-        items = ItemStacks(listOf(helmet, chestplate, shield, sword, axe, mace, snowball, rod, enderPearl, bow, arrow, crossbow, trident, windCharge, splashPotion, lingeringPotion, firework, bucket, milkBucket, wheat, saddle),
+        items = ItemStacks(listOf(helmet, chestplate, shield, sword, axe, mace, snowball, rod, enderPearl, bow, arrow, crossbow, trident, windCharge, splashPotion, lingeringPotion, firework, bucket, milkBucket, wheat, saddle, goldIngot),
             creative, palette,
         ),
         players = object : PlayerSaves {
@@ -412,6 +414,20 @@ class PlayersTest {
         // Fed again, it's still in love, and eats nothing.
         steve.usesOn(cow.id, held = WHEAT, slot = 2)
         assertEquals(1, steve.session.heldStack?.count)
+    }
+
+    @Test
+    fun `gold handed to a piglin is held up to admire and used up`() {
+        world.entities = vanillaData.entities
+        val steve = Client(1, "Steve", "1111")
+        val piglin = world.spawnMob(MobKind.PIGLIN, Vec3(1.5f, -63f, 0.5f), random = game.random, spawnEvent = "spawn_adult_melee_no_hunting")
+        tick()
+        clients.forEach { it.session.syncMobs() }
+        steve.session.give(ItemStack(goldIngot, 2))
+        steve.usesOn(piglin.id, held = GOLD_INGOT)
+        assertEquals(1, steve.session.heldStack?.count, "one used up")
+        repeat(2) { clients.map { it.session }.tickMobs(game) }
+        assertEquals("minecraft:gold_ingot", piglin.offhand?.item?.name, "held up")
     }
 
     @Test

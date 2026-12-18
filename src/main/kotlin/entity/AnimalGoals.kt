@@ -251,7 +251,7 @@ internal fun regionSearch(terrain: Terrain, c: IntArray, range: Int, height: Int
 }
 
 /** One of `behavior.avoid_mob_type`'s entity types: who, how far it's noticed, and how fast it's fled. */
-private class AvoidType(val filters: Filter?, val maxDist: Float?, val walk: Float, val sprint: Float)
+private class AvoidType(val filters: Filter?, val maxDist: Float?, val walk: Float, val sprint: Float, val outnumbered: Boolean = false)
 
 /**
  * `minecraft:behavior.avoid_mob_type`, after Basalt: the nearest player or
@@ -261,7 +261,7 @@ private class AvoidType(val filters: Filter?, val maxDist: Float?, val walk: Flo
  */
 class AvoidMobTypeGoal(v: JsonElement?) : Goal(MOVE) {
     private val types = (v.at("entity_types") as? kotlinx.serialization.json.JsonArray)?.mapNotNull { it.obj }?.map { entry ->
-        AvoidType(Filter.of(entry["filters"]), entry["max_dist"]?.float(0f), entry["walk_speed_multiplier"].float(1f), entry["sprint_speed_multiplier"].float(1f))
+        AvoidType(Filter.of(entry["filters"]), entry["max_dist"]?.float(0f), entry["walk_speed_multiplier"].float(1f), entry["sprint_speed_multiplier"].float(1f), entry["check_if_outnumbered"].boolean(false))
     }.orEmpty()
     private val ignoreVisibility = v.at("ignore_visibility").boolean(false)
     private val h = v.at("avoid_target_xz").int(16)
@@ -283,7 +283,9 @@ class AvoidMobTypeGoal(v: JsonElement?) : Goal(MOVE) {
         for (type in types) {
             val r = if (flee) maxFlee else type.maxDist ?: maxDist
             val found = near.firstOrNull { seen ->
-                dist2(p, seen.feet) <= r * r && type.filters?.let { mob.passesWith(it, seen) } != false
+                dist2(p, seen.feet) <= r * r && type.filters?.let { mob.passesWith(it, seen) } != false &&
+                    // check_if_outnumbered: only what's in a bigger group than its own, as a hoglin flees piglins.
+                    !(type.outnumbered && mob.group >= (cx.world.kin.firstOrNull { it.id == seen.id }?.group ?: 1))
             } ?: continue
             walk = type.walk
             sprint = type.sprint

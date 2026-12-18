@@ -91,6 +91,9 @@ data class Shareable(
     val pickupOnly: Boolean = false,
     /** What it shares this as, crafted, as a farmer its wheat as bread. */
     val craftInto: String? = null,
+    /** A piglin holds this up to admire it as it picks it up, and barters this. */
+    val admire: Boolean = false,
+    val barter: Boolean = false,
 )
 
 /** `minecraft:shareables`: items match top to bottom, the first entry that matches the only one. */
@@ -267,6 +270,18 @@ data class Peek(val onOpen: Trigger?, val onClose: Trigger?, val onTargetOpen: T
 /** `minecraft:area_attack`: how far past its box it reaches, the ticks before it hurts the same one again, and whom. */
 data class AreaAttack(val range: Float, val cooldown: Int, val filter: Filter?)
 
+/** `minecraft:admire_item`, in ticks. */
+data class Admire(val duration: Int, val cooldown: Int)
+
+/** `minecraft:barter`: its loot table, and its cooldown after being hurt, in ticks. */
+data class Barter(val table: String, val cooldown: Int)
+
+/** `minecraft:celebrate_hunt`: whose kill starts it, whether those of its kind within [radius] join in, for how long in ticks, and its sound now and then, in seconds. */
+data class Celebrate(val targets: Filter?, val broadcast: Boolean, val radius: Float, val duration: Int, val sound: String, val interval: Pair<Float, Float>)
+
+/** `minecraft:group_size`: how far it counts its own kind, and the filters each counted one passes. */
+data class GroupSize(val radius: Float, val filters: Filter?)
+
 /** One of `minecraft:custom_hit_test`'s boxes: its low and high corners and its pivot, about the mob's position. */
 class HitBox(val min: FloatArray, val max: FloatArray, val pivot: FloatArray)
 
@@ -350,6 +365,9 @@ data class Interaction(
     val dropOffset: Float = 0f,
     val giveItem: Boolean,
     val takeItem: Boolean,
+    /** A piglin holds up what it's handed to admire, and barters it. */
+    val admire: Boolean = false,
+    val barter: Boolean = false,
 )
 
 /** One of rideable's seats. */
@@ -507,6 +525,14 @@ data class Traits(
     val lookedAt: LookedAt? = null,
     /** `minecraft:area_attack`: who it hurts by touching them, as a slime does. */
     val areaAttack: AreaAttack? = null,
+    /** `minecraft:admire_item`: how long a piglin admires gold, and how long after it's hurt it won't, in ticks. */
+    val admire: Admire? = null,
+    /** `minecraft:barter`: the loot table a piglin barters from, and how long after it's hurt it won't, in ticks. */
+    val barter: Barter? = null,
+    /** `minecraft:celebrate_hunt`: a piglin's dance once it's killed what it hunts. */
+    val celebrate: Celebrate? = null,
+    /** `minecraft:group_size`: how far it counts its own kind, and which of them count, for `check_if_outnumbered`. */
+    val groupSize: GroupSize? = null,
     /** `minecraft:custom_hit_test`: the boxes it's hit by in place of its own, about its position, as a hoglin's. */
     val hitBoxes: List<HitBox> = emptyList(),
     /** `minecraft:reflect_projectiles`: what it turns back when shot, as a breeze does. */
@@ -711,6 +737,16 @@ data class Traits(
                         Filter.of(l["filters"]), Trigger.parse(l["looked_at_event"]), Trigger.parse(l["not_looked_at_event"]),
                     )
                 },
+                admire = get("minecraft:admire_item")?.obj?.let { a -> Admire(a["duration"].int(10) * 20, a["cooldown_after_being_attacked"].int(10) * 20) }
+                    ?: if (has("minecraft:admire_item")) Admire(200, 200) else null,
+                barter = get("minecraft:barter")?.obj?.let { b -> Barter(b["barter_table"].text.orEmpty(), b["cooldown_after_being_attacked"].int(10) * 20) },
+                celebrate = get("minecraft:celebrate_hunt")?.obj?.let { c ->
+                    Celebrate(
+                        Filter.of(c["celebration_targets"]), c["broadcast"].boolean(false), c["radius"].float(0f), c["duration"].int(0) * 20,
+                        c["celebrate_sound"].nonEmptyText() ?: "celebrate", c["sound_interval"].range(0f to 0f),
+                    )
+                },
+                groupSize = get("minecraft:group_size")?.obj?.let { g -> GroupSize(g["radius"].float(0f), Filter.of(g["filters"])) },
                 hitBoxes = get("minecraft:custom_hit_test")?.obj?.get("hitboxes").objects().map { h ->
                     val half = maxOf(h["width"].float(0f), 0f) / 2
                     val up = maxOf(h["height"].float(0f), 0f) / 2
@@ -839,6 +875,7 @@ data class Traits(
                                 o["want_amount"].int(-1), o["surplus_amount"].int(-1), o["max_amount"].int(-1), o["pickup_limit"].int(-1),
                                 o["priority"].int(0), o["stored_in_inventory"].boolean(false), o["consume_item"].boolean(false),
                                 o["pickup_only"].boolean(false), o["craft_into"].text,
+                                o["admire"].boolean(false), o["barter"].boolean(false),
                             )
                         },
                         sh["all_items"].boolean(false), sh["all_items_max_amount"].int(-1), sh["singular_pickup"].boolean(false),
@@ -929,6 +966,8 @@ data class Traits(
                 dropOffset = entry["drop_item_y_offset"].float(0f),
                 giveItem = entry["give_item"].boolean(false),
                 takeItem = entry["take_item"].boolean(false),
+                admire = entry["admire"].boolean(false),
+                barter = entry["barter"].boolean(false),
             )
         }
 

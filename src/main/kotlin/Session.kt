@@ -6248,6 +6248,7 @@ class Session(
         sprinting = sprinting, sneaking = sneaking, riding = riding != null, spectator = gameMode == GameMode.SPECTATOR,
         swimming = swimming, motion = floatArrayOf(delta.x, delta.y, delta.z),
         hurtBy = hurtByMob, hurtMob = hurtMob, hits = mobHits,
+        armour = inventory.armour.contents().map { it?.stack?.item?.name ?: AIR }, containerOpen = window != null,
     )
 
     /**
@@ -7972,6 +7973,10 @@ class Session(
                 sounds += "item_taken"
             }
         }
+        // A piglin handed gold holds one up and barters it once it's done admiring, as Basalt's.
+        val handed = heldStack
+        if (interaction.admire && handed != null) mob.startAdmiring(handed.copy(count = 1))
+        if (interaction.barter) mob.handOver()
         val transformed = interaction.transformToItem?.let { game.items.of(itemName(it)) }
         val given = added.toMutableList()
         when {
@@ -9668,6 +9673,8 @@ private const val MOB_HEALTH = "minecraft:health"
 private fun gearOf(mob: Mob): List<ServerPacket> = if (mob.kind == MobKind.ENDERMAN) emptyList() else listOfNotNull(
     // A witch's potion shows in its hand as it drinks, and the hand empties after.
     (mob.shownHand ?: mob.mainhand)?.let { ShowEquipment(mob.id, it, 0) } ?: ShowEquipment(mob.id, null, 0).takeIf { mob.gearChanged },
+    // What a piglin admires shows in its other hand.
+    mob.offhand?.let { ShowEquipment(mob.id, it, 1, OFFHAND_WINDOW) } ?: ShowEquipment(mob.id, null, 1, OFFHAND_WINDOW).takeIf { mob.gearChanged && mob.hands != null },
     ShowArmour(mob.id, mob.worn.toList(), mob.bodyArmour).takeIf { mob.worn.any { it != null } },
 )
 

@@ -59,6 +59,10 @@ data class Seen(
     val silkTouch: Boolean = false,
     /** The effects on them, by name, which a witch picks its potion by. */
     val effects: Set<String> = emptySet(),
+    /** What a player wears, head to feet, by name, which a piglin's gold armour test asks. */
+    val armour: List<String> = emptyList(),
+    /** A player has a chest or another container open. */
+    val containerOpen: Boolean = false,
     /** Its families, as `is_family` tests them: a player's is `player`. */
     val families: List<String> = if (mob) emptyList() else listOf("player"),
     /**
@@ -106,6 +110,8 @@ data class Kin(
     val wants: ((String) -> Int)? = null,
     /** Whether it's chasing another at play. */
     val chasing: Boolean = false,
+    /** How many of its kind its `minecraft:group_size` counts about it, itself too. */
+    val group: Int = 1,
 ) {
     fun seen() = Seen(id, feet, width, height, height * 0.85f, mob = true, families = families, health = if (alive) health else 0f)
 }
@@ -127,6 +133,14 @@ sealed interface GoalAct {
     data class ActorEvent(val event: Int) : GoalAct
     /** `behavior.ranged_attack` shoots at the point [at], the middle of its target, [target]; `behavior.fire_at_target` shoots [def], rather than what its `minecraft:shooter` shoots. */
     data class Shoot(val at: FloatArray, val target: Long, val def: String? = null) : GoalAct
+    /** `behavior.admire_item` starting, holding up what it admires in its other hand, or stopping, putting it away. */
+    data class Admire(val on: Boolean) : GoalAct
+    /** `behavior.barter`: its barter table's loot thrown out. */
+    data object Barter : GoalAct
+    /** `behavior.charge_held_item` loaded the crossbow in its hand with [ammo]; null for a shot that emptied it. */
+    data class LoadCrossbow(val ammo: String?) : GoalAct
+    /** A sound at the middle of its box, of no mob's, as a crossbow loading. */
+    data class LevelSound(val name: String) : GoalAct
     /** A sound event, by name, at the mob. */
     data class Sound(val name: String) : GoalAct
     /** A particle effect, by name, at the mob. */
@@ -364,6 +378,14 @@ interface GoalMob {
     fun finishDrinking() {}
 
     /** Whether it aims at its target to shoot, which shows: a skeleton's bow raised. */
+    /** A piglin's admiring and bartering, with `minecraft:admire_item` or `minecraft:barter`. */
+    val hands: Hands? get() = null
+    /** The crossbow in its hand is loaded. */
+    val crossbowLoaded: Boolean get() = false
+    /** It's drawing what it holds, a crossbow it loads. */
+    fun loadingItem(on: Boolean) {}
+    /** How many of its kind its `minecraft:group_size` counts about it, itself too. */
+    val group: Int get() = 1
     fun aim(on: Boolean) {}
     /** Whether it's charged to shoot, which shows: a ghast's open mouth, a blaze's flames. */
     fun charge(on: Boolean) {}

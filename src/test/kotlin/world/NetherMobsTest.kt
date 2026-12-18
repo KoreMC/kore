@@ -206,14 +206,18 @@ class NetherMobsTest {
     }
 
     @Test
-    fun `the nether wastes' monsters are ghasts, endermen and magma cubes, and no more than two ghasts come near`() {
+    fun `the nether wastes' monsters are ghasts, endermen, magma cubes, zombified piglins and piglins, and no more than two ghasts come near`() {
         val nether = FlatWorld(vanillaData.blocks, listOf(block("minecraft:netherrack")), dimension = Dimension.NETHER)
         nether.entities = vanillaData.entities
         val player = Vec3(0.5f, nether.spawn.y.toFloat(), 0.5f)
-        val spawned = (0 until 2000).flatMap { nether.spawnMonsters(listOf(player), Random(it)) }
+        // Ghasts stay, so their limit's tested; the rest are cleared so the ring around the player doesn't fill up.
+        val spawned = (0 until 2000).flatMap { n ->
+            nether.spawnMonsters(listOf(player), Random(n)).also { pack -> pack.filter { it.kind != MobKind.GHAST }.forEach { nether.removeMob(it.id) } }
+        }
         assertTrue(spawned.isNotEmpty())
         val kinds = spawned.map { it.kind }.toSet()
-        assertTrue(MobKind.GHAST in kinds && MobKind.MAGMA_CUBE in kinds && kinds.all { it == MobKind.GHAST || it == MobKind.ENDERMAN || it == MobKind.MAGMA_CUBE }, "$kinds")
+        assertTrue(listOf(MobKind.GHAST, MobKind.MAGMA_CUBE, MobKind.ZOMBIE_PIGMAN, MobKind.PIGLIN).all { it in kinds }, "$kinds")
+        assertTrue(kinds.all { it in setOf(MobKind.GHAST, MobKind.ENDERMAN, MobKind.MAGMA_CUBE, MobKind.ZOMBIE_PIGMAN, MobKind.PIGLIN) }, "$kinds")
         assertTrue(nether.mobs.count { it.kind == MobKind.GHAST } <= 2)
     }
 
@@ -340,6 +344,113 @@ class NetherMobsTest {
             assertEquals(null, hoglin.brain.target, "it took them as its target")
         }
         assertTrue(hoglin in nether.mobs, "peaceful leaves it")
+    }
+
+    private fun nether(): FlatWorld = FlatWorld(vanillaData.blocks, listOf(block("minecraft:netherrack")), dimension = Dimension.NETHER).also {
+        it.entities = vanillaData.entities
+        it.loot = vanillaData.loot
+    }
+
+    private val netherFloor = MIN_Y + 1f
+
+    @Test
+    fun `a piglin attacks a player in no gold, leaves one in a gold helmet be, but not one with a chest open`() {
+        fun hits(armour: List<String>, open: Boolean): Boolean {
+            val world = nether()
+            val piglin = world.spawnMob(MobKind.PIGLIN, Vec3(0.5f, netherFloor, 0.5f), random = Random(1), spawnEvent = "spawn_adult_melee_no_hunting")
+            val player = Seen(1001, floatArrayOf(3.5f, netherFloor, 0.5f), armour = armour, containerOpen = open)
+            return (0 until 200).any { t -> world.tickMobs(items, Random(t), listOf(player)).any { it.mob === piglin && it.hit == 1001L } }
+        }
+        assertTrue(hits(emptyList(), open = false), "no gold")
+        assertFalse(hits(listOf("minecraft:golden_helmet", "minecraft:air", "minecraft:air", "minecraft:air"), open = false), "a gold helmet")
+        assertTrue(hits(listOf("minecraft:golden_helmet", "minecraft:air", "minecraft:air", "minecraft:air"), open = true), "a chest open")
+    }
+
+    @Test
+    fun `a piglin picks up gold, admires it in its other hand, then throws out its barter`() {
+        val world = nether()
+        val piglin = world.spawnMob(MobKind.PIGLIN, Vec3(0.5f, netherFloor, 0.5f), random = Random(1), spawnEvent = "spawn_adult_melee_no_hunting")
+        val gold = world.spawnItem(items.of("minecraft:gold_ingot")!!, Vec3(2.5f, netherFloor, 0.5f), Vec3(0f, 0f, 0f), pickupDelay = 0)
+        var admired = false
+        for (t in 0 until 120) {
+            world.tickMobs(items, Random(t))
+            if (piglin.offhand?.item?.name == "minecraft:gold_ingot" && 94 in piglin.shownMarkers) admired = true
+            if (admired) break
+        }
+        assertTrue(admired, "it held the gold up: ${piglin.offhand}")
+        assertTrue(world.items.none { it.id == gold.id }, "it took the gold")
+        for (t in 120 until 400) world.tickMobs(items, Random(t))
+        assertEquals(null, piglin.offhand, "done admiring")
+        assertTrue(world.items.isNotEmpty(), "its barter was thrown out")
+        assertTrue(world.items.none { it.stack.item.name == "minecraft:gold_ingot" }, "the gold was bartered")
+    }
+
+    @Test
+    fun `a ranged piglin loads its crossbow before it shoots`() {
+        val world = nether()
+        val piglin = world.spawnMob(MobKind.PIGLIN, Vec3(0.5f, netherFloor, 0.5f), random = Random(1), spawnEvent = "spawn_adult_ranged_no_hunting")
+        val player = Seen(1001, floatArrayOf(6.5f, netherFloor, 0.5f))
+        var loaded = false
+        var loadedBeforeShot = true
+        for (t in 0 until 200) {
+            val before = piglin.crossbowLoaded
+            world.tickMobs(items, Random(t), listOf(player))
+            if (piglin.crossbowLoaded) loaded = true
+            if (world.projectiles.any { it.thrower == piglin.id && it.kind == ProjectileKind.ARROW } && !loaded) loadedBeforeShot = false
+            if (world.projectiles.any { it.thrower == piglin.id }) { assertTrue(before || loaded); break }
+        }
+        assertEquals("minecraft:crossbow", piglin.mainhand?.item?.name)
+        assertTrue(loaded, "it loaded it")
+        assertTrue(loadedBeforeShot)
+        assertTrue(world.projectiles.any { it.thrower == piglin.id }, "it shot")
+    }
+
+    @Test
+    fun `a piglin out of the nether shakes and turns into a zombified piglin`() {
+        val piglin = world.spawnMob(MobKind.PIGLIN, Vec3(0.5f, ground, 0.5f), random = Random(1), spawnEvent = "spawn_adult_melee_no_hunting")
+        var shook = false
+        for (t in 0 until 400) {
+            tick(from = t)
+            if (piglin.traits.flag(40)) shook = true
+        }
+        assertTrue(shook)
+        assertEquals(listOf(MobKind.ZOMBIE_PIGMAN), world.mobs.map { it.kind })
+    }
+
+    @Test
+    fun `piglins dance once one has killed a hoglin, and count their group`() {
+        val world = nether()
+        val hunter = world.spawnMob(MobKind.PIGLIN, Vec3(0.5f, netherFloor, 0.5f), random = Random(1), spawnEvent = "spawn_adult_melee")
+        val friend = world.spawnMob(MobKind.PIGLIN, Vec3(3.5f, netherFloor, 0.5f), random = Random(2), spawnEvent = "spawn_adult_melee")
+        val hoglin = world.spawnMob(MobKind.HOGLIN, Vec3(1.5f, netherFloor, 3.5f), random = Random(3))
+        world.tickMobs(items, Random(1))
+        assertEquals(2, hunter.group, "two piglins")
+        hoglin.hurt(100f, mutableListOf(), attacker = hunter.id)
+        world.tickMobs(items, Random(2))
+        assertTrue(hunter.celebrating in setOf(93, 95) && friend.celebrating == hunter.celebrating, "they dance: ${hunter.celebrating} ${friend.celebrating}")
+        assertTrue(hunter.celebrating in hunter.shownMarkers)
+    }
+
+    @Test
+    fun `zombified piglins leave a player be till one's hurt, then come for them together`() {
+        val world = nether()
+        val one = world.spawnMob(MobKind.ZOMBIE_PIGMAN, Vec3(0.5f, netherFloor, 0.5f), random = Random(1))
+        val two = world.spawnMob(MobKind.ZOMBIE_PIGMAN, Vec3(0.5f, netherFloor, 3.5f), random = Random(2))
+        val player = Seen(1001, floatArrayOf(4.5f, netherFloor, 0.5f))
+        for (t in 0 until 100) assertTrue(world.tickMobs(items, Random(t), listOf(player)).none { it.hit == 1001L }, "left them be")
+        one.hurt(1f, mutableListOf(), byPlayer = true, attacker = 1001)
+        for (t in 100 until 110) world.tickMobs(items, Random(t), listOf(player))
+        assertEquals(1001L, one.brain.target)
+        assertEquals(1001L, two.brain.target, "the other joined in")
+    }
+
+    @Test
+    fun `a wither skeleton holds a stone sword, and fire doesn't hurt it`() {
+        val skeleton = world.spawnMob(MobKind.WITHER_SKELETON, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        tick()
+        assertEquals("minecraft:stone_sword", skeleton.mainhand?.item?.name)
+        assertFalse(skeleton.hurt(4f, mutableListOf(), cause = "lava"))
+        assertEquals("minecraft:wither", skeleton.traits.attack?.effect)
     }
 
     @Test

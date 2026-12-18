@@ -5,9 +5,10 @@ import kotlin.math.abs
 import kotlin.math.floor
 
 /*
- * Two goals the Nether's mobs bring, after Basalt's ports of the game's: a
- * hoglin's running from warped fungus, portals and respawn anchors, and a
- * strider's bobbing at the top of the lava it walks.
+ * The goals the Nether's mobs bring, after Basalt's ports of the game's: a
+ * hoglin's running from warped fungus, portals and respawn anchors, a
+ * strider's bobbing at the top of the lava it walks, and a piglin's
+ * admiring gold, bartering it, and loading its crossbow.
  */
 
 /** How far across and up and down `behavior.avoid_block` looks for a spot to flee to. */
@@ -137,3 +138,111 @@ class RiseToLiquidLevelGoal(v: JsonElement?) : Goal(JUMP) {
         }
     }
 }
+
+/**
+ * A piglin's hands as `minecraft:admire_item` and `minecraft:barter` have
+ * them, after Basalt's port of the game's: whether it's admiring what it
+ * holds up, till when, and a barter due, now or once it's done admiring.
+ */
+class Hands {
+    var admiring = false
+    var end = 0L
+    var barter = false
+    var barterAfter = false
+}
+
+/** Whether [mob] was hurt by anything within [ticks] of [now]. */
+internal fun GoalMob.recentlyHurt(ticks: Int, now: Long) = brain.hurtBy?.let { (_, at) -> now < at + maxOf(ticks, 0) } == true
+
+/**
+ * `behavior.admire_item`: with something to admire, and not just hurt, it
+ * holds it up in its other hand until its time's up, its sound now and
+ * then; then it puts it away, and a barter that waited begins.
+ */
+class AdmireItemGoal(v: JsonElement?) : Goal(0) {
+    private val sound = v.at("admire_item_sound").nonEmptyText()
+    private val soundInterval = v.at("sound_interval").range(0f to 0f)
+    private val onStart = v.at("on_admire_item_start").trigger()
+    private val onStop = v.at("on_admire_item_stop").trigger()
+    private var nextSound = 0L
+
+    override fun canUse(mob: GoalMob, cx: GoalContext) =
+        mob.hands?.admiring == true && !mob.recentlyHurt(mob.traits.admire?.cooldown ?: 0, cx.world.tick)
+
+    override fun start(mob: GoalMob, cx: GoalContext) {
+        cx.acts += GoalAct.Admire(true)
+        onStart?.let(mob::runTrigger)
+    }
+
+    override fun stop(mob: GoalMob, cx: GoalContext) {
+        cx.acts += GoalAct.Admire(false)
+        onStop?.let(mob::runTrigger)
+    }
+
+    override fun tick(mob: GoalMob, cx: GoalContext) {
+        val now = cx.world.tick
+        mob.hands?.let { if (it.admiring && it.end < now) it.admiring = false }
+        if (nextSound >= now) return
+        sound?.let { cx.acts += GoalAct.Sound(it) }
+        val (low, high) = soundInterval
+        nextSound = now + ((low + (high - low) * cx.random.nextFloat()) * 20f).toLong()
+    }
+}
+
+/** `behavior.barter`: what it was handed is bartered, its barter table's loot thrown out, unless it was just hurt, which drops the barter. */
+class BarterGoal : Goal(0) {
+    override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
+        val hands = mob.hands ?: return false
+        if (mob.recentlyHurt(mob.traits.barter?.cooldown ?: 0, cx.world.tick)) {
+            hands.barter = false
+            return false
+        }
+        return hands.barter
+    }
+
+    override fun tick(mob: GoalMob, cx: GoalContext) {
+        if (mob.traits.barter != null) cx.acts += GoalAct.Barter
+        mob.hands?.barter = false
+    }
+}
+
+/** How long a mob draws a crossbow before it's loaded, in ticks, as the game's crossbow without Quick Charge. */
+private const val CROSSBOW_LOAD_TICKS = 25
+
+/**
+ * `behavior.charge_held_item`: with a target and an unloaded crossbow in
+ * hand, it draws it for the crossbow's load time, with its sounds, and
+ * loads it with one of the goal's items, as a piglin's. A loaded crossbow
+ * is what its ranged attack shoots.
+ */
+class ChargeHeldItemGoal(v: JsonElement?) : Goal(0) {
+    private val items = v.at("items").strings()
+    private var timer = 0
+
+    private fun unloaded(mob: GoalMob) = mob.heldItem == CROSSBOW && !mob.crossbowLoaded
+
+    override fun canUse(mob: GoalMob, cx: GoalContext) = unloaded(mob) && items.isNotEmpty() && mob.brain.target?.let(cx.world::find) != null
+
+    override fun canContinue(mob: GoalMob, cx: GoalContext) = unloaded(mob)
+
+    override fun start(mob: GoalMob, cx: GoalContext) {
+        timer = CROSSBOW_LOAD_TICKS
+        mob.loadingItem(true)
+        cx.acts += GoalAct.LevelSound("crossbow.loading.start")
+    }
+
+    override fun stop(mob: GoalMob, cx: GoalContext) {
+        timer = 0
+        mob.loadingItem(false)
+    }
+
+    override fun tick(mob: GoalMob, cx: GoalContext) {
+        timer--
+        if (timer == CROSSBOW_LOAD_TICKS / 2) cx.acts += GoalAct.LevelSound("crossbow.loading.middle")
+        if (timer > 0) return
+        cx.acts += GoalAct.LoadCrossbow(items[cx.random.nextInt(items.size)].let { if (':' in it) it else "minecraft:$it" })
+        cx.acts += GoalAct.LevelSound("crossbow.loading.end")
+    }
+}
+
+internal const val CROSSBOW = "minecraft:crossbow"

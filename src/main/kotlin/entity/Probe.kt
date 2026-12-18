@@ -104,6 +104,8 @@ interface PlayerView {
     val interactionItem: String get() = heldItem
     /** What they hold carries Silk Touch, which a bee's block sensor asks. */
     val silkTouch: Boolean get() = false
+    /** They have a chest or another container open, which a piglin's `has_container_open` asks. */
+    val containerOpen: Boolean get() = false
     /** Their abilities, by the names `has_ability` asks of, as `instabuild` in creative. */
     val abilities: Set<String> get() = emptySet()
 }
@@ -292,6 +294,7 @@ class Probe(
             "has_trade_supply" -> subject?.let { flag(it.hasTradeSupply) }
             "is_sneak_held", "is_sneaking" -> player?.let { flag(it.sneaking) } ?: subject?.let { flag(false) }
             "is_sprinting" -> player?.let { flag(it.sprinting) } ?: subject?.let { flag(false) }
+            "has_container_open" -> player?.let { flag(it.containerOpen) } ?: subject?.let { flag(false) }
             "rider_count" -> subject?.let { op.compare(it.riders.toFloat(), test.numberValue(0f)) }
             // The first rider steers, and only a player's family is known of a rider.
             "is_controlling_passenger_family" -> subject?.let { has(it.controlledByPlayer && test.textValue == "player") }
