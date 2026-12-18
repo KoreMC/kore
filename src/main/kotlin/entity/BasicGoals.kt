@@ -33,6 +33,8 @@ object Goals {
             "random_look_around" -> RandomLookGoal(v)
             "eat_block" -> EatBlockGoal(v)
             "avoid_mob_type" -> AvoidMobTypeGoal(v)
+            "avoid_block" -> AvoidBlockGoal(v)
+            "rise_to_liquid_level" -> RiseToLiquidLevelGoal(v)
             "raid_garden" -> RaidGardenGoal(v)
             "stomp_turtle_egg" -> StompEggGoal(v)
             "trade_with_player" -> TradeWithPlayerGoal(v)
@@ -150,7 +152,7 @@ object Goals {
     }
 
     /** Whether Kore runs a behaviour component. */
-    fun runs(name: String) = name in setOf("float", "panic", "breed", "tempt", "follow_parent", "random_stroll", "look_at_player", "random_look_around", "eat_block", "avoid_mob_type", "raid_garden", "controlled_by_player", "run_around_like_crazy", "player_ride_tamed", "random_look_around_and_sit", "nearest_attackable_target", "hurt_by_target", "melee_attack", "melee_box_attack", "ranged_attack", "fire_at_target", "jump_around_target", "move_around_target", "flee_sun", "leap_at_target", "swell", "drink_potion", "drink_milk", "nearest_prioritized_attackable_target", "slime_keep_on_jumping", "slime_float", "slime_random_direction", "slime_attack", "take_block", "place_block", "silverfish_merge_with_stone", "silverfish_wake_up_friends", "find_mount", "mount_pathing", "move_towards_target", "stomp_attack", "skeleton_horse_trap",
+    fun runs(name: String) = name in setOf("float", "panic", "breed", "tempt", "follow_parent", "random_stroll", "look_at_player", "random_look_around", "eat_block", "avoid_mob_type", "avoid_block", "rise_to_liquid_level", "raid_garden", "controlled_by_player", "run_around_like_crazy", "player_ride_tamed", "random_look_around_and_sit", "nearest_attackable_target", "hurt_by_target", "melee_attack", "melee_box_attack", "ranged_attack", "fire_at_target", "jump_around_target", "move_around_target", "flee_sun", "leap_at_target", "swell", "drink_potion", "drink_milk", "nearest_prioritized_attackable_target", "slime_keep_on_jumping", "slime_float", "slime_random_direction", "slime_attack", "take_block", "place_block", "silverfish_merge_with_stone", "silverfish_wake_up_friends", "find_mount", "mount_pathing", "move_towards_target", "stomp_attack", "skeleton_horse_trap",
     "swim_idle", "swim_wander", "random_swim", "follow_flock", "float_wander",
     "squid_idle", "squid_dive", "squid_out_of_water", "squid_move_away_from_ground", "squid_flee",
     "move_to_water", "move_to_lava", "move_to_liquid", "move_to_land", "croak", "eat_mob", "jump_to_block", "lay_egg", "go_home", "play_dead",

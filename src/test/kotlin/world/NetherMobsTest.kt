@@ -13,7 +13,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
-/** Ghasts, blazes, shulkers and breezes, running their entity files. */
+/** Ghasts, blazes, shulkers, breezes, hoglins, zoglins, striders and magma cubes, running their entity files. */
 class NetherMobsTest {
     private lateinit var world: FlatWorld
     private lateinit var items: ItemStacks
@@ -206,14 +206,116 @@ class NetherMobsTest {
     }
 
     @Test
-    fun `the nether's monsters are ghasts and endermen, and no more than two ghasts come near`() {
+    fun `the nether wastes' monsters are ghasts, endermen and magma cubes, and no more than two ghasts come near`() {
         val nether = FlatWorld(vanillaData.blocks, listOf(block("minecraft:netherrack")), dimension = Dimension.NETHER)
         nether.entities = vanillaData.entities
         val player = Vec3(0.5f, nether.spawn.y.toFloat(), 0.5f)
         val spawned = (0 until 2000).flatMap { nether.spawnMonsters(listOf(player), Random(it)) }
         assertTrue(spawned.isNotEmpty())
-        assertTrue(spawned.all { it.kind == MobKind.GHAST || it.kind == MobKind.ENDERMAN }, "${spawned.map { it.kind }.toSet()}")
+        val kinds = spawned.map { it.kind }.toSet()
+        assertTrue(MobKind.GHAST in kinds && MobKind.MAGMA_CUBE in kinds && kinds.all { it == MobKind.GHAST || it == MobKind.ENDERMAN || it == MobKind.MAGMA_CUBE }, "$kinds")
         assertTrue(nether.mobs.count { it.kind == MobKind.GHAST } <= 2)
+    }
+
+    @Test
+    fun `hoglins come in fours in the crimson forest, and striders on lava`() {
+        val crimson = FlatWorld(vanillaData.blocks, listOf(block("minecraft:netherrack")), dimension = Dimension.NETHER, biome = org.koremc.storage.BIOME_IDS.getValue("crimson_forest"))
+        crimson.entities = vanillaData.entities
+        val player = Vec3(0.5f, crimson.spawn.y.toFloat(), 0.5f)
+        val spawned = (0 until 400).flatMap { crimson.spawnMonsters(listOf(player), Random(it)) }
+        assertTrue(spawned.any { it.kind == MobKind.HOGLIN }, "${spawned.map { it.kind }.toSet()}")
+        assertTrue(spawned.none { it.kind == MobKind.GHAST || it.kind == MobKind.MAGMA_CUBE }, "${spawned.map { it.kind }.toSet()}")
+        val lava = FlatWorld(vanillaData.blocks, listOf(block("minecraft:netherrack"), block("minecraft:lava")), dimension = Dimension.NETHER)
+        lava.entities = vanillaData.entities
+        val striders = (0 until 2000).flatMap { lava.spawnMonsters(listOf(Vec3(0.5f, lava.spawn.y.toFloat(), 0.5f)), Random(it)) }.filter { it.kind == MobKind.STRIDER }
+        assertTrue(striders.isNotEmpty(), "striders came")
+        assertTrue(striders.all { it.position.y == MIN_Y + 2f }, "on top of the lava: ${striders.map { it.position.y }.toSet()}")
+    }
+
+    @Test
+    fun `a big magma cube hops high after a player, hurts them by touch, shrugs off lava, and splits when it dies`() {
+        val cube = world.spawnMob(MobKind.MAGMA_CUBE, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        cube.runEvent("spawn_large")
+        cube.health = cube.maxHealth
+        assertEquals(4, cube.traits.variant)
+        val player = Seen(1001, floatArrayOf(6.5f, ground, 0.5f))
+        var hit = false
+        var top = ground
+        for (t in 0 until 300) {
+            val news = world.tickMobs(items, Random(t), listOf(player))
+            top = maxOf(top, cube.position.y)
+            if (news.any { it.mob === cube && it.hit == 1001L }) hit = true
+        }
+        assertTrue(top - ground > 1.5f, "a big one hops higher than a slime: ${top - ground}")
+        assertTrue(hit, "it hurt them by touch")
+        assertTrue(cube.traits.fireImmune)
+        assertFalse(cube.hurt(4f, mutableListOf(), cause = "lava"), "lava doesn't hurt it")
+        cube.hurt(100f, mutableListOf())
+        repeat(40) { world.tickMobs(items, Random(900 + it)) }
+        val children = world.mobs.filter { it.kind == MobKind.MAGMA_CUBE }
+        assertTrue(children.size in 2..4, "it split: ${children.size}")
+        assertTrue(children.all { it.traits.variant == 2 })
+    }
+
+    @Test
+    fun `a hoglin attacks a player, and out of the nether shakes and turns into a zoglin`() {
+        val hoglin = world.spawnMob(MobKind.HOGLIN, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        hoglin.runEvent("spawn_adult")
+        val player = Seen(1001, floatArrayOf(3.5f, ground, 0.5f))
+        var hit = false
+        var shook = false
+        for (t in 0 until 400) {
+            val news = world.tickMobs(items, Random(t), listOf(player))
+            if (news.any { it.mob.kind == MobKind.HOGLIN && it.hit == 1001L }) hit = true
+            if (hoglin.traits.flag(40)) shook = true
+        }
+        assertTrue(hit, "it attacked them")
+        assertTrue(shook, "it shook as it turned")
+        assertTrue(world.mobs.any { it.kind == MobKind.ZOGLIN }, "it became a zoglin: ${world.mobs.map { it.kind }}")
+        assertTrue(world.mobs.none { it.kind == MobKind.HOGLIN })
+    }
+
+    @Test
+    fun `a hoglin in the nether stays one, and runs from warped fungus`() {
+        val nether = FlatWorld(vanillaData.blocks, listOf(block("minecraft:netherrack")), dimension = Dimension.NETHER)
+        nether.entities = vanillaData.entities
+        nether.loot = vanillaData.loot
+        val floor = MIN_Y + 1f
+        nether[BlockPos(2, floor.toInt(), 0)] = block("minecraft:warped_fungus")
+        val hoglin = nether.spawnMob(MobKind.HOGLIN, Vec3(0.5f, floor, 0.5f), random = Random(1))
+        hoglin.runEvent("spawn_adult")
+        for (t in 0 until 400) nether.tickMobs(items, Random(t))
+        assertEquals(MobKind.HOGLIN, nether.mobs.single().kind, "it stayed a hoglin")
+        assertTrue(hoglin.position.distanceTo(Vec3(2.5f, floor, 0.5f)) > 6f, "it ran from the fungus: ${hoglin.position}")
+    }
+
+    @Test
+    fun `a zoglin attacks a player`() {
+        val zoglin = world.spawnMob(MobKind.ZOGLIN, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        val player = Seen(1001, floatArrayOf(4.5f, ground, 0.5f))
+        val hit = (0 until 200).any { t -> world.tickMobs(items, Random(t), listOf(player)).any { it.mob === zoglin && it.hit == 1001L } }
+        assertTrue(hit)
+    }
+
+    @Test
+    fun `a strider stands in lava at its top, unhurt, and shivers out of it`() {
+        val lava = FlatWorld(vanillaData.blocks, listOf(block("minecraft:netherrack"), block("minecraft:lava"), block("minecraft:lava")), dimension = Dimension.NETHER)
+        lava.entities = vanillaData.entities
+        lava.loot = vanillaData.loot
+        val strider = lava.spawnMob(MobKind.STRIDER, Vec3(0.5f, MIN_Y + 3f, 0.5f), random = Random(1))
+        strider.runEvent("spawn_adult")
+        val heights = mutableListOf<Float>()
+        for (t in 0 until 200) {
+            lava.tickMobs(items, Random(t))
+            if (t >= 100) heights += strider.position.y
+        }
+        assertTrue(heights.all { it in MIN_Y + 1.8f..MIN_Y + 3f }, "it kept at the top of the lava: ${heights.min()}..${heights.max()}")
+        assertEquals(strider.maxHealth, strider.health, "the lava didn't hurt it")
+        assertFalse(strider.traits.flag(40), "warm in lava")
+        val dry = world.spawnMob(MobKind.STRIDER, Vec3(0.5f, ground, 0.5f), random = Random(1))
+        dry.runEvent("spawn_adult")
+        tick(times = 5)
+        assertTrue(dry.traits.flag(40), "it shivers out of lava")
     }
 
     @Test

@@ -1,5 +1,6 @@
 package org.koremc.world
 
+import org.koremc.storage.BIOME_IDS
 import org.koremc.entity.Dweller
 import org.koremc.entity.ShareOffer
 import org.koremc.entity.MILK_DRINK
@@ -86,6 +87,8 @@ private const val AIMING_FLAG = 88
 private const val CHARGED_FLAG = 27
 
 /** The hurts armour softens on a mob. */
+/** The causes a fire immune mob takes no harm from. */
+private val FIRE_CAUSES = setOf("fire", "fire_tick", "lava", "magma", "campfire", "soul_campfire")
 private val ARMOURED_CAUSES = setOf("entity_attack", "projectile", "entity_explosion", "block_explosion", "lightning", "fire", "lava", "thorns")
 
 /** How often a mob drops a piece of gear it came with. */
@@ -566,6 +569,10 @@ enum class MobKind(
     BLAZE("minecraft:blaze", "Blaze", 20f, 0.5f, 1.8f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList(), fallsSafely = true),
     SHULKER("minecraft:shulker", "Shulker", 30f, 1f, 1f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     BREEZE("minecraft:breeze", "Breeze", 30f, 0.6f, 1.77f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList(), fallsSafely = true),
+    HOGLIN("minecraft:hoglin", "Hoglin", 40f, 1.4f, 1.4f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    ZOGLIN("minecraft:zoglin", "Zoglin", 40f, 1.4f, 1.4f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    STRIDER("minecraft:strider", "Strider", 20f, 0.9f, 1.7f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
+    MAGMA_CUBE("minecraft:magma_cube", "Magma Cube", 16f, 2.08f, 2.08f, climate = false, voices = emptyList(), food = emptySet(), loot = emptyList()),
     ;
 
     /** Whether Kore had it before mobs ran their files, so it starts as Kore's always did, grown or a baby, never by chance. */
@@ -3049,6 +3056,14 @@ class Mob(
         val around = world.surroundings(position, height, Vec3(position.x, position.y + height * EYES, position.z))
         val wasBurning = fireTicks > 0
         val resists = effects[Effect.FIRE_RESISTANCE] != null
+        // One its file makes fire immune, as a strider or magma cube, neither burns nor catches fire.
+        if (traits.fireImmune) {
+            if (fireTicks > 0) {
+                fireTicks = 0
+                reshaped = true
+            }
+            return
+        }
         if (around.lava) {
             if (world.rules.fireDamage && !resists) hurt(LAVA_DAMAGE, news, cause = "lava")
             fireTicks = maxOf(fireTicks, LAVA_BURN_TICKS)
@@ -3072,6 +3087,7 @@ class Mob(
      */
     internal fun hurt(damage: Float, news: MutableList<MobNews>, byPlayer: Boolean = false, attacker: Long? = null, cause: String = "entity_attack"): Boolean {
         if (dead || damage <= 0) return false
+        if (traits.fireImmune && cause in FIRE_CAUSES) return false
         // A still guardian's spikes hurt whoever hits it close up, before it takes the hit.
         if (attacker != null && cause == "entity_attack" && isGuardian && !guardianMoving) news += MobNews(this, spiked = attacker)
         // A shulker's closed shell shrugs off what's shot at it.
@@ -3560,12 +3576,12 @@ private fun slimeSize(size: Int) = when {
 }
 
 /**
- * A slime of size 2 or more that died leaving two to four of half its
+ * A slime or magma cube of size 2 or more that died leaving two to four of half its
  * size, as the game's does, after Basalt's port: at the middle of the
  * block it died at, facing its way, whole, and as persistent as it was.
  */
 private fun FlatWorld.splitSlime(mob: Mob, random: Random) {
-    if (mob.kind != MobKind.SLIME) return
+    if (mob.kind != MobKind.SLIME && mob.kind != MobKind.MAGMA_CUBE) return
     val size = mob.traits.variant ?: return
     if (size < 2) return
     val at = Vec3(kotlin.math.floor(mob.position.x) + 0.5f, kotlin.math.floor(mob.position.y), kotlin.math.floor(mob.position.z) + 0.5f)
@@ -4155,12 +4171,37 @@ private val PACKS = mapOf(
 )
 
 /**
- * The Nether's monsters, as its spawn rules have them for its wastes: ghasts
- * in any light, no more than two near, and now and then an enderman in the
- * dark; and the End's, endermen in fours in any light.
+ * The Nether's monsters, as its spawn rules have them for each of its
+ * biomes, by the tags the game gives them: ghasts in any light, no more
+ * than two near; an enderman in the dark, or the warped forest's in any
+ * light; magma cubes, many in the basalt deltas; hoglins in fours in the
+ * crimson forest; and striders on lava. The End's are endermen in fours
+ * in any light.
  */
-private val NETHER_WEIGHTS = listOf(MobKind.GHAST to 40, MobKind.ENDERMAN to 6)
-private val NETHER_PACKS = mapOf(MobKind.GHAST to 1..1, MobKind.ENDERMAN to 1..1)
+private class NetherSpawn(val kind: MobKind, val weight: Int, val pack: IntRange, val tag: String?)
+
+private val NETHER_SPAWNS = listOf(
+    NetherSpawn(MobKind.GHAST, 40, 1..1, "spawn_ghast"),
+    NetherSpawn(MobKind.ENDERMAN, 6, 1..1, "spawn_endermen"),
+    NetherSpawn(MobKind.ENDERMAN, 10, 1..1, "warped_forest"),
+    NetherSpawn(MobKind.MAGMA_CUBE, 10, 1..4, "spawn_magma_cubes"),
+    NetherSpawn(MobKind.MAGMA_CUBE, 100, 2..5, "spawn_many_magma_cubes"),
+    NetherSpawn(MobKind.HOGLIN, 20, 4..4, "crimson_forest"),
+    NetherSpawn(MobKind.STRIDER, 20, 2..4, null),
+)
+
+/** The tags the game gives each Nether biome that its spawn rules ask for. */
+private val NETHER_TAGS = mapOf(
+    "hell" to setOf("spawn_ghast", "spawn_endermen", "spawn_magma_cubes"),
+    "crimson_forest" to setOf("crimson_forest"),
+    "warped_forest" to setOf("warped_forest", "spawn_endermen"),
+    "soulsand_valley" to setOf("spawn_ghast"),
+    "basalt_deltas" to setOf("spawn_ghast", "spawn_many_magma_cubes"),
+)
+
+/** Blocks the Nether's hoglins and magma cubes won't appear on. */
+private val NETHER_SPAWN_BARRED = setOf("minecraft:nether_wart_block", "minecraft:shroomlight")
+
 private val END_WEIGHTS = listOf(MobKind.ENDERMAN to 10)
 private val END_PACKS = mapOf(MobKind.ENDERMAN to 4..4)
 private const val GHAST_LIMIT = 2
@@ -4297,25 +4338,48 @@ fun FlatWorld.spawnMonsters(players: List<Vec3>, random: Random = Random.Default
  */
 private fun FlatWorld.otherMonsters(player: Vec3, players: List<Vec3>, random: Random): List<Mob> {
     val nether = dimension == Dimension.NETHER
-    val weights = if (nether) NETHER_WEIGHTS else END_WEIGHTS
-    val kind = MobKind.entries[weighted(weights.map { it.first.ordinal to it.second }, random)]
+    val (kind, pack, dark) = if (nether) {
+        val tags = NETHER_TAGS[BIOME_IDS.entries.firstOrNull { it.value == biome }?.key] ?: NETHER_TAGS.getValue("hell")
+        val spawns = NETHER_SPAWNS.filter { it.tag == null || it.tag in tags }
+        val spawn = spawns[weighted(spawns.indices.map { it to spawns[it].weight }, random)]
+        Triple(spawn.kind, spawn.pack, spawn.kind == MobKind.ENDERMAN && spawn.tag != "warped_forest")
+    } else {
+        val kind = MobKind.entries[weighted(END_WEIGHTS.map { it.first.ordinal to it.second }, random)]
+        Triple(kind, END_PACKS.getValue(kind), false)
+    }
     if (kind == MobKind.GHAST && mobs.count { it.kind == MobKind.GHAST && !it.dead && it.position.distanceTo(player) <= CAP_RANGE } >= GHAST_LIMIT) return emptyList()
-    val dark = nether && kind == MobKind.ENDERMAN
     val angle = random.nextDouble(0.0, 2 * Math.PI)
     val distance = random.nextInt(MONSTER_NEAREST, MONSTER_FURTHEST + 1)
     val centreX = player.x + kotlin.math.cos(angle) * distance
     val centreZ = player.z + kotlin.math.sin(angle) * distance
-    val pack = (if (nether) NETHER_PACKS else END_PACKS).getValue(kind)
     val spawned = mutableListOf<Mob>()
     repeat(random.nextInt(pack.first, pack.last + 1)) {
         val x = kotlin.math.floor(centreX).toInt() + random.nextInt(-PACK_SPREAD, PACK_SPREAD + 1)
         val z = kotlin.math.floor(centreZ).toInt() + random.nextInt(-PACK_SPREAD, PACK_SPREAD + 1)
-        val (ground, wet) = darkGround(x, kotlin.math.floor(player.y).toInt(), z, dark = dark) ?: return@repeat
-        val at = Vec3(x + 0.5f, ground + 1f, z + 0.5f)
-        if (wet || !isClear(at, kind.width, kind.height) || players.any { it.distanceTo(at) < MONSTER_NEAREST }) return@repeat
+        val at = if (kind == MobKind.STRIDER) {
+            // Striders appear on top of lava.
+            val top = lavaTop(x, kotlin.math.floor(player.y).toInt(), z) ?: return@repeat
+            Vec3(x + 0.5f, top + 1f, z + 0.5f)
+        } else {
+            val (ground, wet) = darkGround(x, kotlin.math.floor(player.y).toInt(), z, dark = dark) ?: return@repeat
+            if (wet) return@repeat
+            if ((kind == MobKind.HOGLIN || kind == MobKind.MAGMA_CUBE) && stateAt(BlockPos(x, ground, z))?.name in NETHER_SPAWN_BARRED) return@repeat
+            Vec3(x + 0.5f, ground + 1f, z + 0.5f)
+        }
+        if (!isClear(at, kind.width, kind.height) || players.any { it.distanceTo(at) < MONSTER_NEAREST }) return@repeat
         spawned += spawnMob(kind, at, random.nextFloat() * 360, random = random).also { it.despawns = true }
     }
     return spawned
+}
+
+/** The height of the lava at the top of the column [x], [z], near [y], with air over it, or null if there's none. */
+private fun FlatWorld.lavaTop(x: Int, y: Int, z: Int): Int? {
+    for (height in minOf(MAX_Y - 1, y + GROUND_SEARCH) downTo maxOf(MIN_Y, y - GROUND_SEARCH)) {
+        val name = stateAt(BlockPos(x, height, z))?.name
+        if (name != "minecraft:lava" && name != "minecraft:flowing_lava") continue
+        return height.takeIf { mobTerrain.block(x, height + 1, z)?.isAir != false }
+    }
+    return null
 }
 
 /**

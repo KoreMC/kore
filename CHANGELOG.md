@@ -14,6 +14,9 @@ Each release, newest first, with the client version it's for. What's done since 
 - Fireballs, shulker bullets, wither skulls and the breeze's wind charge, ready for the mobs that shoot them
 - Ghasts, blazes, shulkers and breezes
 - Ghasts and endermen spawn in the Nether, and endermen in the End, in place of the overworld's monsters
+- Hoglins, zoglins, striders and magma cubes
+- The Nether spawns by its biome: magma cubes, hoglins in the crimson forest, and striders on lava
+- Fire immune mobs no longer burn in fire or lava
 - The log ends a stop with saving the world, then the server stopped
 - The console log shows the values it names in the game's amethyst and words to type in yellow
 - A player who dies burning no longer burns on as a small flame
