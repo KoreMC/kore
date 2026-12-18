@@ -679,6 +679,12 @@ import org.koremc.world.releaseSilverfish
 import org.koremc.world.golemBuilt
 import org.koremc.world.mobHitsMob
 import org.koremc.world.mobSpearsMob
+import org.koremc.entity.KineticCharge
+import org.koremc.entity.KineticOutcome
+import org.koremc.entity.KineticWeapon
+import org.koremc.entity.lookOf
+import org.koremc.entity.segmentEnters
+import org.koremc.entity.speedAlong
 import org.koremc.world.tickOrbs
 import org.koremc.world.tickProjectiles
 import org.koremc.world.tickRandomly
@@ -1798,6 +1804,10 @@ class Session(
     /** How the player last moved, as the client reported it. */
     private var delta = Vec3(0f, 0f, 0f)
 
+    /** The spear the player has raised to charge with, and the hotbar slot it's in, while use is held. */
+    private var spear: KineticCharge? = null
+    private var spearSlot = -1
+
     /** How far the player has fallen since they last stood on something, in blocks. */
     private var fallDistance = 0f
 
@@ -2507,7 +2517,7 @@ class Session(
         listOfNotNull(
             ActorFlag.BREATHING.takeIf { breathing }, ActorFlag.SPRINTING.takeIf { sprinting }, ActorFlag.SNEAKING.takeIf { sneaking },
             ActorFlag.ON_FIRE.takeIf { vitals.fireTicks > 0 }, ActorFlag.SWIMMING.takeIf { swimming }, ActorFlag.GLIDING.takeIf { gliding },
-            ActorFlag.USING_ITEM.takeIf { eating != null || drawing != null || loading != null }, ActorFlag.BLOCKING.takeIf { shieldRaisedAt != null },
+            ActorFlag.USING_ITEM.takeIf { eating != null || drawing != null || loading != null || spear != null }, ActorFlag.BLOCKING.takeIf { shieldRaisedAt != null },
             ActorFlag.DAMAGE_NEARBY_MOBS.takeIf { spinning }, ActorFlag.SLEEPING.takeIf { sleepingIn != null },
         )
 
@@ -3209,6 +3219,7 @@ class Session(
         if (eating?.let { withHand(it.offhand) { it.slot != handSlot || it.item != heldStack?.item?.name } } == true) eating = null
         if (drawing?.let { withHand(it.offhand) { val held = heldStack?.item?.name; it.slot != handSlot || (held != BOW && held != TRIDENT) } } == true) drawing = null
         if (loading?.let { withHand(it.offhand) { it.slot != handSlot || heldStack?.item?.name != CROSSBOW } } == true) loading = null
+        if (spear != null && (spearSlot != heldSlot || heldStack?.item?.components?.let(KineticWeapon::of) == null)) spear = null
         return was && eating == null && drawing == null && loading == null
     }
 
@@ -3301,6 +3312,7 @@ class Session(
             // What's let go of is what was drawn or loading, in whichever hand it was.
             InventoryTransaction.RELEASE_ITEM -> {
                 eating = null
+                spear = null
                 drawing?.let { drawn -> withHand(drawn.offhand) { if (hand[drawn.slot]?.stack?.item?.name == TRIDENT) throwTrident(drawn) else loose(drawn) } }
                 drawing = null
                 loading?.let { withHand(it.offhand) { loadOnRelease() } }
@@ -3408,6 +3420,7 @@ class Session(
         ProjectileKind.thrownFrom(held.stack.item.name)?.let { return throwHeld(it) }
         if (held.stack.item.name == FISHING_ROD) return useRod()
         if (held.stack.item.name == BOW || held.stack.item.name == TRIDENT) return draw(held)
+        KineticWeapon.of(held.stack.item.components)?.let { return raiseSpear(it) }
         if (held.stack.item.name == CROSSBOW) return useCrossbow(held)
         if (held.stack.item.name == FIREWORK_ROCKET) return boostGlide(held)
         if (held.stack.item.name != EMPTY_MAP) return
@@ -3469,6 +3482,113 @@ class Session(
         if (bow && !creative && arrowToShoot() == null) return
         if (!bow && held.stack.damage >= held.stack.item.maxDurability - 1) return
         if (drawing?.let { it.slot == handSlot && it.offhand == offhandInUse } != true) drawing = Drawing(handSlot, aliveTicks, offhandInUse)
+    }
+
+    /**
+     * The player raising the spear they hold to charge with it, as the
+     * game's item use copies its `minecraft:kinetic_weapon` onto them, the
+     * creative reach in creative. Holding use doesn't start it over.
+     */
+    private fun raiseSpear(weapon: KineticWeapon) {
+        if (!world.features.combat || spear != null && spearSlot == heldSlot) return
+        spear = KineticCharge(weapon, 1f, creative)
+        spearSlot = heldSlot
+    }
+
+    /**
+     * The player's spear charge for the tick, as Basalt ports the game's
+     * DealKineticDamageSystem: past its delay, every mob, and every player
+     * with PvP on, that the segment of their look from the near to the far
+     * reach passes through, boxes grown by the margin and short of the
+     * first block, may be dismounted, hit and pushed by how fast the player
+     * closes on them along their look. A hit is the player's attack with
+     * the closing speed's damage on top, Strength, Weakness and Sharpness
+     * counted; it tires them and wears the spear, outside creative.
+     */
+    internal fun chargeTick(players: Collection<Session>) {
+        val charge = spear ?: return
+        if (dead || gameMode == GameMode.SPECTATOR) {
+            spear = null
+            return
+        }
+        if (charge.active) {
+            val eye = eyes()
+            val look = lookOf(pitch, yaw)
+            val (near, far) = charge.reach
+            val from = floatArrayOf(eye.x + look[0] * near, eye.y + look[1] * near, eye.z + look[2] * near)
+            val to = floatArrayOf(eye.x + look[0] * far, eye.y + look[1] * far, eye.z + look[2] * far)
+            val moved = floatArrayOf(delta.x, delta.y, delta.z)
+            val speed = speedAlong(moved, look)
+            val margin = charge.weapon.margin
+            fun enters(low: FloatArray, high: FloatArray) =
+                segmentEnters(from, to, FloatArray(3) { low[it] - margin }, FloatArray(3) { high[it] + margin })?.let { t -> Vec3(from[0] + (to[0] - from[0]) * t, from[1] + (to[1] - from[1]) * t, from[2] + (to[2] - from[2]) * t) }
+            if (world.features.mobs) for (mob in world.mobs.toList()) {
+                if (mob.dead || mob.id !in shownMobs || !charge.mayHit(mob.id)) continue
+                val b = mob.mover.bounds()
+                val entry = enters(floatArrayOf(b[0], b[1], b[2]), floatArrayOf(b[3], b[4], b[5])) ?: continue
+                val outcome = charge.outcome(speed, speed - speedAlong(mob.mover.velocity, look), mob.vehicleId != null)
+                if (!outcome.any || !world.clearBetween(eye, entry)) continue
+                spearMob(mob, outcome)
+                charge.hit(mob.id)
+            }
+            if (world.features.combat && world.rules.pvp) for (other in players) {
+                if (other === this || !other.isInGame || other.dead || other.gameMode == GameMode.SPECTATOR || other.entityId !in shownPlayers) continue
+                if (!charge.mayHit(other.entityId)) continue
+                val f = other.feet
+                val half = PLAYER_WIDTH / 2f
+                val entry = enters(floatArrayOf(f.x - half, f.y, f.z - half), floatArrayOf(f.x + half, f.y + other.playerHeight(), f.z + half)) ?: continue
+                val outcome = charge.outcome(speed, speed - speedAlong(floatArrayOf(other.delta.x, other.delta.y, other.delta.z), look), other.riding != null)
+                if (!outcome.any || !world.clearBetween(eye, entry)) continue
+                spearPlayer(other, outcome)
+                charge.hit(other.entityId)
+            }
+        }
+        charge.ticks++
+        if (charge.done) spear = null
+    }
+
+    /** The damage of a spear charge's hit: the player's attack, with the closing speed's [bonus], Strength, Weakness and Sharpness. */
+    private fun chargeDamage(bonus: Float, held: ItemStack?) =
+        withStrength(1f + bonus, effects.level(Effect.STRENGTH), effects.level(Effect.WEAKNESS)) + sharpnessDamage(held)
+
+    /** The player's charge hitting [mob]. */
+    private fun spearMob(mob: Mob, outcome: KineticOutcome) {
+        if (outcome.dismount) mob.vehicleId?.let(world::mobWith)?.seats?.remove(mob.id)
+        val held = heldStack
+        val fresh = !mob.inGrace
+        val news = mutableListOf<MobNews>()
+        val hurt = outcome.damage?.let { bonus ->
+            mob.hurt(chargeDamage(bonus, held), news, byPlayer = true, attacker = entityId).also {
+                hurtMob = mob.id
+                mobHits++
+                showAround(mob.position.toBlockPos(), LevelSoundEvent(if (it) ATTACK_STRONG else ATTACK_NO_DAMAGE, mob.eyes, -1, entityType = PLAYER_ENTITY))
+            }
+        }
+        viewers().showMobNews(news)
+        if (outcome.knockback && fresh && hurt != false) mob.pushed(feet, meleePush(held?.levelOf(KNOCKBACK) ?: 0, false))
+        log.debug("{} speared a {}{}", name, mob.kind.title, outcome.damage?.let { ", for $it more" }.orEmpty())
+        chargeHit(held)
+    }
+
+    /** The player's charge hitting [target], another player. */
+    private fun spearPlayer(target: Session, outcome: KineticOutcome) {
+        if (outcome.dismount && target.riding != null) target.leaveVehicle(land = true)
+        val held = heldStack
+        val fresh = !target.vitals.inGrace
+        val hurt = outcome.damage?.let { bonus ->
+            target.hurt(chargeDamage(bonus, held), DamageCause.ATTACK, by = this, weapon = held).also {
+                showAround(target.feet.toBlockPos(), LevelSoundEvent(if (it) ATTACK_STRONG else ATTACK_NO_DAMAGE, target.eyes(), -1, entityType = PLAYER_ENTITY))
+            }
+        }
+        if (outcome.knockback && fresh && hurt != false) target.knockBack(feet, meleePush(held?.levelOf(KNOCKBACK) ?: 0, false))
+        log.debug("{} speared {}{}", name, target.name, outcome.damage?.let { ", for $it more" }.orEmpty())
+        chargeHit(held)
+    }
+
+    /** A charge's hit tires the player and wears the spear, outside creative. */
+    private fun chargeHit(held: ItemStack?) {
+        exhaust(ATTACK_EXHAUSTION)
+        if (!creative && held != null) wearHeld(wearFromHitting(held.item.name), unforeseen = true)
     }
 
     /** Whether the player's in water or out in the rain, where Impaling hurts them more and Riptide launches them. */
@@ -6299,7 +6419,7 @@ class Session(
     private fun look() = Look(
         position, pitch, yaw, headYaw, onGround, sneaking, sprinting, swimming, gliding, heldSlot, inventory.items[heldSlot]?.stack,
         inventory.offhand[0]?.stack, inventory.armour.contents().map { it?.stack }, effects.visible(), effects[Effect.INVISIBILITY] != null,
-        vitals.fireTicks > 0, eating != null || drawing != null || loading != null, shieldRaisedAt != null, spinning, sleepingIn,
+        vitals.fireTicks > 0, eating != null || drawing != null || loading != null || spear != null, shieldRaisedAt != null, spinning, sleepingIn,
     )
 
     /**
@@ -10092,6 +10212,11 @@ private fun cartHurtData(cart: Minecart): List<DataItem> = listOfNotNull(
 )
 
 /** Runs the world's boats a tick: those no one steers float and take on the mobs they touch, which everyone around hears get in. */
+/** Every player's spear charge, as the game's DealKineticDamageSystem runs each tick. */
+internal fun Collection<Session>.tickCharges() {
+    for (session in this) if (session.isInGame) session.chargeTick(this)
+}
+
 internal fun Collection<Session>.tickBoats(game: GameData) {
     val news = game.world.tickBoats(filter { it.isInGame && !it.dead }.map { it.seenByMobs() }, game.random)
     if (news.isNotEmpty()) showAround(news.map { it.boat.at.toBlockPos() to LevelSoundEvent(it.sound, it.boat.at, -1, it.boat.identifier, false, it.boat.id) })
@@ -10782,6 +10907,7 @@ class Sessions(
             sessions.tickHooks(game)
             sessions.tickClouds(game)
             sessions.tickMobs(game)
+            sessions.tickCharges()
             sessions.tickBoats(game)
             sessions.tickCarts(game)
             sessions.tickTnt(game)

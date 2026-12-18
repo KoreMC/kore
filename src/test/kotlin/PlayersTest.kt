@@ -1,5 +1,6 @@
 package org.koremc
 
+import org.koremc.entity.KineticWeapon
 import org.koremc.world.ANCHOR_BLAST
 import org.koremc.world.Blast
 import io.netty.buffer.ByteBuf
@@ -144,6 +145,7 @@ private const val SNOWBALL = 7
 private const val FISHING_ROD_ID = 41
 private const val SADDLE = 42
 private const val GOLD_INGOT = 43
+private const val SPEAR = 44
 private const val ENDER_PEARL = 8
 private const val BOW = 9
 private const val ARROW = 10
@@ -197,6 +199,7 @@ class PlayersTest {
     private val wheat = ItemDefinition("minecraft:wheat", WHEAT, componentBased = false, ItemVersion.NONE)
     private val saddle = ItemDefinition("minecraft:saddle", SADDLE, componentBased = false, ItemVersion.NONE, maxStackSize = 1)
     private val goldIngot = ItemDefinition("minecraft:gold_ingot", GOLD_INGOT, componentBased = false, ItemVersion.NONE)
+    private val spear = vanillaData.items.first { it.name == "minecraft:iron_spear" }.copy(runtimeId = SPEAR)
 
     /** Chance that always rolls the most it can: rockets fly their longest before they burst, so tests know where. */
     private val longestRolls = object : Random() {
@@ -212,7 +215,7 @@ class PlayersTest {
     private var lastSave: NbtMap? = null
     private val game = GameData(
         world, emptyList(), org.koremc.protocol.BlockDefinitions(emptyList()), creative, emptyMap(), Drops(emptyList(), creative, palette),
-        items = ItemStacks(listOf(helmet, chestplate, shield, sword, axe, mace, snowball, rod, enderPearl, bow, arrow, crossbow, trident, windCharge, splashPotion, lingeringPotion, firework, bucket, milkBucket, wheat, saddle, goldIngot),
+        items = ItemStacks(listOf(helmet, chestplate, shield, sword, axe, mace, snowball, rod, enderPearl, bow, arrow, crossbow, trident, windCharge, splashPotion, lingeringPotion, firework, bucket, milkBucket, wheat, saddle, goldIngot, spear),
             creative, palette,
         ),
         players = object : PlayerSaves {
@@ -1153,6 +1156,62 @@ class PlayersTest {
         val lost = 20f - alex.session.vitals.health
         assertTrue(lost in 6f..10f, "Alex lost $lost")
         assertTrue(alex.received().any { it.contentEquals(ActorEvent(2, ActorEvent.HURT, DamageCause.ARROW.id).encode()) })
+    }
+
+    /** Steve raises his spear facing Alex, both run at each other, and the hurt Alex took. */
+    private fun spearCharge(pvp: Boolean = true): Float {
+        world.rules.set("pvp", pvp)
+        val steve = Client(1, "Steve", "1111")
+        val alex = Client(2, "Alex", "2222")
+        steve.moves(Vec3(0.5f, -61.38f, 0.5f))
+        alex.moves(Vec3(0.5f, -61.38f, 10.5f))
+        tick()
+        steve.session.give(ItemStack(spear))
+        steve.throws(SPEAR)
+        val sessions = clients.map { it.session }
+        // Still, through the spear's wind-up: Alex is out of reach.
+        repeat(15) { sessions.tickCharges() }
+        assertEquals(20f, alex.session.vitals.health)
+        for (step in 1..12) {
+            steve.moves(Vec3(0.5f, -61.38f, 0.5f + 0.28f * step), delta = Vec3(0f, 0f, 0.28f))
+            alex.moves(Vec3(0.5f, -61.38f, 10.5f - 0.28f * step), yaw = 180f, delta = Vec3(0f, 0f, -0.28f))
+            sessions.tickCharges()
+            if (alex.session.vitals.health < 20f) break
+        }
+        return 20f - alex.session.vitals.health
+    }
+
+    @Test
+    fun `a raised spear charged at a player hurts them by how fast the two close, and wears`() {
+        val lost = spearCharge()
+        // 11.2 blocks a second closing: the iron spear's multiplier of that, floored, and the player's 1.
+        val multiplier = KineticWeapon.of(spear.components)!!.multiplier
+        assertEquals(kotlin.math.floor(multiplier * 11.2f) + 1f, lost, 0.01f)
+        assertEquals(1, clients.first().session.heldStack?.damage)
+    }
+
+    @Test
+    fun `a spear charge leaves players be with pvp off`() {
+        assertEquals(0f, spearCharge(pvp = false))
+    }
+
+    @Test
+    fun `a spear let go charges no more`() {
+        val steve = Client(1, "Steve", "1111")
+        val alex = Client(2, "Alex", "2222")
+        steve.moves(Vec3(0.5f, -61.38f, 0.5f))
+        alex.moves(Vec3(0.5f, -61.38f, 10.5f))
+        tick()
+        steve.session.give(ItemStack(spear))
+        steve.throws(SPEAR)
+        steve.releases(SPEAR)
+        val sessions = clients.map { it.session }
+        repeat(15) { sessions.tickCharges() }
+        for (step in 1..12) {
+            alex.moves(Vec3(0.5f, -61.38f, 10.5f - 0.28f * step), yaw = 180f, delta = Vec3(0f, 0f, -0.28f))
+            sessions.tickCharges()
+        }
+        assertEquals(20f, alex.session.vitals.health)
     }
 
     @Test

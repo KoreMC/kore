@@ -4177,7 +4177,7 @@ private fun FlatWorld.chargeTick(mob: Mob, players: List<Seen>, news: MutableLis
     if (charge.active) {
         val eye = mob.mover.eye()
         val look = org.koremc.entity.lookOf(mob.mover.pitch, mob.mover.headYaw)
-        val (near, far) = charge.weapon.reach
+        val (near, far) = charge.reach
         val from = FloatArray(3) { eye[it] + look[it] * near }
         val to = FloatArray(3) { eye[it] + look[it] * far }
         val speed = org.koremc.entity.speedAlong(moved, look)

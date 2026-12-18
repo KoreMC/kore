@@ -39,6 +39,8 @@ data class KineticConditions(val minSpeed: Float, val minRelativeSpeed: Float, v
 data class KineticWeapon(
     val delay: Int,
     val reach: Pair<Float, Float>,
+    /** The reach a player in creative hits in, if it differs. */
+    val creativeReach: Pair<Float, Float>? = null,
     val margin: Float,
     val multiplier: Float,
     val modifier: Float,
@@ -63,7 +65,7 @@ data class KineticWeapon(
                 KineticConditions(it.number("min_speed", 0f), it.number("min_relative_speed", 0f), (it.get("max_duration") as? Number)?.toInt())
             }
             return KineticWeapon(
-                maxOf(c.number("delay", 0f).toInt(), 0), range("reach") ?: (0f to 3f), c.number("hitbox_margin", 0f),
+                maxOf(c.number("delay", 0f).toInt(), 0), range("reach") ?: (0f to 3f), range("creative_reach"), c.number("hitbox_margin", 0f),
                 c.number("damage_multiplier", 1f), c.number("damage_modifier", 0f),
                 conditions("damage_conditions"), conditions("knockback_conditions"), conditions("dismount_conditions"),
             )
@@ -81,10 +83,12 @@ data class KineticOutcome(val damage: Float?, val knockback: Boolean, val dismou
  * DealKineticDamageComponent: the weapon with its least speeds scaled, its
  * ticks, and when each target was last hit.
  */
-class KineticCharge(weapon: KineticWeapon, speedScale: Float) {
+class KineticCharge(weapon: KineticWeapon, speedScale: Float, creative: Boolean = false) {
     val weapon = weapon.copy(
         damage = weapon.damage?.scaled(speedScale), knockback = weapon.knockback?.scaled(speedScale), dismount = weapon.dismount?.scaled(speedScale),
     )
+    /** The reach it hits in: the creative one for a player in creative. */
+    val reach = weapon.creativeReach?.takeIf { creative } ?: weapon.reach
     var ticks = 0
     private val hits = HashMap<Long, Int>()
     /** Where it was last tick, for its speed. */

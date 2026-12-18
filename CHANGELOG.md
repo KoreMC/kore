@@ -25,6 +25,7 @@ Each release, newest first, with the client version it's for. What's done since 
 - Piglins admire gold, barter it, go after players wearing none, load their crossbows before shooting, and dance after a hunt
 - Piglins and zombified piglins spawn in the Nether
 - Mobs holding spears charge with them: piglins, zombified piglins, zombies and husks
+- Players charge with spears: held up, they hurt and push by how fast they close on mobs, and players with PvP on
 - Piglins turn on players who break gold, gold ore or chests near them
 - The log ends a stop with saving the world, then the server stopped
 - The console log shows the values it names in the game's amethyst and words to type in yellow
