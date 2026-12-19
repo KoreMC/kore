@@ -140,13 +140,34 @@ fun FlatWorld.internalLightAt(pos: BlockPos): Int = max(blockLightAt(pos), skyLi
 /**
  * The chunk at [chunk]'s heightmap, as clients light it by: in each column,
  * z row by row, the height just above the highest block that lets no light
- * through at all, or the bottom of the world for a column with none.
+ * through at all, or the bottom of the world for a column with none. It's
+ * worked out from the top down a sub-chunk at a time, passing over any
+ * with nothing in it that stops the light, and kept with the chunk, which
+ * a block changing replaces. What comes back isn't to be changed.
  */
 fun FlatWorld.heightMap(chunk: ChunkPos): IntArray {
-    val top = MIN_Y + chunkAt(chunk).subChunks.size * 16 - 1
-    return IntArray(16 * 16) { column ->
-        val x = chunk.x * 16 + (column and 0xF)
-        val z = chunk.z * 16 + (column shr 4)
-        (top downTo MIN_Y).firstOrNull { y -> stateAt(BlockPos(x, y, z))?.let(::dampening) == MAX_LIGHT }?.plus(1) ?: MIN_Y
+    val column = chunkAt(chunk)
+    column.heights?.takeIf { it.world === this }?.let { return it.heights }
+    val heights = IntArray(16 * 16) { MIN_Y }
+    val found = BooleanArray(16 * 16)
+    var open = heights.size
+    for (index in column.subChunks.indices.reversed()) {
+        if (open == 0) break
+        val storage = column.subChunks[index]
+        val stops = BooleanArray(storage.palette.size) { blocks[storage.palette[it]]?.let(::dampening) == MAX_LIGHT }
+        if (stops.none { it }) continue
+        val bottom = MIN_Y + index * 16
+        for (at in heights.indices) {
+            if (found[at]) continue
+            for (y in 15 downTo 0) {
+                if (!stops[storage.paletteIndex(blockIndex(at and 0xF, y, at shr 4))]) continue
+                heights[at] = bottom + y + 1
+                found[at] = true
+                open--
+                break
+            }
+        }
     }
+    column.heights = ChunkHeights(this, heights)
+    return heights
 }

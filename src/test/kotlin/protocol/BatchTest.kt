@@ -41,6 +41,17 @@ class BatchTest {
     }
 
     @Test
+    fun `batches are compressed with libdeflate, which zlib inflates`() {
+        assertTrue(compressesWithLibdeflate, "libdeflate's native library should load here")
+        val random = java.util.Random(7)
+        val packet = ByteArray(200_000) { if (it % 3 == 0) random.nextInt().toByte() else (it % 11).toByte() }
+        val packed = deflate(packet)
+
+        assertContentEquals(packet, inflateRaw(packed))
+        assertContentEquals(packet, inflateRaw(zlibDeflate(packet)))
+    }
+
+    @Test
     fun `batches that inflate past the limit are rejected`() {
         codec.enableCompression(threshold = 256)
         val bomb = byteArrayOf(0x00) + rawDeflate(ByteArray(17 shl 20))
@@ -70,6 +81,16 @@ class BatchTest {
         val chunk = ByteArray(8192)
         while (!deflater.finished()) out.write(chunk, 0, deflater.deflate(chunk))
         deflater.end()
+        return out.toByteArray()
+    }
+
+    private fun inflateRaw(data: ByteArray): ByteArray {
+        val inflater = java.util.zip.Inflater(true)
+        inflater.setInput(data)
+        val out = ByteArrayOutputStream()
+        val chunk = ByteArray(8192)
+        while (!inflater.finished()) out.write(chunk, 0, inflater.inflate(chunk))
+        inflater.end()
         return out.toByteArray()
     }
 }

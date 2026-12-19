@@ -1,11 +1,13 @@
 package org.koremc.protocol
 
+import com.fulcrumgenomics.jlibdeflate.LibdeflateCompressor
 import io.netty.buffer.ByteBufUtil
 import io.netty.buffer.Unpooled
 import java.io.ByteArrayOutputStream
 import java.util.zip.DataFormatException
 import java.util.zip.Deflater
 import java.util.zip.Inflater
+import org.slf4j.LoggerFactory
 
 /** The compression a batch uses, with the ID NetworkSettings sends. Kore only ever asks for zlib. */
 enum class CompressionAlgorithm(val id: Int) {
@@ -69,8 +71,31 @@ class BatchCodec {
     }
 }
 
-private fun deflate(data: ByteArray): ByteArray {
-    val deflater = Deflater(Deflater.DEFAULT_COMPRESSION, true)
+/** How hard batches are compressed: libdeflate's 6 is several times faster than zlib's, for about the same size. */
+private const val COMPRESSION_LEVEL = 6
+
+/**
+ * A libdeflate compressor for each thread that compresses, or none where its
+ * native library won't load, which leaves zlib. Each call stands alone, so
+ * one compressor serves every connection on a thread.
+ */
+private val compressors: ThreadLocal<LibdeflateCompressor>? = try {
+    LibdeflateCompressor(COMPRESSION_LEVEL).close()
+    ThreadLocal.withInitial { LibdeflateCompressor(COMPRESSION_LEVEL) }
+} catch (e: LinkageError) {
+    LoggerFactory.getLogger(BatchCodec::class.java).warn("libdeflate didn't load here, so batches are compressed with zlib, more slowly: {}", e.toString())
+    null
+}
+
+/** Whether batches are compressed with libdeflate, rather than zlib. */
+internal val compressesWithLibdeflate get() = compressors != null
+
+/** Compresses [data] as raw DEFLATE, with libdeflate if it loaded. */
+internal fun deflate(data: ByteArray): ByteArray = compressors?.get()?.deflateCompress(data) ?: zlibDeflate(data)
+
+/** Compresses [data] as raw DEFLATE with the JDK's zlib, for platforms libdeflate has no build for. */
+internal fun zlibDeflate(data: ByteArray, level: Int = COMPRESSION_LEVEL): ByteArray {
+    val deflater = Deflater(level, true)
     try {
         deflater.setInput(data)
         deflater.finish()

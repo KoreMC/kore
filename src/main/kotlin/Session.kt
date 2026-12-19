@@ -1601,6 +1601,12 @@ class Session(
     /** The chunks the client has, as far as Kore knows. */
     private val sentChunks = HashSet<ChunkPos>()
 
+    /** The chunks in view the client's still to be sent, beyond those right around it, which go out a few a tick. */
+    private val waitingChunks = ChunkQueue(ChunkRate(config.chunkSending.perPlayer))
+
+    /** How many chunks in view the client's still to be sent. */
+    internal val chunksWaiting: Int get() = waitingChunks.size
+
     /** How far the player's moves go, which the movement check holds them to. */
     private val moveCheck = MovementCheck(config.movementChecks.kickAfter)
 
@@ -2541,15 +2547,48 @@ class Session(
      */
     private fun updateView(radius: Int, vararg first: ServerPacket): Int {
         // Between worlds, the client is shown nothing of the world it's going to till it's on its way into it.
-        if (hopping) return 0
+        if (hopping) {
+            waitingChunks.clear()
+            return 0
+        }
         send(*first, NetworkChunkPublisherUpdate(position.toBlockPos(), radius * 16))
 
         val inView = chunksAround(viewCentre, radius)
         // The client drops chunks that fall out of view, so those need sending again if they come back.
         sentChunks.retainAll(inView.toSet())
-        val unsent = inView.filter(sentChunks::add)
-        unsent.chunked(CHUNKS_PER_BATCH).forEach { batch -> send(*batch.map { LevelChunk(it, world.chunkAt(it), world.dimension) }.toTypedArray()) }
+        val unsent = inView.filter { it !in sentChunks }
+        // Those right around the player go now, nearest first, as all do with no rate; the rest wait their turn.
+        val limited = config.chunkSending.perPlayer > 0 || config.chunkSending.total > 0
+        val near = if (limited) unsent.takeWhile { it.within(NEAR_CHUNKS, viewCentre) } else unsent
+        sendChunks(near)
+        waitingChunks.replace(unsent.drop(near.size))
         return unsent.size
+    }
+
+    /** Whether this chunk is within [distance] chunks of [centre], in a circle. */
+    private fun ChunkPos.within(distance: Int, centre: ChunkPos): Boolean {
+        val dx = x - centre.x
+        val dz = z - centre.z
+        return dx * dx + dz * dz <= distance * distance
+    }
+
+    /** Sends the client [chunks], in their order, which it has from then on. */
+    private fun sendChunks(chunks: List<ChunkPos>) {
+        sentChunks += chunks
+        chunks.chunked(CHUNKS_PER_BATCH).forEach { batch -> send(*batch.map { LevelChunk(it, world.chunkAt(it), world.dimension) }.toTypedArray()) }
+    }
+
+    /**
+     * Sends the client the next of the chunks in view it's waiting on,
+     * nearest first, as many as its rate lets go and no more than [most],
+     * and says how many went. Run once a tick.
+     */
+    internal fun sendWaitingChunks(most: Int): Int {
+        waitingChunks.rate.tick()
+        if (hopping || waitingChunks.size == 0) return 0
+        val chunks = waitingChunks.take(most)
+        sendChunks(chunks)
+        return chunks.size
     }
 
     /**
@@ -7508,6 +7547,7 @@ class Session(
         shownPlayers.clear()
         shownLinks.clear()
         sentChunks.clear()
+        waitingChunks.clear()
     }
 
     /**
@@ -10211,11 +10251,12 @@ private fun cartHurtData(cart: Minecart): List<DataItem> = listOfNotNull(
     if (cart.lit) IntItem(ActorDataId.FUSE_TIME, cart.fuse) else null,
 )
 
-/** Runs the world's boats a tick: those no one steers float and take on the mobs they touch, which everyone around hears get in. */
 /** Every player's spear charge, as the game's DealKineticDamageSystem runs each tick. */
 internal fun Collection<Session>.tickCharges() {
     for (session in this) if (session.isInGame) session.chargeTick(this)
 }
+
+/** Runs the world's boats a tick: those no one steers float and take on the mobs they touch, which everyone around hears get in. */
 
 internal fun Collection<Session>.tickBoats(game: GameData) {
     val news = game.world.tickBoats(filter { it.isInGame && !it.dead }.map { it.seenByMobs() }, game.random)
@@ -10873,8 +10914,28 @@ class Sessions(
         loop.scheduleAtFixedRate({ runCatching(::tick).onFailure { log.error("A tick failed", it) } }, TICK_MILLIS, TICK_MILLIS, TimeUnit.MILLISECONDS)
     }
 
+    /** The chunks all players together may be sent, beyond those right around each. */
+    private val chunkRate = ChunkRate(config.chunkSending.total)
+
+    /**
+     * Sends players the chunks in view they're waiting on, nearest first,
+     * each at their own rate, all together at the server's, starting with a
+     * different player each tick so none waits behind the rest.
+     */
+    private fun sendWaitingChunks() {
+        chunkRate.tick()
+        val players = sessions.values.toList()
+        if (players.isEmpty()) return
+        val first = (ticks % players.size).toInt()
+        for (i in players.indices) {
+            val sent = players[(first + i) % players.size].sendWaitingChunks(chunkRate.now)
+            chunkRate.spend(sent)
+        }
+    }
+
     private fun tick() {
         if (++ticks % AUTOSAVE_TICKS == 0L) save()
+        sendWaitingChunks()
         playerCount = sessions.values.count { it.isInGame }
         // Each dimension's world ticks with the players in it, the overworld first, which runs the clock the others share, world by world.
         fun dimensions() = worlds.values.flatMap { home -> home.worlds.keys.map { dimension -> home.inside(dimension)!! } }

@@ -889,6 +889,28 @@ class SessionTest {
     }
 
     @Test
+    fun `chunks right around the player go at once, and the rest of the view follows nearest first, at the player's rate`() {
+        loadWorld()
+        clientSends(requestChunkRadius(radius = 8, maxRadius = 8))
+
+        // The 29 chunks within three of the spawn go now, and the other 168 of the 197 in view wait.
+        assertEquals(29, receivedPackets().count { it[0].toInt() == 0x3A })
+        assertEquals(168, session.chunksWaiting)
+
+        sent.clear()
+        // No more than the server lets go: the nearest of those waiting.
+        assertEquals(8, session.sendWaitingChunks(most = 8))
+        val chunks = receivedPackets().filter { it[0].toInt() == 0x3A }.map { Unpooled.wrappedBuffer(it, 1, it.size - 1).let { body -> body.readVarInt() to body.readVarInt() } }
+        assertEquals(8, chunks.size)
+        assertTrue(chunks.all { (x, z) -> x * x + z * z == 10 }, "the next nearest ring, $chunks")
+        // 400 a second is 20 a tick, which builds up to 40 while the server holds them back, and no more.
+        assertEquals(12 + 20, session.sendWaitingChunks(most = Int.MAX_VALUE))
+        assertEquals(20, session.sendWaitingChunks(most = Int.MAX_VALUE))
+        repeat(10) { session.sendWaitingChunks(most = Int.MAX_VALUE) }
+        assertEquals(0, session.chunksWaiting)
+    }
+
+    @Test
     fun `the player is in the game once the client initialises its own runtime ID`() {
         loadWorld()
         clientSends(requestChunkRadius(radius = 2, maxRadius = 2))

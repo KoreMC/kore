@@ -4,6 +4,9 @@ Each release, newest first, with the client version it's for. What's done since 
 
 ## Unreleased
 
+- Packets are compressed with libdeflate, nearly three times faster than before
+- Chunks cost the server half as much to send
+- Chunks around a player arrive at once and the rest follow at a set rate, so many players joining together no longer freeze the server (`chunkSending` in kore.json)
 - Movement checks: a player who moves farther than they can, jumps off nothing or drives a vehicle too far is put back, and kicked if it keeps happening
 - `world.beforeEvents.playerViolation` (`@kore-bds/core` 1.4.0): plugins hear when a movement check catches a player, and can let it be
 - Firework rockets boost an elytra glide and are used up, from either hand

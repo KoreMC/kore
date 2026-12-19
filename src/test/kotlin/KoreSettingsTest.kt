@@ -53,6 +53,10 @@ class KoreSettingsTest {
                 "\t\t\"flying\": true,\n" +
                 "\t\t\"vehicles\": true,\n" +
                 "\t\t\"kickAfter\": 5\n" +
+                "\t},\n" +
+                "\t\"chunkSending\": {\n" +
+                "\t\t\"perPlayer\": 400,\n" +
+                "\t\t\"total\": 1200\n" +
                 "\t}\n" +
                 "}\n",
             file.readText(),

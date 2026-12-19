@@ -83,6 +83,8 @@ data class ServerConfig(
     val koreCommands: KoreCommands = KoreCommands(),
     /** Whether players are put back for moving farther than they can, and kicked for doing it again and again, as kore.json says. */
     val movementChecks: MovementChecks = MovementChecks(),
+    /** How fast chunks go out to players, beyond those right around each, as kore.json sets it. */
+    val chunkSending: ChunkSending = ChunkSending(),
     /** The game's experiments the world has on, by the names level.dat gives them, as its config.json says. */
     val experiments: List<String> = emptyList(),
     // The version the server list shows and new worlds are saved as. Clients on any of the versions Kore

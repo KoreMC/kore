@@ -76,4 +76,35 @@ class LightTest {
     private companion object {
         val data: VanillaData get() = vanillaData
     }
+
+    @Test
+    fun `a chunk's heightmap is the height above the highest block that stops all light, as block by block, and changes with its blocks`() {
+        val random = kotlin.random.Random(3)
+        val kinds = listOf("minecraft:stone", "minecraft:glass", "minecraft:oak_leaves", "minecraft:dirt", "minecraft:torch", "minecraft:water", "minecraft:air")
+        val chunk = ChunkPos(2, -1)
+        world.inBulk {
+            repeat(3000) {
+                world[BlockPos(32 + random.nextInt(16), random.nextInt(MIN_Y, 200), -16 + random.nextInt(16))] = block(kinds[random.nextInt(kinds.size)])
+            }
+        }
+        assertEquals(blockByBlock(chunk).toList(), world.heightMap(chunk).toList())
+
+        // A block set high up, and a column cleared to nothing, show at once.
+        world[BlockPos(33, 250, -15)] = block("minecraft:stone")
+        for (y in MIN_Y..MAX_Y) world[BlockPos(40, y, -10)] = block("minecraft:air")
+        val heights = world.heightMap(chunk)
+        assertEquals(blockByBlock(chunk).toList(), heights.toList())
+        assertEquals(251, heights[1 + 1 * 16])
+        assertEquals(MIN_Y, heights[8 + 6 * 16])
+    }
+
+    /** The heightmap as worked out a block at a time, from the top of each column down. */
+    private fun blockByBlock(chunk: ChunkPos): IntArray {
+        val top = MIN_Y + world.chunkAt(chunk).subChunks.size * 16 - 1
+        return IntArray(16 * 16) { column ->
+            val x = chunk.x * 16 + (column and 0xF)
+            val z = chunk.z * 16 + (column shr 4)
+            (top downTo MIN_Y).firstOrNull { y -> world.stateAt(BlockPos(x, y, z))?.let(world::dampening) == MAX_LIGHT }?.plus(1) ?: MIN_Y
+        }
+    }
 }

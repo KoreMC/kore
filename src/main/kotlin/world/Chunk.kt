@@ -9,6 +9,9 @@ const val SUB_CHUNK_COUNT = 24
 /** The overworld's highest block. */
 const val MAX_Y = MIN_Y + SUB_CHUNK_COUNT * 16 - 1
 
+/** A column's heightmap as [world], whose blocks say which stop the light, worked it out. */
+internal class ChunkHeights(val world: FlatWorld, val heights: IntArray)
+
 /**
  * A column of the world, 16 blocks square and as tall as the overworld.
  * [subChunks] hold block network IDs, which are block state hashes, from
@@ -23,6 +26,9 @@ class Chunk(val subChunks: List<PalettedStorage>, val biomes: List<PalettedStora
         require(subChunks.size <= SUB_CHUNK_COUNT) { "${subChunks.size} sub-chunks don't fit in the overworld's $SUB_CHUNK_COUNT" }
         require(biomes.size == SUB_CHUNK_COUNT) { "Biomes cover all $SUB_CHUNK_COUNT sub-chunks, not ${biomes.size}" }
     }
+
+    /** This column's heightmap, once [heightMap] has worked it out for a world: a block changing makes a new column, so it holds as long as this one does. */
+    internal var heights: ChunkHeights? = null
 
     /** The network ID of the block at [pos], which must be in this column. Above and below the overworld, there's only air. */
     fun blockAt(pos: BlockPos): Int = subChunks.getOrNull(subChunkOf(pos))?.get(indexOf(pos)) ?: AIR_NETWORK_ID

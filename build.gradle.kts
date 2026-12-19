@@ -30,6 +30,9 @@ dependencies {
     // The uber jar carries its API and its own copy of Guava, which it needs and doesn't declare.
     implementation("com.hivemc.leveldb:leveldb:1.1.0:uber")
 
+    // libdeflate, which compresses every batch several times faster than the JDK's zlib, for the same DEFLATE
+    implementation("com.fulcrumgenomics:jlibdeflate:1.27.0")
+
     // Logback for clean server console logging
     implementation("ch.qos.logback:logback-classic:1.4.14")
 
@@ -68,6 +71,18 @@ fun tool(name: String, main: String, what: String) = tasks.register<JavaExec>(na
     classpath = tools.runtimeClasspath
     mainClass = "org.koremc.tools.${main}Kt"
     workingDir = projectDir
+}
+
+// Kore's benchmarks, from the tests' sources, which share their harness: --args="chunks ticks transport", or any of them.
+tasks.register<JavaExec>("bench") {
+    group = "kore tools"
+    description = "Times sending chunks, ticking with players and mobs, and NetherNet: --args=\"chunks\""
+    classpath = sourceSets.test.get().runtimeClasspath
+    mainClass = "org.koremc.bench.BenchKt"
+    workingDir = projectDir
+    maxHeapSize = "4g"
+    // libdeflate's native code, which the jar's manifest allows the same way.
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }
 
 tool("packetGen", "PacketGen", "Generates a class for every packet Mojang's protocol docs lay out fully, and every packet's ID: --args=\"26.70/protocol_docs/metadata\"")
@@ -127,6 +142,8 @@ tasks.jar {
 }
 
 tasks.test {
+    // libdeflate's native code, which the jar's manifest allows the same way.
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
     useJUnitPlatform()
 
     // Some tests check against the game data in data/, so they rerun when it changes. Without it, they're skipped.
@@ -136,4 +153,5 @@ tasks.test {
 // The console reads commands from the server's input, which Gradle passes on only if asked.
 tasks.named<JavaExec>("run") {
     standardInput = System.`in`
+    jvmArgs("--enable-native-access=ALL-UNNAMED")
 }

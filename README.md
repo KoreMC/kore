@@ -88,6 +88,7 @@ Kore writes three kinds of settings file on first run:
   | `koreCommands.about`, `koreCommands.reload` | Whether Kore's own commands, which the game doesn't have, are there: `false` takes one away. |
   | `movementChecks.reach`, `movementChecks.flying`, `movementChecks.vehicles` | Whether a player is put back for moving farther in one tick than any way of moving goes, for jumping off nothing, as a fly hack does, and for steering a vehicle farther than it goes. Plugins can let a move be. |
   | `movementChecks.kickAfter` | How many times one check puts a player back within five seconds before they're kicked: `0` never kicks. |
+  | `chunkSending.perPlayer`, `chunkSending.total` | The most chunks a second each player, and all players together, are sent as their view fills in, nearest first. The chunks right around a player always go at once. `0` is no limit. |
 
 - **`worlds/<name>/config.json`** holds each world's own settings. Kore writes it the first time it sees a world, from `server.properties` and anything a plugin registered. After that the file has the last word:
 
