@@ -58,6 +58,13 @@ data class NetworkSettings(
      * it there, if its port is forwarded to it. Empty asks none.
      */
     val stunServers: List<String> = DEFAULT_STUN_SERVERS,
+    /**
+     * Whether the server asks the router to forward its port to it, TCP and
+     * UDP, through UPnP, so players outside its network can join without
+     * the port forwarded by hand. Off unless it's switched on, as it opens
+     * the router's port to anyone.
+     */
+    val upnp: Boolean = false,
     /** Shown to players, as text the server can't vouch for, the first time they accept its key. */
     val operatorDomain: String = "localhost",
 )
@@ -103,7 +110,7 @@ private val MOVED_TO_WORLDS = listOf("flatWorldPreset", "features")
 fun ServerConfig.withKoreSettings(file: Path, older: Path? = null): ServerConfig {
     val defaults = settingsJson.encodeToJsonElement(
         KoreSettings.serializer(), KoreSettings(
-            shutdownMessage = shutdownMessage, network = NetworkSettings(advertisedAddresses, stunServers, operatorDomain), chunkSending = chunkSending,
+            shutdownMessage = shutdownMessage, network = NetworkSettings(advertisedAddresses, stunServers, upnp, operatorDomain), chunkSending = chunkSending,
             movementChecks = movementChecks, commandLimits = commandLimits, koreCommands = koreCommands, logs = logs,
         ),
     ).jsonObject
@@ -152,7 +159,7 @@ fun ServerConfig.withKoreSettings(file: Path, older: Path? = null): ServerConfig
         }
     }
     return copy(
-        advertisedAddresses = settings.network.advertisedAddresses, stunServers = settings.network.stunServers, operatorDomain = settings.network.operatorDomain, shutdownMessage = settings.shutdownMessage,
+        advertisedAddresses = settings.network.advertisedAddresses, stunServers = settings.network.stunServers, upnp = settings.network.upnp, operatorDomain = settings.network.operatorDomain, shutdownMessage = settings.shutdownMessage,
         commandLimits = settings.commandLimits, logs = settings.logs, koreCommands = settings.koreCommands, movementChecks = settings.movementChecks, chunkSending = settings.chunkSending, flatWorldPreset = preset ?: flatWorldPreset, features = features ?: this.features,
     )
 }

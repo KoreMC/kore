@@ -10,6 +10,7 @@ Each release, newest first, with the client version it's for. What's done since 
 - An explosion no longer freezes a busy server for seconds
 - Servers with 100 to 200 players spread out tick faster
 - The server finds its own public address through STUN, so players outside its network can join once its port is forwarded (`network.stunServers` in kore.json)
+- The server can ask the router to forward its port through UPnP, so players outside its network can join without forwarding it by hand (`network.upnp` in kore.json)
 - Chunks around a player arrive at once and the rest follow at a set rate, so many players joining together no longer freeze the server (`chunkSending` in kore.json)
 - Movement checks: a player who moves farther than they can, jumps off nothing or drives a vehicle too far is put back, and kicked if it keeps happening
 - `world.beforeEvents.playerViolation` (`@kore-bds/core` 1.4.0): plugins hear when a movement check catches a player, and can let it be

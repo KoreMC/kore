@@ -34,6 +34,8 @@ data class ServerConfig(
     val advertisedAddresses: List<String> = emptyList(),
     /** STUN servers asked for the public address to advertise besides the local ones, when [advertisedAddresses] is empty. */
     val stunServers: List<String> = DEFAULT_STUN_SERVERS,
+    /** Whether the router is asked to forward the server's port to it through UPnP. */
+    val upnp: Boolean = false,
     /** Where the operator identity key lives. Clients pin it, so keep it safe and don't regenerate it. */
     val operatorKeyFile: Path = Path.of("operator.key"),
     /** Shown to players as untrusted text when they first accept this server's key. */

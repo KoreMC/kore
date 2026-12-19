@@ -37,6 +37,7 @@ class KoreSettingsTest {
                 "\t\t\t\"stun.l.google.com:19302\",\n" +
                 "\t\t\t\"stun.cloudflare.com:3478\"\n" +
                 "\t\t],\n" +
+                "\t\t\"upnp\": false,\n" +
                 "\t\t\"operatorDomain\": \"localhost\"\n" +
                 "\t},\n" +
                 "\t\"chunkSending\": {\n" +

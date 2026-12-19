@@ -19,6 +19,7 @@ import org.koremc.network.RtcServer
 import org.koremc.network.ServerListPing
 import org.koremc.network.ServerListPingHandler
 import org.koremc.network.SignalingServer
+import org.koremc.network.UpnpForwarding
 import org.koremc.network.rtc.DtlsCertificate
 import org.koremc.network.rtc.DtlsContext
 import org.koremc.network.rtc.LocalPeer
@@ -230,8 +231,10 @@ fun main() {
     val console = Console(sessions::runConsole)
     // Stops everything, the world first, however the server stops: by `/stop`, the signaling server closing, or Ctrl+C.
     val stopped = AtomicBoolean(false)
+    val forwarding = if (config.upnp) UpnpForwarding(config.port) else null
     fun stopServer() {
         closeWorld()
+        forwarding?.close()
         signaling.close()
         rtc.close()
         auth.close()
@@ -250,6 +253,8 @@ fun main() {
         }
         log.debug("Listening for NetherNet on {} (TCP signaling, UDP gameplay)", tcp.localAddress())
         if (candidates.isNotEmpty()) log.info("Players can join on port {}, at {}", config.port, Listed(addresses.map { it.hostAddress }))
+        // Only once the port's Kore's, so a router isn't asked to forward one another server has.
+        forwarding?.start()
         if (config.portV6 != config.port) bindServerListV6(loop, config.portV6, serverList)
         if (config.lanVisibility) bindLanDiscovery(loop, LanDiscovery(Random.nextLong(), config.onlineMode, status, answerOffer))
         console.start()

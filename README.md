@@ -83,6 +83,7 @@ Kore writes three kinds of settings file on first run:
   | `shutdownMessage` | What players still on the server are told as it stops. |
   | `network.advertisedAddresses` | The addresses players reach the server at. Left empty, every address this computer has that others can reach, and its public address, found through `stunServers`. |
   | `network.stunServers` | The STUN servers asked for the server's public address when `advertisedAddresses` is empty, so players outside its network can join once its port is forwarded, TCP and UDP. Empty asks none. |
+  | `network.upnp` | Whether the server asks the router to forward its port, TCP and UDP, through UPnP, so players outside its network can join without forwarding it by hand. Off unless switched on, as it opens the router's port to anyone. The router needs UPnP on, and it can't help behind an internet provider's shared address. |
   | `network.operatorDomain` | Shown to players the first time they accept the server's key. |
   | `chunkSending.perPlayer`, `chunkSending.total` | The most chunks a second each player, and all players together, are sent as their view fills in, nearest first. The chunks right around a player always go at once. `0` is no limit. |
   | `movementChecks.reach`, `movementChecks.flying`, `movementChecks.vehicles` | Whether a player is put back for moving farther in one tick than any way of moving goes, for jumping off nothing, as a fly hack does, and for steering a vehicle farther than it goes. Plugins can let a move be. |
