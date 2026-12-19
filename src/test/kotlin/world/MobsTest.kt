@@ -1383,7 +1383,8 @@ class MobsTest {
         val chicken = world.spawnMob(MobKind.CHICKEN, Vec3(9.5f, ground, 0.5f))
         var stalked = false
         var pounced = false
-        for (t in 0 until 600) {
+        // It looks about for prey by chance, once in its attack_interval of two seconds or so.
+        for (t in 0 until 2400) {
             val news = world.tickMobs(items, Random(t))
             if (fox.brain.flag(91) || fox.brain.flag(26)) stalked = true
             if (news.any { it.mob === fox && it.hit == chicken.id }) {
@@ -1822,8 +1823,11 @@ class MobsTest {
         val llama = world.spawnMob(MobKind.LLAMA, Vec3(8.5f, ground, 8.5f), random = Random(1))
         val wolf = world.spawnMob(MobKind.WOLF, Vec3(14.5f, ground, 8.5f), random = Random(2))
         wolf.mover.ownSpeed = 0f
+        // It stays put, as it would wander out of reach in the seconds it may take to look its way.
+        llama.mover.ownSpeed = 0f
         var spit: org.koremc.world.Projectile? = null
-        for (t in 0 until 400) {
+        // It looks for a wolf to spit at by chance, once in its attack_interval of up to 16 seconds.
+        for (t in 0 until 4000) {
             world.tickMobs(items, Random(t))
             spit = world.projectiles.firstOrNull { it.kind == ProjectileKind.LLAMA_SPIT && it.thrower == llama.id }
             if (spit != null) break
@@ -1922,7 +1926,7 @@ class MobsTest {
         // One hit nearby calls out the hidden one.
         val caller = world.spawnMob(MobKind.SILVERFISH, Vec3(4.5f, ground, 4.5f), random = Random(2))
         caller.brain.hurtBy = 1001L to world.mobTicks
-        repeat(30) { world.tickMobs(items, Random(100 + it), listOf(Seen(1001, floatArrayOf(8.5f, ground, 8.5f)))) }
+        repeat(300) { if (world.mobs.count { it.kind == MobKind.SILVERFISH } < 2) world.tickMobs(items, Random(100 + it), listOf(Seen(1001, floatArrayOf(8.5f, ground, 8.5f)))) }
         assertEquals(2, world.mobs.count { it.kind == MobKind.SILVERFISH }, "the hidden one came out")
     }
 
@@ -2125,7 +2129,8 @@ class MobsTest {
         repeat(40) { t -> world.tickMobs(items, Random(t), listOf(player)) }
         assertNull(calm.brain.target, "by day")
         world.time = 18000
-        repeat(60) { t -> world.tickMobs(items, Random(100 + t), listOf(player)) }
+        // A spider looks about by chance, once in its attack_interval of five seconds or so.
+        repeat(600) { t -> if (calm.brain.target == null) world.tickMobs(items, Random(100 + t), listOf(player)) }
         assertEquals(1001L, calm.brain.target, "by night")
     }
 

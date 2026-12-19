@@ -280,6 +280,7 @@ import org.koremc.world.takesLead
 import org.koremc.world.exposure
 import org.koremc.world.awayFrom
 import org.koremc.world.explosionImpact
+import org.koremc.world.reaches
 import org.koremc.world.explosionBlocks
 import org.koremc.world.BARREL
 import org.koremc.world.BARREL_OPEN
@@ -310,6 +311,7 @@ import org.koremc.world.CROSSBOW_FIREWORK_WEAR
 import org.koremc.world.CROSSBOW_SPEED
 import org.koremc.world.Cartographed
 import org.koremc.world.Changes
+import org.koremc.world.ChunkIndex
 import org.koremc.world.ChunkPos
 import org.koremc.world.Crafter as CrafterMachine
 import org.koremc.world.DISPENSER_SLOTS
@@ -5170,7 +5172,7 @@ class Session(
      */
     fun syncItems() {
         if (state != State.IN_GAME) return
-        val inView = world.items.filter { it.position.toBlockPos().chunk in sentChunks }
+        val inView = world.itemIndex?.inView(sentChunks) ?: world.items.filter { it.position.toBlockPos().chunk in sentChunks }
         val ids = inView.mapTo(HashSet()) { it.id }
         val packets = shownItems.filter { it !in ids }.map(::RemoveActor).toMutableList<ServerPacket>()
         for (item in inView) {
@@ -5910,8 +5912,8 @@ class Session(
         if (state != State.IN_GAME) return
         val wanted = HashMap<Long, ShownLink>()
         for (mob in world.mobs) {
-            if (mob.id !in shownMobs) continue
             val seats = mob.seats ?: continue
+            if (mob.id !in shownMobs) continue
             for (rider in seats.riders) {
                 if (rider.id != entityId && rider.id !in shownPlayers && rider.id !in shownMobs) continue
                 val o = seats.seatOffset(rider.id)
@@ -5982,7 +5984,7 @@ class Session(
      */
     fun syncMobs() {
         if (state != State.IN_GAME) return
-        val inView = if (world.features.mobs) world.mobs.filter { it.position.toBlockPos().chunk in sentChunks } else emptyList()
+        val inView = if (!world.features.mobs) emptyList() else world.mobIndex?.inView(sentChunks) ?: world.mobs.filter { it.position.toBlockPos().chunk in sentChunks }
         val ids = inView.mapTo(HashSet()) { it.id }
         val packets = shownMobs.filter { it !in ids }.map(::RemoveActor).toMutableList<ServerPacket>()
         for (mob in inView) {
@@ -6051,7 +6053,7 @@ class Session(
      */
     fun syncProjectiles() {
         if (state != State.IN_GAME) return
-        val inView = world.projectiles.filter { it.position.toBlockPos().chunk in sentChunks }
+        val inView = world.projectileIndex?.inView(sentChunks) ?: world.projectiles.filter { it.position.toBlockPos().chunk in sentChunks }
         val ids = inView.mapTo(HashSet()) { it.id }
         val packets = shownProjectiles.filter { it !in ids }.map(::RemoveActor).toMutableList<ServerPacket>()
         for (projectile in inView) {
@@ -6316,6 +6318,7 @@ class Session(
      * it.
      */
     internal fun blownUpBy(blast: Blast, by: Mob?, lighter: Session? = null) {
+        if (!reaches(blast.power, blast.at.distanceTo(feet))) return
         val seen = world.exposure(blast.at, hitbox)
         val (base, impact) = explosionImpact(blast.power, blast.at.distanceTo(feet), seen) ?: return
         val damage = when (world.difficulty) {
@@ -10333,6 +10336,8 @@ internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData)
     filter { it.isInGame && !it.dead && it.gameMode != GameMode.SPECTATOR }.forEach { it.blownUpBy(blast, by, owner.takeIf { o -> o !== it }) }
     val news = mutableListOf<MobNews>()
     for (mob in world.mobs.filter { !it.dead && it !== by }) {
+        // Only what's within its reach, before the rays to it, which are long and many for what's far off.
+        if (!reaches(blast.power, blast.at.distanceTo(mob.position))) continue
         val seen = world.exposure(blast.at, mob.box)
         val (damage, impact) = explosionImpact(blast.power, blast.at.distanceTo(mob.position), seen) ?: continue
         mob.hurt(damage, news, byPlayer = by == null && owner != null, attacker = by?.id ?: owner?.entityId, cause = "entity_explosion")
@@ -10343,6 +10348,7 @@ internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData)
     // It pushes and hurts the carts near it, lighting a TNT cart with a short fuse.
     val cartNews = mutableListOf<CartNews>()
     for (cart in world.carts.toList()) {
+        if (!reaches(blast.power, blast.at.distanceTo(cart.at))) continue
         val seen = world.exposure(blast.at, Box(doubleArrayOf((cart.position[0] - CART_HALF_WIDTH).toDouble(), (cart.position[1] - 0.35).toDouble(), (cart.position[2] - CART_HALF_WIDTH).toDouble()), doubleArrayOf((cart.position[0] + CART_HALF_WIDTH).toDouble(), (cart.position[1] - 0.35 + CART_HEIGHT).toDouble(), (cart.position[2] + CART_HALF_WIDTH).toDouble())))
         val (damage, impact) = explosionImpact(blast.power, blast.at.distanceTo(cart.at), seen) ?: continue
         val off = world.blastCart(cart, damage, awayFrom(cart.at, blast.at, impact), game.items, game.random, cartNews)
@@ -10351,6 +10357,7 @@ internal fun Collection<Session>.explode(blast: Blast, by: Mob?, game: GameData)
     showCartNews(cartNews, game)
     // It throws lit TNT near it.
     for (lit in world.primedTnt) {
+        if (!reaches(blast.power, blast.at.distanceTo(lit.shown))) continue
         val (_, impact) = explosionImpact(blast.power, blast.at.distanceTo(lit.shown), world.exposure(blast.at, lit.box)) ?: continue
         val push = awayFrom(lit.shown, blast.at, impact)
         lit.velocity[0] += push.x
@@ -10980,15 +10987,21 @@ class Sessions(
         sessions.values.forEach { it.collectItems() }
         sessions.values.forEach { it.collectProjectiles() }
         sessions.values.forEach { it.collectOrbs() }
+        allWorlds().forEach { it.itemIndex = ChunkIndex(it.items) { item -> item.position } }
         sessions.values.forEach { it.syncItems() }
+        allWorlds().forEach { it.itemIndex = null }
         sessions.values.forEach { it.syncOrbs() }
+        allWorlds().forEach { it.projectileIndex = ChunkIndex(it.projectiles) { projectile -> projectile.position } }
         sessions.values.forEach { it.syncProjectiles() }
+        allWorlds().forEach { it.projectileIndex = null }
         sessions.values.forEach { it.syncOminousItems() }
         sessions.values.forEach { it.syncHooks() }
         allWorlds().forEach { world -> world.hooks.forEach { it.shownAll() } }
         sessions.values.forEach { it.syncClouds() }
         sessions.values.forEach { it.syncKnots() }
+        allWorlds().forEach { it.mobIndex = ChunkIndex(it.mobs) { mob -> mob.position } }
         sessions.values.forEach { it.syncMobs() }
+        allWorlds().forEach { it.mobIndex = null }
         allWorlds().forEach { world -> world.mobs.forEach { it.shown() } }
         sessions.values.forEach { it.syncBoats() }
         sessions.values.forEach { it.syncCarts() }

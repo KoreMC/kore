@@ -24,11 +24,13 @@ internal fun GoalMob.spares(cx: GoalContext, seen: Seen) = cx.world.peaceful && 
 internal fun GoalMob.targetSeen(cx: GoalContext) = brain.target?.let(cx.world::find)?.takeIf { targetable(it) && !spares(cx, it) }
 
 /**
- * `behavior.nearest_attackable_target`, after Basalt and the game's: now
- * and then, by its `attack_interval`, the mob picks the nearest player its
- * `entity_types` let it, within their `max_dist` or its `within_radius`,
- * and seen if it must see them; it keeps them while it can, forgetting one
- * it hasn't seen for `must_see_forget_duration`.
+ * `behavior.nearest_attackable_target`, after Basalt and the game's: every
+ * `scan_interval` ticks, each mob on its own beat, or with an
+ * `attack_interval`, by chance once in that many seconds, the mob picks
+ * the nearest player or mob its `entity_types` let it, within their
+ * `max_dist` or its `within_radius`, and seen if it must see them; it keeps
+ * them while it can, forgetting one it hasn't seen for
+ * `must_see_forget_duration`.
  */
 class NearestAttackableTargetGoal(v: JsonElement?) : Goal(0) {
     override val isTarget get() = true
@@ -36,17 +38,28 @@ class NearestAttackableTargetGoal(v: JsonElement?) : Goal(0) {
     private val radius = v.at("within_radius").float(0f)
     private val mustSee = v.at("must_see").boolean(false)
     private val forget = v.at("must_see_forget_duration").seconds(3f)
-    private val interval = v.at("attack_interval").int(0)
+    private val scanInterval = v.at("scan_interval").int(DEFAULT_SCAN_INTERVAL).coerceAtLeast(1)
+    /** `attack_interval`, seconds as ticks, by the larger end of its range, as the game draws on it. */
+    private val randomInterval = v.at("attack_interval").range(0f to 0f).let { (low, high) -> (maxOf(low, high) * TICKS_PER_SECOND).toInt() }
     private val reselect = v.at("reselect_targets").boolean(false)
     private var unseen = 0
 
     private fun reach(type: TargetType) = type.maxDist?.takeIf { it > 0f } ?: radius.takeIf { it > 0f } ?: DEFAULT_REACH
 
+    /** The farthest any entry reaches, beyond which nothing's worth testing. */
+    private val farthest = types.maxOfOrNull(::reach) ?: 0f
+
+    /** Whether the mob searches this tick: by chance with an `attack_interval`, else on its own beat of `scan_interval` ticks. */
+    private fun due(mob: GoalMob, cx: GoalContext) =
+        if (randomInterval > 0) cx.random.nextInt(randomInterval) == 0 else Math.floorMod(mob.id + cx.world.tick, scanInterval.toLong()) == 0L
+
     private fun pick(mob: GoalMob, cx: GoalContext): Seen? {
         val at = mob.mover.position
+        // Only what's within the farthest reach is tested, as the game's search takes what's in a box that far around.
+        val far = farthest * farthest
         // Players and the other mobs alike, as Basalt's candidates: a golem's monsters, a zombie's golems.
-        val mobs = cx.world.kin.asSequence().filter { it.alive && it.id != mob.id }.map { it.seen() }
-        return (cx.world.players.asSequence().filter { targetable(it) && !mob.spares(cx, it) } + mobs).mapNotNull { seen ->
+        val mobs = cx.world.kinNear(at, farthest).asSequence().filter { it.alive && it.id != mob.id && dist2(at, it.feet) <= far }.map { it.seen() }
+        return (cx.world.players.asSequence().filter { dist2(at, it.feet) <= far && targetable(it) && !mob.spares(cx, it) } + mobs).mapNotNull { seen ->
             val type = types.firstOrNull { type -> type.filters?.let { mob.passesWith(it, seen) } != false } ?: return@mapNotNull null
             val r = reach(type)
             if (dist2(at, seen.feet) > r * r) return@mapNotNull null
@@ -57,7 +70,7 @@ class NearestAttackableTargetGoal(v: JsonElement?) : Goal(0) {
 
     override fun canUse(mob: GoalMob, cx: GoalContext): Boolean {
         if (types.isEmpty()) return false
-        if (interval > 0 && cx.random.nextInt(interval) != 0) return false
+        if (!due(mob, cx)) return false
         val seen = pick(mob, cx) ?: return false
         mob.brain.target = seen.id
         return true
@@ -86,6 +99,7 @@ class NearestAttackableTargetGoal(v: JsonElement?) : Goal(0) {
 
     private companion object {
         const val DEFAULT_REACH = 16f
+        const val DEFAULT_SCAN_INTERVAL = 10
     }
 }
 

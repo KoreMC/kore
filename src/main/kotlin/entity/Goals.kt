@@ -113,7 +113,10 @@ data class Kin(
     /** How many of its kind its `minecraft:group_size` counts about it, itself too. */
     val group: Int = 1,
 ) {
-    fun seen() = Seen(id, feet, width, height, height * 0.85f, mob = true, families = families, health = if (alive) health else 0f)
+    /** It as goals see it, made once and kept, since every mob about may look at it each tick. */
+    fun seen() = seen
+
+    private val seen by lazy(LazyThreadSafetyMode.NONE) { Seen(id, feet, width, height, height * 0.85f, mob = true, families = families, health = if (alive) health else 0f) }
 }
 
 /** Something a goal has the world do. */
@@ -241,8 +244,47 @@ class GoalWorld(
     /** The world's on peaceful, where a hoglin leaves players be. */
     val peaceful: Boolean = false,
 ) {
-    fun find(id: Long): Seen? = players.firstOrNull { it.id == id } ?: kin.firstOrNull { it.id == id }?.seen()
-    fun kin(id: Long): Kin? = kin.firstOrNull { it.id == id }
+    /** The mobs by ID, as goals look them up, made the first time one asks. */
+    private val kinById by lazy(LazyThreadSafetyMode.NONE) { HashMap<Long, Kin>(kin.size * 2).also { map -> kin.forEach { map.putIfAbsent(it.id, it) } } }
+
+    fun find(id: Long): Seen? = players.firstOrNull { it.id == id } ?: kinById[id]?.seen()
+    fun kin(id: Long): Kin? = kinById[id]
+
+    /** Where each mob is in [kin], by the column of [KIN_CELL] blocks its feet were in at the start of the tick. */
+    private val kinCells by lazy(LazyThreadSafetyMode.NONE) {
+        HashMap<Long, MutableList<Int>>().also { map ->
+            kin.forEachIndexed { i, it -> map.getOrPut(cellKey(cellOf(it.feet[0]), cellOf(it.feet[2]))) { ArrayList(4) }.add(i) }
+        }
+    }
+
+    /** How far past a search's reach the cells go: a mob's own width, and how far it may have moved since. */
+    private val kinMargin by lazy(LazyThreadSafetyMode.NONE) { (kin.maxOfOrNull { it.width } ?: 0f) / 2 + KIN_DRIFT }
+
+    /**
+     * The mobs that may be within [reach] of [at] across, in [kin]'s order:
+     * those in the columns around it, which callers still test for distance.
+     * A search of a handful of mobs, or one reaching most of them, looks at all.
+     */
+    fun kinNear(at: FloatArray, reach: Float): List<Kin> {
+        if (kin.size <= KIN_SCAN) return kin
+        val r = reach + kinMargin
+        val (x0, x1) = cellOf(at[0] - r) to cellOf(at[0] + r)
+        val (z0, z1) = cellOf(at[2] - r) to cellOf(at[2] + r)
+        if ((x1 - x0 + 1).toLong() * (z1 - z0 + 1) > kinCells.size) return kin
+        val picked = ArrayList<Int>()
+        for (x in x0..x1) for (z in z0..z1) kinCells[cellKey(x, z)]?.let(picked::addAll)
+        picked.sort()
+        return picked.map { kin[it] }
+    }
+
+    private companion object {
+        const val KIN_CELL = 16
+        const val KIN_DRIFT = 2f
+        const val KIN_SCAN = 64
+
+        fun cellOf(v: Float) = Math.floorDiv(kotlin.math.floor(v).toInt(), KIN_CELL)
+        fun cellKey(x: Int, z: Int) = (x.toLong() shl 32) or (z.toLong() and 0xFFFFFFFFL)
+    }
 }
 
 /** What a mob's goals work with: the blocks, the world, chance, the pathfinder, and where what they do goes. */

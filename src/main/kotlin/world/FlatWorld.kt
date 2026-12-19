@@ -138,6 +138,11 @@ class FlatWorld(
     /** The mobs in the world. */
     val mobs: Collection<Mob> get() = mobEntities.values
 
+    /** The mobs, items and projectiles by chunk, while a tick shows them to every player, and null otherwise. */
+    internal var mobIndex: ChunkIndex<Mob>? = null
+    internal var itemIndex: ChunkIndex<ItemEntity>? = null
+    internal var projectileIndex: ChunkIndex<Projectile>? = null
+
     private val boatEntities = LinkedHashMap<Long, Boat>()
 
     /** The boats and chest boats in the world, oldest first. */
@@ -237,7 +242,27 @@ class FlatWorld(
         generated = Chunk(subChunks, List(SUB_CHUNK_COUNT) { biomes })
     }
 
-    fun chunkAt(pos: ChunkPos): Chunk = changed[pos] ?: load(pos)
+    fun chunkAt(pos: ChunkPos): Chunk {
+        if (pos == lastPos) return lastChunk!!
+        val chunk = changed[pos] ?: load(pos)
+        lastPos = pos
+        lastChunk = chunk
+        return chunk
+    }
+
+    /**
+     * The chunk last asked for, as a pathfinder or the physics ask for
+     * block after block in it, until one of the chunks changes.
+     */
+    private var lastPos: ChunkPos? = null
+    private var lastChunk: Chunk? = null
+
+    /** Puts [chunk] in at [pos], as it's changed. */
+    private fun changeChunk(pos: ChunkPos, chunk: Chunk) {
+        changed[pos] = chunk
+        lastPos = null
+        lastChunk = null
+    }
 
     /**
      * The chunk at [pos] as [loader] had it, the first time it's asked for,
@@ -247,7 +272,7 @@ class FlatWorld(
     private fun load(pos: ChunkPos): Chunk {
         if (!asked.add(pos)) return generate(pos)
         val loaded = loader.load(pos) ?: return generate(pos)
-        loaded.chunk?.let { changed[pos] = it }
+        loaded.chunk?.let { changeChunk(pos, it) }
         loaded.restore(this)
         return changed[pos] ?: generate(pos)
     }
@@ -292,7 +317,7 @@ class FlatWorld(
             return edit()
         } finally {
             pending = null
-            for ((chunk, blocks) in bulk) changed[chunk] = chunkAt(chunk).with(blocks)
+            for ((chunk, blocks) in bulk) changeChunk(chunk, chunkAt(chunk).with(blocks))
         }
     }
 
@@ -526,7 +551,7 @@ class FlatWorld(
     /** Puts [liquid] inside the block at [pos], or takes what's there out, for null. */
     fun setLiquid(pos: BlockPos, liquid: BlockState?) {
         require(pos.y in MIN_Y..MAX_Y) { "$pos is outside the overworld" }
-        changed[pos.chunk] = chunkAt(pos.chunk).withLiquid(pos, liquid?.networkId ?: AIR_NETWORK_ID)
+        changeChunk(pos.chunk, chunkAt(pos.chunk).withLiquid(pos, liquid?.networkId ?: AIR_NETWORK_ID))
         unsaved += pos.chunk
         blockChanges += pos
         liquidChanges += pos
@@ -562,7 +587,7 @@ class FlatWorld(
         // A furnace lighting up, or going out, is the same furnace.
         if (replaced?.let(::kindOf) != kindOf(state)) forget(pos)
         val bulk = pending
-        if (bulk != null) bulk.getOrPut(pos.chunk) { HashMap() }[pos] = state.networkId else changed[pos.chunk] = chunkAt(pos.chunk).with(pos, state.networkId)
+        if (bulk != null) bulk.getOrPut(pos.chunk) { HashMap() }[pos] = state.networkId else changeChunk(pos.chunk, chunkAt(pos.chunk).with(pos, state.networkId))
         unsaved += pos.chunk
         lightChanged(pos.chunk)
         // A hopper works from the moment it's there, whether anyone opens it or not.

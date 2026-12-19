@@ -59,9 +59,12 @@ internal fun FlatWorld.explosionBlocks(at: Vec3, power: Float, resistance: (Stri
  * difficulty, and the impact, from 0 to 1, which throws it. Null beyond
  * twice the power.
  */
+/** Whether an explosion of [power] reaches something [distance] off at all: up to twice its power. */
+fun reaches(power: Float, distance: Float): Boolean = distance <= power * 2
+
 fun explosionImpact(power: Float, distance: Float, seen: Double): Pair<Float, Float>? {
+    if (!reaches(power, distance)) return null
     val reach = power * 2
-    if (distance / reach > 1) return null
     val impact = ((1 - distance / reach) * seen).toFloat()
     val damage = (impact * impact + impact) / 2 * 7 * reach + 1
     return damage to impact

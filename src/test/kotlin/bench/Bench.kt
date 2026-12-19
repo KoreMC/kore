@@ -1,5 +1,6 @@
 package org.koremc.bench
 
+import kotlin.system.exitProcess
 import io.netty.buffer.ByteBufUtil
 import io.netty.buffer.Unpooled
 import org.koremc.LoginAuthenticator
@@ -36,7 +37,13 @@ fun main(args: Array<String>) {
     if ("chunks" in parts) chunkBench()
     if ("crowd" in parts) crowdBench()
     if ("ticks" in parts) tickBench()
+    if ("mobs" in parts) mobBench()
+    if ("scale" in parts) scaleBench()
+    // scale:50 runs 50 players spread out alone, for profiling.
+    parts.firstOrNull { it.startsWith("scale:") }?.let { scaleOne(it.substringAfter(':').toInt()) }
     if ("transport" in parts) transportBench()
+    // The game loops the benches start keep threads of their own, which would keep Java running.
+    exitProcess(0)
 }
 
 /** Times of a run, in milliseconds. */

@@ -83,6 +83,8 @@ tasks.register<JavaExec>("bench") {
     maxHeapSize = "4g"
     // libdeflate's native code, which the jar's manifest allows the same way.
     jvmArgs("--enable-native-access=ALL-UNNAMED")
+    // -PbenchProfile=file.jfr records a profile of the run with Java Flight Recorder.
+    providers.gradleProperty("benchProfile").orNull?.let { jvmArgs("-XX:StartFlightRecording=filename=$it,settings=profile") }
 }
 
 tool("packetGen", "PacketGen", "Generates a class for every packet Mojang's protocol docs lay out fully, and every packet's ID: --args=\"26.70/protocol_docs/metadata\"")

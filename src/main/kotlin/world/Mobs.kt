@@ -2753,7 +2753,7 @@ class Mob(
             var count = 0
             var failed = false
             val near = cx.world.players.filter { !it.spectator } +
-                if (sensor.playersOnly) emptyList() else cx.world.kin.filter { it.id != id && it.alive }.map { it.seen() }
+                if (sensor.playersOnly) emptyList() else cx.world.kinNear(centre, xz + maxOf(half[0], half[2])).filter { it.id != id && it.alive }.map { it.seen() }
             for (seen in near) {
                 if (!meets(seen)) continue
                 if (sub.filters == null || sub.filters.eval(Probe(this, probeWorld, otherOf(seen)))) count++ else if (sub.requireAll) failed = true

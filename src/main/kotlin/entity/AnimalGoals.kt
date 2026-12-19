@@ -277,16 +277,22 @@ class AvoidMobTypeGoal(v: JsonElement?) : Goal(MOVE) {
 
     /** The nearest player or mob any entry picks, entries in order, within each one's reach grown by [flee]. */
     private fun find(mob: GoalMob, cx: GoalContext, flee: Boolean): Seen? {
+        if (types.isEmpty()) return null
         val p = mob.mover.position
-        val near = (cx.world.players.filter { it.visible && it.health > 0 } + cx.world.kin.filter { it.id != mob.id }.map { it.seen() })
-            .sortedBy { dist2(p, it.feet) }
+        // Only what's within the farthest entry's reach, nearest first.
+        val farthest = if (flee) maxFlee else types.maxOf { it.maxDist ?: maxDist }
+        val far = farthest * farthest
+        val near = ArrayList<Pair<Float, Seen>>()
+        for (seen in cx.world.players) if (seen.visible && seen.health > 0) dist2(p, seen.feet).let { if (it <= far) near += it to seen }
+        for (kin in cx.world.kinNear(p, farthest)) if (kin.id != mob.id) dist2(p, kin.feet).let { if (it <= far) near += it to kin.seen() }
+        near.sortBy { it.first }
         for (type in types) {
             val r = if (flee) maxFlee else type.maxDist ?: maxDist
-            val found = near.firstOrNull { seen ->
-                dist2(p, seen.feet) <= r * r && type.filters?.let { mob.passesWith(it, seen) } != false &&
+            val found = near.firstOrNull { (d2, seen) ->
+                d2 <= r * r && type.filters?.let { mob.passesWith(it, seen) } != false &&
                     // check_if_outnumbered: only what's in a bigger group than its own, as a hoglin flees piglins.
-                    !(type.outnumbered && mob.group >= (cx.world.kin.firstOrNull { it.id == seen.id }?.group ?: 1))
-            } ?: continue
+                    !(type.outnumbered && mob.group >= (cx.world.kin(seen.id)?.group ?: 1))
+            }?.second ?: continue
             walk = type.walk
             sprint = type.sprint
             return found

@@ -52,7 +52,9 @@ class MobTerrain(private val world: FlatWorld) : Terrain {
 
     override fun block(x: Int, y: Int, z: Int): BlockFacts? {
         if (y !in MIN_Y..MAX_Y) return BlockFacts.AIR
-        return world.stateAt(BlockPos(x, y, z))?.let(::factsOf) ?: BlockFacts.AIR
+        // By network ID first, which spares looking up the state of a block it's met before.
+        val id = world.blockAt(BlockPos(x, y, z))
+        return facts[id] ?: world.blocks[id]?.let(::factsOf) ?: BlockFacts.AIR
     }
 
     override fun light(x: Int, y: Int, z: Int): Int = if (y !in MIN_Y..MAX_Y) 15 else world.internalLightAt(BlockPos(x, y, z))
