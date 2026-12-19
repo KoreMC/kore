@@ -80,15 +80,16 @@ Kore writes three kinds of settings file on first run:
 
   | Setting | What it's for |
   | --- | --- |
-  | `network.advertisedAddresses` | The addresses players reach the server at. Left empty, every address this computer has that others can reach. Behind NAT, set it to your public IP. |
-  | `network.operatorDomain` | Shown to players the first time they accept the server's key. |
   | `shutdownMessage` | What players still on the server are told as it stops. |
-  | `commandLimits.fill`, `commandLimits.clone` | The most blocks `/fill` and `/clone` change at once: a number, `true` for the game's own limit, or `false` for none. |
-  | `logs.debug`, `logs.chat`, `logs.commands` | Whether the console shows detail, and whether chat and commands are logged at all. |
-  | `koreCommands.about`, `koreCommands.reload` | Whether Kore's own commands, which the game doesn't have, are there: `false` takes one away. |
+  | `network.advertisedAddresses` | The addresses players reach the server at. Left empty, every address this computer has that others can reach, and its public address, found through `stunServers`. |
+  | `network.stunServers` | The STUN servers asked for the server's public address when `advertisedAddresses` is empty, so players outside its network can join once its port is forwarded, TCP and UDP. Empty asks none. |
+  | `network.operatorDomain` | Shown to players the first time they accept the server's key. |
+  | `chunkSending.perPlayer`, `chunkSending.total` | The most chunks a second each player, and all players together, are sent as their view fills in, nearest first. The chunks right around a player always go at once. `0` is no limit. |
   | `movementChecks.reach`, `movementChecks.flying`, `movementChecks.vehicles` | Whether a player is put back for moving farther in one tick than any way of moving goes, for jumping off nothing, as a fly hack does, and for steering a vehicle farther than it goes. Plugins can let a move be. |
   | `movementChecks.kickAfter` | How many times one check puts a player back within five seconds before they're kicked: `0` never kicks. |
-  | `chunkSending.perPlayer`, `chunkSending.total` | The most chunks a second each player, and all players together, are sent as their view fills in, nearest first. The chunks right around a player always go at once. `0` is no limit. |
+  | `commandLimits.fill`, `commandLimits.clone` | The most blocks `/fill` and `/clone` change at once: a number, `true` for the game's own limit, or `false` for none. |
+  | `koreCommands.about`, `koreCommands.reload` | Whether Kore's own commands, which the game doesn't have, are there: `false` takes one away. |
+  | `logs.debug`, `logs.chat`, `logs.commands` | Whether the console shows detail, and whether chat and commands are logged at all. |
 
 - **`worlds/<name>/config.json`** holds each world's own settings. Kore writes it the first time it sees a world, from `server.properties` and anything a plugin registered. After that the file has the last word:
 

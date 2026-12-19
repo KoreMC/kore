@@ -22,6 +22,7 @@ import org.koremc.network.SignalingServer
 import org.koremc.network.rtc.DtlsCertificate
 import org.koremc.network.rtc.DtlsContext
 import org.koremc.network.rtc.LocalPeer
+import org.koremc.network.rtc.withPublicAddress
 import org.koremc.network.rtc.OperatorIdentity
 import org.koremc.network.rtc.Peer
 import org.koremc.network.rtc.Peers
@@ -78,7 +79,7 @@ fun main() {
         vanilla.items.size, vanilla.blocks.states.size, vanilla.biomes.size, vanilla.recipes.recipes.size, vanilla.enchantments.all.size, config.version,
     )
 
-    val addresses = config.advertisedAddresses.map(InetAddress::getByName).ifEmpty { localAddresses() }
+    val addresses = config.advertisedAddresses.map(InetAddress::getByName).ifEmpty { localAddresses().withPublicAddress(config.stunServers, config.port) }
     val candidates = hostCandidates(config.port, addresses)
     if (candidates.isEmpty()) log.warn("No routable addresses found; clients will have nowhere to connect")
     candidates.forEach { log.debug("ICE candidate: {}", it) }

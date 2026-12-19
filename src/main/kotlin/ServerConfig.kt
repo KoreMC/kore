@@ -1,5 +1,6 @@
 package org.koremc
 
+import org.koremc.network.rtc.DEFAULT_STUN_SERVERS
 import org.koremc.network.JoinInfo
 import org.koremc.protocol.Difficulty
 import org.koremc.protocol.GameMode
@@ -31,6 +32,8 @@ data class ServerConfig(
     val allowlistFile: Path = Path.of("allowlist.json"),
     /** Addresses to advertise as ICE candidates. Empty means every routable local address. */
     val advertisedAddresses: List<String> = emptyList(),
+    /** STUN servers asked for the public address to advertise besides the local ones, when [advertisedAddresses] is empty. */
+    val stunServers: List<String> = DEFAULT_STUN_SERVERS,
     /** Where the operator identity key lives. Clients pin it, so keep it safe and don't regenerate it. */
     val operatorKeyFile: Path = Path.of("operator.key"),
     /** Shown to players as untrusted text when they first accept this server's key. */

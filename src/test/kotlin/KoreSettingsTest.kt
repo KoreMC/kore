@@ -30,23 +30,18 @@ class KoreSettingsTest {
 
         assertEquals(
             "{\n" +
+                "\t\"shutdownMessage\": \"Server closed\",\n" +
                 "\t\"network\": {\n" +
                 "\t\t\"advertisedAddresses\": [],\n" +
+                "\t\t\"stunServers\": [\n" +
+                "\t\t\t\"stun.l.google.com:19302\",\n" +
+                "\t\t\t\"stun.cloudflare.com:3478\"\n" +
+                "\t\t],\n" +
                 "\t\t\"operatorDomain\": \"localhost\"\n" +
                 "\t},\n" +
-                "\t\"shutdownMessage\": \"Server closed\",\n" +
-                "\t\"commandLimits\": {\n" +
-                "\t\t\"fill\": 32768,\n" +
-                "\t\t\"clone\": 655360\n" +
-                "\t},\n" +
-                "\t\"logs\": {\n" +
-                "\t\t\"debug\": false,\n" +
-                "\t\t\"chat\": true,\n" +
-                "\t\t\"commands\": true\n" +
-                "\t},\n" +
-                "\t\"koreCommands\": {\n" +
-                "\t\t\"about\": true,\n" +
-                "\t\t\"reload\": true\n" +
+                "\t\"chunkSending\": {\n" +
+                "\t\t\"perPlayer\": 400,\n" +
+                "\t\t\"total\": 1200\n" +
                 "\t},\n" +
                 "\t\"movementChecks\": {\n" +
                 "\t\t\"reach\": true,\n" +
@@ -54,9 +49,18 @@ class KoreSettingsTest {
                 "\t\t\"vehicles\": true,\n" +
                 "\t\t\"kickAfter\": 5\n" +
                 "\t},\n" +
-                "\t\"chunkSending\": {\n" +
-                "\t\t\"perPlayer\": 400,\n" +
-                "\t\t\"total\": 1200\n" +
+                "\t\"commandLimits\": {\n" +
+                "\t\t\"fill\": 32768,\n" +
+                "\t\t\"clone\": 655360\n" +
+                "\t},\n" +
+                "\t\"koreCommands\": {\n" +
+                "\t\t\"about\": true,\n" +
+                "\t\t\"reload\": true\n" +
+                "\t},\n" +
+                "\t\"logs\": {\n" +
+                "\t\t\"debug\": false,\n" +
+                "\t\t\"chat\": true,\n" +
+                "\t\t\"commands\": true\n" +
                 "\t}\n" +
                 "}\n",
             file.readText(),
@@ -130,7 +134,7 @@ class KoreSettingsTest {
         assertEquals("example.com", config.operatorDomain)
         val written = file.readText()
         assertTrue("\"shutdownMessage\": \"Server closed\"" in written && "\"advertisedAddresses\": []" in written, written)
-        assertTrue(written.indexOf("network") < written.indexOf("shutdownMessage"), "Kore's in its own order")
+        assertTrue(written.indexOf("shutdownMessage") < written.indexOf("network") && written.indexOf("network") < written.indexOf("logs"), "Kore's in its own order")
         assertTrue(written.indexOf("logs") < written.indexOf("\"someoneElses\": 1"), "then the rest")
     }
 

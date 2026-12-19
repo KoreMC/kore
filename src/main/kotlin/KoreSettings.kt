@@ -1,5 +1,6 @@
 package org.koremc
 
+import org.koremc.network.rtc.DEFAULT_STUN_SERVERS
 import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.Serializable
@@ -51,6 +52,12 @@ internal val settingsJson = Json {
 data class NetworkSettings(
     /** The addresses players reach the server at, IP addresses or host names; empty for every address this computer has that others can reach. */
     val advertisedAddresses: List<String> = emptyList(),
+    /**
+     * The STUN servers asked for this computer's public address, `host:port`,
+     * when [advertisedAddresses] is empty: players outside its network reach
+     * it there, if its port is forwarded to it. Empty asks none.
+     */
+    val stunServers: List<String> = DEFAULT_STUN_SERVERS,
     /** Shown to players, as text the server can't vouch for, the first time they accept its key. */
     val operatorDomain: String = "localhost",
 )
@@ -66,13 +73,14 @@ data class KoreCommands(val about: Boolean = true, val reload: Boolean = true)
 /** The settings in kore.json: the server's own, which neither server.properties nor a world's config.json has a place for. */
 @Serializable
 private data class KoreSettings(
-    val network: NetworkSettings,
     val shutdownMessage: String,
-    val commandLimits: CommandLimits,
-    val logs: LogSettings,
-    val koreCommands: KoreCommands,
-    val movementChecks: MovementChecks,
+    // How players reach the server, then how it sends them the world, how it checks them, and what's left for its owner: written in this order.
+    val network: NetworkSettings,
     val chunkSending: ChunkSending,
+    val movementChecks: MovementChecks,
+    val commandLimits: CommandLimits,
+    val koreCommands: KoreCommands,
+    val logs: LogSettings,
 )
 
 /** Settings an older kore.json or kore.jsonc had at its top level, which are in `network` now. */
@@ -94,7 +102,10 @@ private val MOVED_TO_WORLDS = listOf("flatWorldPreset", "features")
  */
 fun ServerConfig.withKoreSettings(file: Path, older: Path? = null): ServerConfig {
     val defaults = settingsJson.encodeToJsonElement(
-        KoreSettings.serializer(), KoreSettings(NetworkSettings(advertisedAddresses, operatorDomain), shutdownMessage, commandLimits, logs, koreCommands, movementChecks, chunkSending),
+        KoreSettings.serializer(), KoreSettings(
+            shutdownMessage = shutdownMessage, network = NetworkSettings(advertisedAddresses, stunServers, operatorDomain), chunkSending = chunkSending,
+            movementChecks = movementChecks, commandLimits = commandLimits, koreCommands = koreCommands, logs = logs,
+        ),
     ).jsonObject
     val source = when {
         file.exists() -> file
@@ -141,7 +152,7 @@ fun ServerConfig.withKoreSettings(file: Path, older: Path? = null): ServerConfig
         }
     }
     return copy(
-        advertisedAddresses = settings.network.advertisedAddresses, operatorDomain = settings.network.operatorDomain, shutdownMessage = settings.shutdownMessage,
+        advertisedAddresses = settings.network.advertisedAddresses, stunServers = settings.network.stunServers, operatorDomain = settings.network.operatorDomain, shutdownMessage = settings.shutdownMessage,
         commandLimits = settings.commandLimits, logs = settings.logs, koreCommands = settings.koreCommands, movementChecks = settings.movementChecks, chunkSending = settings.chunkSending, flatWorldPreset = preset ?: flatWorldPreset, features = features ?: this.features,
     )
 }
